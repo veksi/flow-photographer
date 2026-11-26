@@ -10,16 +10,17 @@ import { execFile } from 'node:child_process';
 
 /**
  * Runs a command without a shell, so arguments are never interpreted. Never rejects: a command
- * that is missing, fails or times out comes back with `ok: false`.
+ * that is missing, fails, times out or is stopped through `signal` comes back with `ok: false`.
+ * Its input is closed at once, so nothing waits for input that never comes.
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{ cwd?: string, timeoutMs?: number, env?: NodeJS.ProcessEnv }} [options]
+ * @param {{ cwd?: string, timeoutMs?: number, env?: NodeJS.ProcessEnv, signal?: AbortSignal }} [options]
  * @returns {Promise<RunResult>}
  */
 export function run(command, args, options = {}) {
 	return new Promise((resolve) => {
-		execFile(
+		const child = execFile(
 			command,
 			args,
 			{
@@ -27,6 +28,7 @@ export function run(command, args, options = {}) {
 				env: options.env ?? process.env,
 				timeout: options.timeoutMs ?? 30_000,
 				maxBuffer: 10 * 1024 * 1024,
+				signal: options.signal,
 			},
 			(error, stdout, stderr) => {
 				const code = error ? (typeof error.code === 'number' ? error.code : null) : 0;
@@ -34,5 +36,7 @@ export function run(command, args, options = {}) {
 				resolve({ ok: !error, stdout: String(stdout).trim(), stderr: String(stderr).trim(), code });
 			}
 		);
+
+		child.stdin?.end();
 	});
 }
