@@ -87,8 +87,8 @@ The typed address often redirects (`http` to `https`, adding `www.`). A page cou
 A page is a login page when any of these is true:
 
 - It has a visible password field (`input[type=password]`).
-- It has a visible one-time-code field: `autocomplete="one-time-code"`, or a short numeric input (`inputmode="numeric"` or `type="number"`, `maxlength` 4 to 8) on a page with few other inputs.
-- Its URL path matches `login`, `signin`, `sign-in`, `auth`, `otp`, `sso` or `2fa` as a path segment.
+- It has a visible one-time-code field: `autocomplete="one-time-code"`, or a short numeric input (`inputmode="numeric"` or `type="number"`, `maxlength` 4 to 8) on a page with few other inputs, or 4 to 8 one-character boxes (one per digit).
+- Its URL path matches `login`, `signin`, `sign-in`, `auth`, `otp`, `sso`, `2fa`, `mfa` or `two-factor` as a path segment, in the path or in a hash route (`#/login`).
 - It is not on the test address's host (see "Same host").
 
 This check is one function used by the login window, the session check and, in step 3, the logged-in/logged-out detection for flows. The DOM part runs in the page; the URL part is a pure function with unit tests.
