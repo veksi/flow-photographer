@@ -1,3 +1,4 @@
+import { isBrowserInstalled } from './browser.js';
 import { run } from './run.js';
 
 /**
@@ -7,6 +8,7 @@ import { run } from './run.js';
  * @property {boolean} ok
  * @property {string} detail What was found, e.g. a version.
  * @property {string} [fix] What to do when it is not ok.
+ * @property {'install-browser'} [action] A button the window offers to fix it.
  */
 
 const minimum = { node: '24.5.0', pnpm: '11.9.0' };
@@ -109,10 +111,30 @@ async function checkClaude() {
 }
 
 /**
+ * Playwright's Chromium, for the login window and session checks.
+ *
+ * @returns {Promise<SetupItem>}
+ */
+async function checkBrowser() {
+	const name = 'Browser for logging in';
+
+	return (await isBrowserInstalled())
+		? { id: 'browser', name, ok: true, detail: 'Installed' }
+		: {
+				id: 'browser',
+				name,
+				ok: false,
+				detail: 'Not installed',
+				fix: 'Press Install to download Chromium for Playwright (about 150 MB).',
+				action: 'install-browser',
+			};
+}
+
+/**
  * Everything the app needs on this Mac, checked in parallel.
  *
  * @returns {Promise<SetupItem[]>}
  */
 export function checkSetup() {
-	return Promise.all([checkGit(), checkVersioned('node'), checkVersioned('pnpm'), checkClaude()]);
+	return Promise.all([checkGit(), checkVersioned('node'), checkVersioned('pnpm'), checkClaude(), checkBrowser()]);
 }
