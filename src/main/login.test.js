@@ -41,8 +41,11 @@ async function tempDir() {
 	return mkdtemp(path.join(tmpdir(), 'flow-login-'));
 }
 
-/** @param {import('node:test').TestContext} t */
-async function setup(t) {
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {(browser: Browser) => Promise<void>} [tamper] Changes each launched browser, to simulate failures.
+ */
+async function setup(t, tamper) {
 	const root = await tempDir();
 	const dataDir = path.join(root, 'data');
 
@@ -64,6 +67,7 @@ async function setup(t) {
 			const browser = await launchChromium(true);
 
 			browsers.push(browser);
+			await tamper?.(browser);
 
 			return browser;
 		},
@@ -228,4 +232,48 @@ test('split one-digit boxes count as a one-time-code field', { skip }, async () 
 	} finally {
 		await browser.close();
 	}
+});
+
+test('a damaged session file is reported without its contents', { skip }, async (t) => {
+	const { store, project, manager } = await setup(t);
+
+	await store.writeSession(project.id, loggedInState(), new URL(site.url).origin);
+	await writeFile(store.sessionPath(project.id), '{"cookies": [ SECRET-COOKIE-VALUE');
+
+	const status = await manager.check(project.id);
+
+	assert.equal(status.state, 'none');
+	assert.match(String(status.message), /couldn't be read/);
+	assert.doesNotMatch(String(status.message), /SECRET/);
+	assert.equal((await store.get(project.id))?.session, null);
+});
+
+test('a check that fails reports an error instead of rejecting', { skip }, async (t) => {
+	const { store, project, manager } = await setup(t);
+
+	await store.writeSession(project.id, loggedInState(), new URL(site.url).origin);
+	t.mock.method(store, 'get', async () => {
+		throw new Error("Couldn't read the project list.");
+	});
+
+	const status = await manager.check(project.id);
+
+	assert.equal(status.state, 'error');
+	assert.match(String(status.message), /project list/);
+});
+
+test('a browser that fails right after starting is closed', { skip }, async (t) => {
+	const { project, events, browsers, manager } = await setup(t, async (browser) => {
+		browser.newContext = async () => {
+			throw new Error('boom');
+		};
+	});
+
+	await manager.start(project.id);
+
+	const error = await waitFor(events, 'error');
+
+	assert.match(String(error.message), /boom/);
+	assert.equal(browsers[0]?.isConnected(), false);
+	assert.equal(manager.activeProjectId(), null);
 });

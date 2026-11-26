@@ -67,7 +67,7 @@ function render() {
 		if (!project) return void openSetup();
 		showProject(view, project, state.statuses.get(id), {
 			edit: () => openForm(id),
-			logIn: () => void flow.startLogin(id),
+			logIn: () => void startLogin(id),
 			confirmLogin: () => void flow.confirmLogin(),
 			cancelLogin: () => void flow.cancelLogin(),
 			logOut: async () => {
@@ -87,11 +87,32 @@ async function checkSession(id) {
 	state.statuses.set(id, { state: 'checking' });
 	render();
 
-	const status = await flow.checkSession(id);
+	/** @type {LoginStatus} */
+	let status;
+
+	try {
+		status = await flow.checkSession(id);
+	} catch (error) {
+		status = { state: 'error', message: `The check failed: ${errorText(error)}` };
+	}
 
 	// A login window opened meanwhile wins over the check.
 	if (state.statuses.get(id)?.state === 'checking') state.statuses.set(id, status);
 	render();
+}
+
+/** @param {unknown} error */
+// Electron prefixes errors from the main process with "Error invoking remote method '…': Error: ".
+const errorText = (error) => String(error instanceof Error ? error.message : error).replace(/^.*?Error: /, '');
+
+/** @param {string} id */
+async function startLogin(id) {
+	try {
+		await flow.startLogin(id);
+	} catch (error) {
+		state.statuses.set(id, { state: 'error', message: `Couldn't start the login: ${errorText(error)}` });
+		render();
+	}
 }
 
 /** @param {string} id */

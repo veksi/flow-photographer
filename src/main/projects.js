@@ -63,6 +63,29 @@ export function safeFolderName(name) {
 	return safe || 'Project';
 }
 
+/**
+ * Enough of a project to show and use it; anything else in the list is left out.
+ *
+ * @param {unknown} entry
+ * @returns {entry is Project}
+ */
+function isProject(entry) {
+	if (typeof entry !== 'object' || entry === null) return false;
+
+	const project = /** @type {Record<string, unknown>} */ (entry);
+	const session = /** @type {Record<string, unknown> | null | undefined} */ (project.session);
+
+	return (
+		typeof project.id === 'string' &&
+		uuidPattern.test(project.id) &&
+		typeof project.name === 'string' &&
+		typeof project.testAddress === 'string' &&
+		typeof project.screenshotFolder === 'string' &&
+		typeof project.createdAt === 'string' &&
+		(session == null || (typeof session.savedAt === 'string' && typeof session.origin === 'string'))
+	);
+}
+
 /** @param {string | null | undefined} value */
 const optional = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
@@ -143,32 +166,91 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		return result;
 	}
 
-	/** @returns {Promise<{ projects: Project[], notice: string | null }>} */
-	async function readAll() {
+	/**
+	 * What went wrong with the last damaged project list, kept until the window asks for the list,
+	 * so it shows even when a save was the first to notice.
+	 *
+	 * @type {string | null}
+	 */
+	let damagedNotice = null;
+
+	/** @param {string} text The file as it was. */
+	async function keepDamagedCopy(text) {
+		const backup = path.join(dataDir, `projects.damaged-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+
+		await writeFile(backup, text);
+
+		return backup;
+	}
+
+	/**
+	 * Reads the project list. A missing file is an empty list. A damaged one is copied aside and
+	 * replaced by what could be read. A file that can't be read at all (no permission, a folder)
+	 * throws, so nothing ever writes over it.
+	 *
+	 * @returns {Promise<Project[]>}
+	 */
+	async function readProjects() {
 		let text;
 
 		try {
 			text = await readFile(projectsFile, 'utf8');
-		} catch {
-			return { projects: [], notice: null };
+		} catch (error) {
+			if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return [];
+
+			throw new Error(
+				`Couldn't read the project list (${/** @type {NodeJS.ErrnoException} */ (error).code ?? 'unknown error'}). Check ${projectsFile}.`
+			);
 		}
+
+		/** @type {unknown} */
+		let parsed;
 
 		try {
-			const projects = JSON.parse(text);
-
-			if (Array.isArray(projects)) return { projects, notice: null };
+			parsed = JSON.parse(text);
 		} catch {
-			// Damaged: backed up below.
+			parsed = null;
 		}
 
-		const backup = path.join(dataDir, `projects.damaged-${Date.now()}.json`);
+		if (!Array.isArray(parsed)) {
+			// Two reads at once must not both back it up, so only the one that moves the file reports it.
+			const backup = path.join(dataDir, `projects.damaged-${Date.now()}.json`);
 
-		await rename(projectsFile, backup);
+			try {
+				await rename(projectsFile, backup);
+			} catch {
+				return [];
+			}
+			damagedNotice = `The project list was damaged, so it starts empty. The old file was kept as ${backup}.`;
 
-		return {
-			projects: [],
-			notice: `The project list couldn't be read, so it starts empty. The old file was kept as ${backup}.`,
-		};
+			return [];
+		}
+
+		const projects = parsed.filter(isProject);
+		const dropped = parsed.length - projects.length;
+
+		if (dropped) {
+			const backup = await keepDamagedCopy(text);
+
+			await writeAtomic(projectsFile, `${JSON.stringify(projects, null, '\t')}\n`);
+			damagedNotice = `${dropped} ${dropped === 1 ? 'entry' : 'entries'} in the project list couldn't be read and were left out. The old file was kept as ${backup}.`;
+		}
+
+		return projects;
+	}
+
+	/** @returns {Promise<{ projects: Project[], notice: string | null }>} */
+	async function listProjects() {
+		try {
+			const projects = await exclusive(readProjects);
+			const notice = damagedNotice;
+
+			damagedNotice = null;
+
+			return { projects, notice };
+		} catch (error) {
+			return { projects: [], notice: error instanceof Error ? error.message : String(error) };
+		}
 	}
 
 	/** @param {Project[]} projects */
@@ -194,7 +276,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 	 * @param {(project: Project) => Project} change
 	 */
 	async function update(id, change) {
-		const { projects } = await readAll();
+		const projects = await readProjects();
 		const index = projects.findIndex((project) => project.id === id);
 		const current = projects[index];
 
@@ -251,11 +333,11 @@ export function createProjectStore({ dataDir, picturesDir }) {
 	return {
 		sessionPath,
 
-		list: readAll,
+		list: listProjects,
 
 		/** @param {string} id */
 		async get(id) {
-			return (await readAll()).projects.find((project) => project.id === id) ?? null;
+			return (await exclusive(readProjects)).find((project) => project.id === id) ?? null;
 		},
 
 		/**
@@ -264,7 +346,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		 */
 		save(input) {
 			return exclusive(async () => {
-				const { projects } = await readAll();
+				const projects = await readProjects();
 				const existing = input.id === undefined ? undefined : projects.find((p) => p.id === input.id);
 				const errors = await validate(input, projects, existing);
 
@@ -300,7 +382,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		/** @param {string} id */
 		remove(id) {
 			return exclusive(async () => {
-				const { projects } = await readAll();
+				const projects = await readProjects();
 
 				await deleteSessionFile(id);
 				await writeAll(projects.filter((project) => project.id !== id));
@@ -335,7 +417,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		 */
 		refreshSession(id, state, checked) {
 			return exclusive(async () => {
-				const current = (await readAll()).projects.find((project) => project.id === id)?.session;
+				const current = (await readProjects()).find((project) => project.id === id)?.session;
 
 				if (current?.savedAt !== checked.savedAt || current.origin !== checked.origin) return null;
 				await writeAtomic(sessionPath(id), JSON.stringify(state), 0o600);

@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { isBrowserInstalled, launchChromium } from './browser.js';
 import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.js';
 
@@ -24,7 +24,7 @@ import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from '.
 
 /**
  * @typedef {object} SessionStatus
- * @property {'logged-in' | 'expired' | 'none' | 'unreachable' | 'busy'} state
+ * @property {'logged-in' | 'expired' | 'none' | 'unreachable' | 'busy' | 'error'} state
  * @property {string} [savedAt]
  * @property {string} [message]
  */
@@ -132,7 +132,21 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
 		}
 
-		const context = await browser.newContext({ viewport });
+		/** @type {BrowserContext} */
+		let context;
+		/** @type {import('playwright-core').Page} */
+		let page;
+
+		try {
+			context = await browser.newContext({ viewport });
+			page = await context.newPage();
+		} catch (error) {
+			// The browser started but can't be used: close it, or it would stay open for good.
+			await browser.close().catch(() => undefined);
+
+			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
+		}
+
 		const { testAddress } = project;
 		const watcher = createLoginWatcher(testAddress);
 		/**
@@ -207,13 +221,13 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		claim.finish = finish;
 		browser.on('disconnected', () => void finish('closed'));
 		// On macOS the browser can outlive its last window, so a closed window ends the login too.
-		context.on('page', (page) =>
-			page.on('close', () => {
+		const endWhenLastPageCloses = (/** @type {import('playwright-core').Page} */ opened) =>
+			opened.on('close', () => {
 				if (!context.pages().length) void finish('closed');
-			})
-		);
+			});
 
-		const page = await context.newPage();
+		endWhenLastPageCloses(page);
+		context.on('page', endWhenLastPageCloses);
 
 		emit({ projectId, state: 'waiting' });
 		poll = setInterval(() => void look(), pollMs);
@@ -235,11 +249,17 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		const file = store.sessionPath(projectId);
 
 		try {
-			await access(file);
-		} catch {
+			JSON.parse(await readFile(file, 'utf8'));
+		} catch (error) {
 			await store.clearSession(projectId);
 
-			return none;
+			// Never show the parse error: it quotes the file, which holds live cookies.
+			return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT'
+				? none
+				: /** @type {SessionStatus} */ ({
+						state: 'none',
+						message: "The saved login couldn't be read, so it was removed. Log in again.",
+					});
 		}
 
 		const result = await probeAddress(
@@ -282,7 +302,9 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 
 			if (running) return running;
 
-			const check = runCheck(projectId).finally(() => checks.delete(projectId));
+			const check = runCheck(projectId)
+				.catch((error) => /** @type {SessionStatus} */ ({ state: 'error', message: firstLine(error) }))
+				.finally(() => checks.delete(projectId));
 
 			checks.set(projectId, check);
 

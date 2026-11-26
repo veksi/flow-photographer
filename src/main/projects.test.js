@@ -240,3 +240,66 @@ test('refreshSession writes only while the checked session is still current', as
 	assert.equal(await store.refreshSession(shop.id, { cookies: [], origins: [] }, again.session ?? current), null);
 	await assert.rejects(stat(store.sessionPath(shop.id)));
 });
+
+test('two reads of a damaged file at once both succeed', async () => {
+	const { store, dataDir } = await setup();
+
+	await writeFile(path.join(dataDir, 'projects.json'), '{not json');
+
+	const results = await Promise.all([store.list(), store.list()]);
+	const backups = (await readdir(dataDir)).filter((name) => name.startsWith('projects.damaged-'));
+
+	assert.deepEqual(
+		results.map((result) => result.projects),
+		[[], []]
+	);
+	assert.equal(backups.length, 1);
+});
+
+test('damage first seen by a save is still reported', async () => {
+	const { store, dataDir } = await setup();
+
+	await writeFile(path.join(dataDir, 'projects.json'), '{not json');
+	saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	const { projects, notice } = await store.list();
+
+	assert.equal(projects.length, 1);
+	assert.match(String(notice), /projects\.damaged-/);
+	assert.equal((await store.list()).notice, null, 'the notice shows once');
+});
+
+test('an unreadable project list is never overwritten', async () => {
+	const { store, dataDir } = await setup();
+	const file = path.join(dataDir, 'projects.json');
+
+	// A folder in place of the file: reading fails with something other than "missing".
+	await mkdir(file);
+
+	const { projects, notice } = await store.list();
+
+	assert.deepEqual(projects, []);
+	assert.match(String(notice), /couldn't read/i);
+	await assert.rejects(store.save({ name: 'Shop', testAddress: 'https://example.com' }), /couldn't read/i);
+	assert.ok((await stat(file)).isDirectory());
+});
+
+test('entries that are not projects are left out and the file is backed up', async () => {
+	const { store, dataDir } = await setup();
+	const good = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const text = JSON.stringify([null, good, { name: 1 }, 'x']);
+
+	await writeFile(path.join(dataDir, 'projects.json'), text);
+
+	const { projects, notice } = await store.list();
+	const backups = (await readdir(dataDir)).filter((name) => name.startsWith('projects.damaged-'));
+
+	assert.deepEqual(
+		projects.map((p) => p.id),
+		[good.id]
+	);
+	assert.match(String(notice), /3 entries/);
+	assert.equal(backups.length, 1);
+	assert.equal(await readFile(path.join(dataDir, String(backups[0])), 'utf8'), text);
+	assert.equal(await store.get('00000000-0000-4000-8000-000000000000'), null);
+});

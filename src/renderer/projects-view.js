@@ -135,9 +135,10 @@ function loginCard(project, status, actions) {
 	} else if (state === 'error') {
 		text.className = 'lead bad';
 		text.textContent = (status && 'message' in status && status.message) || 'Something went wrong.';
-		buttons.append(button('Log in', actions.logIn));
+		buttons.append(button('Log in', actions.logIn), button('Check again', actions.check, 'ghost'));
 	} else {
 		text.textContent = 'Not logged in';
+		if (status && 'message' in status && status.message) showDetail(status.message);
 		buttons.append(button('Log in', actions.logIn));
 	}
 
