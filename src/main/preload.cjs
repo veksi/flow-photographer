@@ -6,4 +6,17 @@ contextBridge.exposeInMainWorld('flow', {
 	checkSetup: () => ipcRenderer.invoke('setup:check'),
 	checkForUpdate: () => ipcRenderer.invoke('update:check'),
 	applyUpdate: () => ipcRenderer.invoke('update:apply'),
+	listProjects: () => ipcRenderer.invoke('projects:list'),
+	saveProject: (/** @type {unknown} */ input) => ipcRenderer.invoke('projects:save', input),
+	deleteProject: (/** @type {string} */ id) => ipcRenderer.invoke('projects:delete', id),
+	pickFolder: () => ipcRenderer.invoke('dialog:pick-folder'),
+	startLogin: (/** @type {string} */ id) => ipcRenderer.invoke('login:start', id),
+	confirmLogin: () => ipcRenderer.invoke('login:confirm'),
+	cancelLogin: () => ipcRenderer.invoke('login:cancel'),
+	logout: (/** @type {string} */ id) => ipcRenderer.invoke('login:logout', id),
+	checkSession: (/** @type {string} */ id) => ipcRenderer.invoke('session:check', id),
+	installBrowser: () => ipcRenderer.invoke('browser:install'),
+	onLoginState: (/** @type {(state: unknown) => void} */ callback) => {
+		ipcRenderer.on('login:state', (_event, state) => callback(state));
+	},
 });

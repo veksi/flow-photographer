@@ -1,6 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { installBrowser } from './browser.js';
+import { createLoginManager } from './login.js';
+import { createProjectStore } from './projects.js';
 import { checkSetup } from './setup-check.js';
 import { loadShellPath } from './shell-path.js';
 import { applyUpdate, checkForUpdate, gitInfo } from './updater.js';
@@ -8,6 +11,55 @@ import { applyUpdate, checkForUpdate, gitInfo } from './updater.js';
 const appName = 'Flow Photographer';
 
 app.setName(appName);
+// For snapshots and tests: keep projects and sessions in a throwaway folder.
+if (process.env.FLOW_USER_DATA) app.setPath('userData', process.env.FLOW_USER_DATA);
+
+/** @typedef {import('./projects.js').ProjectInput} ProjectInput */
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const projectFields = ['id', 'name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
+const maxFieldLength = 2000;
+
+/** @param {unknown} id */
+function projectId(id) {
+	if (typeof id !== 'string' || !uuidPattern.test(id)) throw new Error('Not a project id.');
+
+	return id;
+}
+
+/**
+ * The window is not trusted: only known fields, strings or null, of sane length.
+ *
+ * @param {unknown} input
+ * @returns {ProjectInput}
+ */
+function projectInput(input) {
+	if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Not a project.');
+
+	/** @type {Record<string, string | null>} */
+	const fields = {};
+
+	for (const [key, value] of Object.entries(input)) {
+		if (!projectFields.includes(key)) throw new Error(`Unknown field: ${key}`);
+		if (value !== null && (typeof value !== 'string' || value.length > maxFieldLength)) {
+			throw new Error(`Invalid value for ${key}.`);
+		}
+		fields[key] = value;
+	}
+	if (fields.id !== undefined && fields.id !== null) projectId(fields.id);
+
+	return {
+		...fields,
+		id: fields.id ?? undefined,
+		name: fields.name ?? '',
+		testAddress: fields.testAddress ?? '',
+	};
+}
+
+/** @param {import('./login.js').LoginEvent} event */
+function sendLoginState(event) {
+	for (const window of BrowserWindow.getAllWindows()) window.webContents.send('login:state', event);
+}
 
 /**
  * The window shows only the app's own files. It has no Node access: everything that touches the
@@ -60,6 +112,42 @@ async function snapshotAndQuit(window) {
 	app.quit();
 }
 
+/**
+ * Projects, login and the browser install. Registered once the app is ready, since the store
+ * needs the app's folders.
+ */
+function registerProjectHandlers() {
+	const store = createProjectStore({ dataDir: app.getPath('userData'), picturesDir: app.getPath('pictures') });
+	const login = createLoginManager({ store, emit: sendLoginState });
+
+	ipcMain.handle('projects:list', () => store.list());
+	ipcMain.handle('projects:save', (_event, input) => store.save(projectInput(input)));
+	ipcMain.handle('projects:delete', async (_event, id) => {
+		if (login.activeProjectId() === projectId(id)) await login.cancel();
+		await store.remove(projectId(id));
+	});
+	ipcMain.handle('dialog:pick-folder', async (event) => {
+		const window = BrowserWindow.fromWebContents(event.sender);
+		/** @type {Electron.OpenDialogOptions} */
+		const options = { properties: ['openDirectory', 'createDirectory'] };
+		const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+
+		return result.canceled ? null : (result.filePaths[0] ?? null);
+	});
+	ipcMain.handle('login:start', (_event, id) => login.start(projectId(id)));
+	ipcMain.handle('login:confirm', () => login.confirm());
+	ipcMain.handle('login:cancel', () => login.cancel());
+	ipcMain.handle('login:logout', (_event, id) => store.clearSession(projectId(id)));
+	ipcMain.handle('session:check', (_event, id) => login.check(projectId(id)));
+	ipcMain.handle('browser:install', async () => {
+		const result = await installBrowser();
+
+		return result.ok
+			? { ok: true }
+			: { ok: false, message: result.stderr.split('\n').at(-1) || 'The download failed.' };
+	});
+}
+
 ipcMain.handle('setup:check', () => checkSetup());
 ipcMain.handle('app:info', async () => ({ name: appName, version: app.getVersion(), ...(await gitInfo()) }));
 ipcMain.handle('update:check', () => checkForUpdate());
@@ -85,6 +173,7 @@ async function start() {
 	await app.whenReady();
 	// Before anything runs a command: Finder and the Dock start apps with a minimal PATH.
 	await loadShellPath();
+	registerProjectHandlers();
 	createWindow();
 }
 
