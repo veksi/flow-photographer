@@ -28,6 +28,8 @@ test('isLoginPath matches path and hash segments', () => {
 		'https://e.com/#/sign-in',
 		'https://e.com/app#/2FA',
 		'https://e.com/sso?x=1',
+		'https://e.com/mfa',
+		'https://e.com/account/two-factor',
 	]) {
 		assert.ok(isLoginPath(url), url);
 	}

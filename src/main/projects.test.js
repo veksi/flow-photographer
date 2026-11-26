@@ -190,3 +190,53 @@ test('two quick saves both land', async () => {
 
 	assert.equal((await store.list()).projects.length, 2);
 });
+
+test('editing with the form payload keeps a default folder that does not exist yet', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	// The form sends every field back, including the stored default folder.
+	const edited = await store.save({
+		id: shop.id,
+		name: 'Shop 2',
+		testAddress: 'https://example.com',
+		appRepo: null,
+		e2eRepo: null,
+		figmaPage: null,
+		screenshotFolder: shop.screenshotFolder,
+	});
+
+	assert.equal(saved(edited).screenshotFolder, shop.screenshotFolder);
+});
+
+test('addresses with a username or password are refused', async () => {
+	const { store } = await setup();
+	const result = await store.save({ name: 'X', testAddress: 'https://user:secret@example.org/' });
+
+	assert.ok(!result.ok && result.errors.testAddress);
+});
+
+test('refreshSession writes only while the checked session is still current', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const withSession = await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	const checked = withSession.session;
+
+	assert.ok(checked);
+	assert.ok(await store.refreshSession(shop.id, { cookies: [], origins: [] }, checked));
+
+	// Logged out while a check was running: the check must not bring the session back.
+	const current = (await store.get(shop.id))?.session;
+
+	assert.ok(current);
+	await store.clearSession(shop.id);
+	assert.equal(await store.refreshSession(shop.id, { cookies: [], origins: [] }, current), null);
+	assert.equal((await store.get(shop.id))?.session, null);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+
+	// Deleted while a check was running: no session file is left behind.
+	const again = await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+
+	await store.remove(shop.id);
+	assert.equal(await store.refreshSession(shop.id, { cookies: [], origins: [] }, again.session ?? current), null);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+});

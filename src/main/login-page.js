@@ -6,7 +6,7 @@
  */
 
 /** URL path segments that mark a login, sign-in or one-time-code page. */
-const loginSegments = new Set(['login', 'signin', 'sign-in', 'auth', 'otp', 'sso', '2fa']);
+const loginSegments = new Set(['login', 'signin', 'sign-in', 'auth', 'otp', 'sso', '2fa', 'mfa', 'two-factor']);
 
 /** How long the app page must stay put before a login counts as done. */
 const stableMs = 2000;
@@ -150,8 +150,11 @@ export function probeLoginFields() {
 		return numeric && length >= 4 && length <= 8 && textLike.length <= 3;
 	};
 
+	// Codes typed into one box per digit.
+	const digitBoxes = textLike.filter((input) => input.maxLength === 1).length;
+
 	return {
 		hasPasswordField: inputs.some((input) => input.type === 'password'),
-		hasOneTimeCodeField: inputs.some(looksLikeCode),
+		hasOneTimeCodeField: inputs.some(looksLikeCode) || (digitBoxes >= 4 && digitBoxes <= 8),
 	};
 }

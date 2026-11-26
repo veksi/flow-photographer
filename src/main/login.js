@@ -31,6 +31,12 @@ import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from '.
 
 /** @typedef {(headless: boolean) => Promise<Browser>} Launch */
 
+/**
+ * @typedef {object} ActiveLogin The open login window.
+ * @property {string} projectId
+ * @property {(how: 'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout') => Promise<void>} finish
+ */
+
 const viewport = { width: 1440, height: 900 };
 const pollMs = 500;
 const loginTimeoutMs = 10 * 60_000;
@@ -88,7 +94,7 @@ export async function probeAddress({ url, testAddress, storageStatePath }, launc
  * @param {{ store: ProjectStore, emit: (event: LoginEvent) => void, launch?: Launch }} options
  */
 export function createLoginManager({ store, emit, launch = launchChromium }) {
-	/** @type {{ projectId: string, finish: (how: 'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout') => Promise<void> } | null} */
+	/** @type {ActiveLogin | null} */
 	let active = null;
 	/** @type {Map<string, Promise<SessionStatus>>} */
 	const checks = new Map();
@@ -101,18 +107,21 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			return;
 		}
 
+		// Claimed before the first await, so a double click can't open a second window.
+		/** @type {ActiveLogin} */
+		const claim = { projectId, finish: async () => undefined };
+
+		active = claim;
+
+		/** @param {string} message */
+		const refuse = (message) => {
+			active = null;
+			emit({ projectId, state: 'error', message });
+		};
 		const project = await store.get(projectId);
 
-		if (!project) {
-			emit({ projectId, state: 'error', message: 'This project no longer exists.' });
-
-			return;
-		}
-		if (!(await isBrowserInstalled())) {
-			emit({ projectId, state: 'error', message: 'Install the browser for logging in first (see Setup).' });
-
-			return;
-		}
+		if (!project) return refuse('This project no longer exists.');
+		if (!(await isBrowserInstalled())) return refuse('Install the browser for logging in first (see Setup).');
 
 		/** @type {Browser} */
 		let browser;
@@ -120,9 +129,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		try {
 			browser = await launch(false);
 		} catch (error) {
-			emit({ projectId, state: 'error', message: `Couldn't open the browser: ${firstLine(error)}` });
-
-			return;
+			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
 		}
 
 		const context = await browser.newContext({ viewport });
@@ -197,7 +204,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			}
 		}
 
-		active = { projectId, finish };
+		claim.finish = finish;
 		browser.on('disconnected', () => void finish('closed'));
 		// On macOS the browser can outlive its last window, so a closed window ends the login too.
 		context.on('page', (page) =>
@@ -243,8 +250,10 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		if (!result.ok) return /** @type {SessionStatus} */ ({ state: 'unreachable', message: result.message });
 		if (result.loginPage) return /** @type {SessionStatus} */ ({ state: 'expired', savedAt: project.session.savedAt });
 
-		// Apps may refresh cookies on load; keep the newest ones.
-		const updated = await store.writeSession(projectId, result.state, project.session.origin);
+		// Apps may refresh cookies on load; keep the newest ones, unless the session changed meanwhile.
+		const updated = await store.refreshSession(projectId, result.state, project.session);
+
+		if (!updated) return runCheck(projectId);
 
 		return /** @type {SessionStatus} */ ({ state: 'logged-in', savedAt: updated.session?.savedAt });
 	}

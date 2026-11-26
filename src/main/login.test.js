@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { isBrowserInstalled, launchChromium } from './browser.js';
+import { probeLoginFields } from './login-page.js';
 import { createLoginManager, probeAddress } from './login.js';
 import { createProjectStore } from './projects.js';
 import { startLoginSite } from './testing/login-site.js';
@@ -200,4 +201,31 @@ test('a second login window is refused while one is open', { skip }, async (t) =
 	assert.equal((await manager.check(project.id)).state, 'busy');
 	await manager.cancel();
 	await waitFor(events, 'not-logged-in');
+});
+
+test('starting twice at once opens one window', { skip }, async (t) => {
+	const { project, events, browsers, manager } = await setup(t);
+
+	await Promise.all([manager.start(project.id), manager.start(project.id)]);
+	await waitFor(events, 'waiting');
+	await waitFor(events, 'error');
+	assert.equal(browsers.length, 1);
+	await manager.cancel();
+	assert.equal(browsers[0]?.isConnected(), false);
+});
+
+test('split one-digit boxes count as a one-time-code field', { skip }, async () => {
+	const browser = await launchChromium(true);
+
+	try {
+		const page = await browser.newPage();
+		const box = '<input type="text" maxlength="1">';
+
+		await page.setContent(`<form>${box.repeat(6)}<button>Verify</button></form>`);
+		assert.equal((await page.evaluate(probeLoginFields)).hasOneTimeCodeField, true);
+		await page.setContent('<form><input type="text" maxlength="1"><input type="text"></form>');
+		assert.equal((await page.evaluate(probeLoginFields)).hasOneTimeCodeField, false);
+	} finally {
+		await browser.close();
+	}
 });

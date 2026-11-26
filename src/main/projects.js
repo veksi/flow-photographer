@@ -92,6 +92,17 @@ function isFigmaPage(url) {
 	}
 }
 
+/** @param {string} url */
+function hasCredentials(url) {
+	try {
+		const parsed = new URL(url);
+
+		return Boolean(parsed.username || parsed.password);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Writes through a temporary file in the same folder, so a crash never leaves half a file.
  *
@@ -215,6 +226,9 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		}
 		if (typeof input.testAddress !== 'string' || !hostKey(input.testAddress.trim())) {
 			errors.testAddress = 'Enter an address starting with http:// or https://.';
+		} else if (hasCredentials(input.testAddress.trim())) {
+			// A password in the address would be stored in plain text and sent as basic auth.
+			errors.testAddress = 'Leave the username and password out of the address; you log in in the browser window.';
 		}
 
 		const figmaPage = optional(input.figmaPage);
@@ -225,7 +239,10 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		for (const field of /** @type {const} */ (['appRepo', 'e2eRepo', 'screenshotFolder'])) {
 			const folder = optional(input[field]);
 
-			if (folder && !(await isFolder(folder))) errors[field] = 'Choose an existing folder.';
+			// The default screenshot folder is only created with the first screenshot.
+			const unchangedDefault = field === 'screenshotFolder' && folder === existing?.screenshotFolder;
+
+			if (folder && !unchangedDefault && !(await isFolder(folder))) errors[field] = 'Choose an existing folder.';
 		}
 
 		return errors;
@@ -304,6 +321,29 @@ export function createProjectStore({ dataDir, picturesDir }) {
 				await writeAtomic(file, JSON.stringify(state), 0o600);
 
 				return update(id, (project) => ({ ...project, session: { savedAt: new Date().toISOString(), origin } }));
+			});
+		},
+
+		/**
+		 * Saves the state a session check got back, but only while the session it checked is still
+		 * the current one: a logout, an address change or a delete during the check wins.
+		 *
+		 * @param {string} id
+		 * @param {object} state
+		 * @param {Session} checked
+		 * @returns {Promise<Project | null>} null when the session changed meanwhile.
+		 */
+		refreshSession(id, state, checked) {
+			return exclusive(async () => {
+				const current = (await readAll()).projects.find((project) => project.id === id)?.session;
+
+				if (current?.savedAt !== checked.savedAt || current.origin !== checked.origin) return null;
+				await writeAtomic(sessionPath(id), JSON.stringify(state), 0o600);
+
+				return update(id, (project) => ({
+					...project,
+					session: { savedAt: new Date().toISOString(), origin: checked.origin },
+				}));
 			});
 		},
 

@@ -78,24 +78,8 @@ function render() {
 			},
 			check: () => void checkSession(id),
 		});
-	} else if (state.view.kind === 'form') {
-		const { id } = state.view;
-
-		showProjectForm(view, id ? (projectById(id) ?? null) : null, {
-			saved: async (project) => {
-				await loadProjects();
-				// An address change may have cleared the session.
-				state.statuses.delete(project.id);
-				openProject(project.id);
-			},
-			cancel: () => (id ? openProject(id) : openSetup()),
-			deleted: async () => {
-				if (id) state.statuses.delete(id);
-				await loadProjects();
-				openStart();
-			},
-		});
 	}
+	// The form is built once by openForm: rebuilding it here would wipe what the designer is typing.
 }
 
 /** @param {string} id */
@@ -120,7 +104,21 @@ function openProject(id) {
 /** @param {string | null} id */
 function openForm(id) {
 	state.view = { kind: 'form', id };
-	render();
+	renderSidebar();
+	showProjectForm(view, id ? (projectById(id) ?? null) : null, {
+		saved: async (project) => {
+			await loadProjects();
+			// An address change may have cleared the session.
+			state.statuses.delete(project.id);
+			openProject(project.id);
+		},
+		cancel: () => (id ? openProject(id) : void openSetup()),
+		deleted: async () => {
+			if (id) state.statuses.delete(id);
+			await loadProjects();
+			await openStart();
+		},
+	});
 }
 
 async function openSetup() {
@@ -135,7 +133,8 @@ async function openStart() {
 	const items = await openSetup();
 	const newest = state.projects[0];
 
-	if (newest && items.every((item) => item.ok)) openProject(newest.id);
+	// Only if the designer hasn't gone elsewhere while the check ran.
+	if (newest && items.every((item) => item.ok) && state.view.kind === 'setup') openProject(newest.id);
 }
 
 flow.onLoginState(async (event) => {
