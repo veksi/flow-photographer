@@ -78,6 +78,18 @@ test('watcher: a login page in between restarts the 2 s', () => {
 	assert.equal(watcher.observe(appPage, 3600), true);
 });
 
+test('watcher: blank and browser error pages are not login pages', () => {
+	const watcher = createLoginWatcher(app);
+	const blank = { url: 'about:blank', hasPasswordField: false, hasOneTimeCodeField: false };
+	const error = { url: 'chrome-error://chromewebdata/', hasPasswordField: false, hasOneTimeCodeField: false };
+
+	assert.equal(watcher.observe(blank, 0), false);
+	assert.equal(watcher.observe(error, 100), false);
+	assert.equal(watcher.seenLoginPage(), false);
+	assert.equal(watcher.observe(appPage, 200), false);
+	assert.equal(watcher.observe(appPage, 5000), false);
+});
+
 test('watcher: SSO host never counts as done', () => {
 	const watcher = createLoginWatcher(app);
 

@@ -102,6 +102,8 @@ export function createLoginWatcher(testAddress) {
 		 * @returns {boolean} True once login is done.
 		 */
 		observe(sample, nowMs) {
+			// The empty first tab and the browser's own error pages say nothing either way.
+			if (!/^https?:/.test(sample.url)) return false;
 			if (isLoginPage(sample, testAddress)) {
 				seenLogin = true;
 				onAppSince = null;
