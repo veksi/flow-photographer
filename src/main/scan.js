@@ -1,0 +1,269 @@
+import { parseScanResult } from './flows.js';
+import { probeAddress } from './login.js';
+import { run } from './run.js';
+
+/**
+ * "Scan project": Claude reads the app repo once and suggests its flows and screens, then the app
+ * checks which flows start behind the login.
+ *
+ * Claude runs headless (`claude -p`) on the designer's own Claude login, with read-only tools, in
+ * the app repo. It may never read `.env` files or keys: the settings deny them, and the prompt says
+ * so too. The app never sends Claude a password, a session or a cookie.
+ */
+
+/** @typedef {import('./flows.js').FlowList} FlowList */
+/** @typedef {import('./flows.js').Access} Access */
+/** @typedef {import('./run.js').RunResult} RunResult */
+/** @typedef {ReturnType<typeof import('./projects.js').createProjectStore>} ProjectStore */
+/** @typedef {ReturnType<typeof import('./flows.js').createFlowStore>} FlowStore */
+/** @typedef {Awaited<ReturnType<typeof probeAddress>>} ProbeResult */
+
+/**
+ * @typedef {object} ScanEvent
+ * @property {string} projectId
+ * @property {'scanning' | 'checking' | 'done' | 'failed' | 'cancelled'} state
+ * @property {string} [message]
+ */
+
+const scanTimeoutMs = 15 * 60_000;
+
+/** Files Claude may never read or search: secrets, keys and saved logins. */
+const deniedFiles = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.auth/**'];
+
+const schema = {
+	type: 'object',
+	properties: {
+		flows: {
+			type: 'array',
+			items: {
+				type: 'object',
+				properties: {
+					id: { type: 'string' },
+					name: { type: 'string' },
+					start: { type: 'string' },
+					access: { enum: ['logged-in', 'logged-out', 'unknown'] },
+					screens: {
+						type: 'array',
+						items: {
+							type: 'object',
+							properties: {
+								id: { type: 'string' },
+								name: { type: 'string' },
+								kind: { enum: ['page', 'state'] },
+							},
+							required: ['id', 'name', 'kind'],
+						},
+					},
+				},
+				required: ['id', 'name', 'start', 'access', 'screens'],
+			},
+		},
+	},
+	required: ['flows'],
+};
+
+/** @param {FlowList} list */
+function prompt(list) {
+	const existing = list.flows.map((flow) => ({
+		id: flow.id,
+		name: flow.name,
+		start: flow.start,
+		screens: flow.screens.map((screen) => ({ id: screen.id, name: screen.name })),
+	}));
+
+	return `You are helping a designer list the screens of the web app in this repository, so they can take screenshots of them later.
+
+Read the code (routes, pages, navigation, route guards) and return the app's user flows. A flow is a task a user does, such as "Log in" or "Create an offer". For each flow give:
+- id: reuse the id from the existing list below when it is the same flow; otherwise a short kebab-case id.
+- name: short, in the words of the UI.
+- start: the URL path where the flow starts, such as /offers/new. Use example values for path parameters.
+- access: "logged-in" when the start page is behind the login (a route guard, auth middleware, a protected layout), "logged-out" when it is public, "unknown" when you can't tell.
+- screens: in the order a user sees them. Include each page, and the states worth a screenshot: an empty list, a validation error, an open modal, a filled-in form, a success message. Give each an id (reuse existing ones), a name a designer would recognise, and kind "page" or "state".
+
+Rules: only read files. Never open .env files, keys or credentials. Return at most 40 flows and 15 screens per flow. Leave out debug and error pages unless they belong to a flow.
+
+Existing list (JSON):
+${JSON.stringify(existing)}
+
+Flow ids the designer deleted, which you must not return: ${JSON.stringify(list.dismissed)}`;
+}
+
+/**
+ * The `claude` arguments for a scan.
+ *
+ * @param {FlowList} list The current list, so Claude can reuse its ids.
+ */
+export function scanArgs(list) {
+	const deny = deniedFiles.flatMap((pattern) => [`Read(${pattern})`, `Grep(${pattern})`, `Glob(${pattern})`]);
+
+	return [
+		'-p',
+		prompt(list),
+		'--output-format',
+		'json',
+		'--json-schema',
+		JSON.stringify(schema),
+		'--tools',
+		'Read,Grep,Glob',
+		'--permission-mode',
+		'dontAsk',
+		'--settings',
+		JSON.stringify({ permissions: { deny } }),
+		'--strict-mcp-config',
+		'--no-session-persistence',
+	];
+}
+
+/**
+ * What a look at a flow's start page without a session says about its access. A redirect to a
+ * login page means the flow is behind the login; a login page that loads as itself is a flow for
+ * logged-out users (the login itself).
+ *
+ * @param {string} requestedUrl
+ * @param {ProbeResult} result
+ * @returns {Access}
+ */
+export function accessFromProbe(requestedUrl, result) {
+	if (!result.ok) return 'unknown';
+	if (!result.loginPage) return 'logged-out';
+
+	const requested = new URL(requestedUrl);
+	const landed = new URL(result.url);
+	const redirected = requested.origin !== landed.origin || requested.pathname !== landed.pathname;
+
+	return redirected ? 'logged-in' : 'logged-out';
+}
+
+/** Claude's or the command's own words, for the designer. */
+function failure(/** @type {RunResult} */ result) {
+	const parsed = parseScanResult(result.stdout);
+
+	if (!parsed.ok && result.stdout) return parsed.message;
+
+	const line = result.stderr
+		.split('\n')
+		.map((text) => text.trim())
+		.filter(Boolean)
+		.at(-1);
+
+	return `Claude couldn't scan the repo${line ? `: ${line.slice(0, 300)}` : '.'}`;
+}
+
+/**
+ * One scan at a time.
+ *
+ * @param {{
+ *   projects: ProjectStore,
+ *   flows: FlowStore,
+ *   emit: (event: ScanEvent) => void,
+ *   runClaude?: (args: string[], options: { cwd: string, signal: AbortSignal }) => Promise<RunResult>,
+ *   probe?: typeof probeAddress,
+ * }} options
+ */
+export function createScanManager({
+	projects,
+	flows,
+	emit,
+	runClaude = (args, options) => run('claude', args, { ...options, timeoutMs: scanTimeoutMs }),
+	probe = probeAddress,
+}) {
+	/** @type {{ projectId: string, controller: AbortController } | null} */
+	let running = null;
+
+	/**
+	 * Checks flows whose access is still unknown by opening their start page without a session.
+	 *
+	 * @param {import('./projects.js').Project} project
+	 * @param {FlowList} list
+	 * @param {AbortSignal} signal
+	 */
+	async function checkAccess(project, list, signal) {
+		/** @type {Record<string, Access>} */
+		const checked = {};
+
+		for (const flow of list.flows) {
+			if (signal.aborted) break;
+			if (flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing) continue;
+
+			const url = new URL(flow.start, project.testAddress).href;
+			const access = accessFromProbe(
+				url,
+				await probe({ url, testAddress: project.testAddress, storageStatePath: null })
+			);
+
+			if (access !== 'unknown') checked[flow.id] = access;
+		}
+
+		return checked;
+	}
+
+	/** @param {string} projectId */
+	async function start(projectId) {
+		if (running) {
+			emit({ projectId, state: 'failed', message: 'A scan is already running. Wait for it or cancel it.' });
+
+			return;
+		}
+
+		const controller = new AbortController();
+		const { signal } = controller;
+
+		running = { projectId, controller };
+
+		try {
+			const project = await projects.get(projectId);
+
+			if (!project) return emit({ projectId, state: 'failed', message: 'This project no longer exists.' });
+			if (!project.appRepo) {
+				return emit({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
+			}
+
+			const before = await flows.get(projectId);
+
+			// Cancelled while the project was being read.
+			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+
+			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
+
+			const result = await runClaude(scanArgs(before), { cwd: project.appRepo, signal });
+
+			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+
+			const parsed = result.ok ? parseScanResult(result.stdout) : null;
+
+			if (!parsed?.ok) {
+				return emit({ projectId, state: 'failed', message: parsed?.message ?? failure(result) });
+			}
+
+			const list = await flows.applyScan(projectId, parsed.flows, new Date().toISOString());
+			const known = new Set(before.flows.map((flow) => flow.id));
+			const found = list.flows.filter((flow) => !flow.missing).length;
+			const added = list.flows.filter((flow) => !known.has(flow.id)).length;
+
+			emit({ projectId, state: 'checking', message: 'Checking which flows need a login…' });
+			await flows.setCheckedAccess(projectId, await checkAccess(project, list, signal));
+			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+			emit({
+				projectId,
+				state: 'done',
+				message: `Found ${found} ${found === 1 ? 'flow' : 'flows'}${added ? `, ${added} new` : ''}.`,
+			});
+		} catch (error) {
+			emit({ projectId, state: 'failed', message: error instanceof Error ? error.message : String(error) });
+		} finally {
+			running = null;
+		}
+	}
+
+	return {
+		start,
+
+		cancel() {
+			running?.controller.abort();
+		},
+
+		runningProjectId() {
+			return running?.projectId ?? null;
+		},
+	};
+}

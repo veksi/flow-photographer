@@ -52,7 +52,7 @@ const firstLine = (error) => (error instanceof Error ? error.message : String(er
  *
  * @param {{ url: string, testAddress: string, storageStatePath: string | null }} options
  * @param {Launch} [launch]
- * @returns {Promise<{ ok: true, loginPage: boolean, origin: string, state: object } | { ok: false, message: string }>}
+ * @returns {Promise<{ ok: true, loginPage: boolean, url: string, origin: string, state: object } | { ok: false, message: string }>}
  */
 export async function probeAddress({ url, testAddress, storageStatePath }, launch = launchChromium) {
 	/** @type {Browser | undefined} */
@@ -78,6 +78,7 @@ export async function probeAddress({ url, testAddress, storageStatePath }, launc
 		return {
 			ok: true,
 			loginPage: isLoginPage({ url: finalUrl, ...fields }, testAddress),
+			url: finalUrl,
 			origin: new URL(finalUrl).origin,
 			state: await context.storageState({ indexedDB: true }),
 		};

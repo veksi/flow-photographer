@@ -101,6 +101,7 @@ test('probeAddress without a session lands on the login page', { skip }, async (
 
 	assert.ok(result.ok);
 	assert.equal(result.loginPage, true);
+	assert.equal(result.url, `${site.url}login`);
 });
 
 test('probeAddress with a session lands on the app', { skip }, async () => {
