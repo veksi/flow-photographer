@@ -148,7 +148,7 @@ main {
 
 .check {
 	display: grid;
-	grid-template-columns: 20px 120px 1fr;
+	grid-template-columns: 20px 170px 1fr;
 	gap: 4px 10px;
 	align-items: baseline;
 	padding: 10px 12px;
@@ -199,4 +199,163 @@ main {
 
 [hidden] {
 	display: none !important;
+}
+
+.sidebar {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.sidebar > * {
+	flex: none;
+}
+
+.project-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 2px;
+}
+
+.btn.nav {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	text-align: left;
+	background: transparent;
+	border-color: transparent;
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.btn.nav:hover {
+	background: var(--line);
+}
+
+.btn.nav[aria-current] {
+	background: var(--surface);
+	border-color: var(--line);
+	font-weight: 600;
+}
+
+.setup-link {
+	margin-top: auto;
+}
+
+.dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--muted);
+}
+
+.dot.ok {
+	background: var(--ok);
+}
+
+.dot.bad {
+	background: var(--bad);
+}
+
+.view {
+	display: grid;
+	align-content: start;
+	gap: 16px;
+}
+
+.notice {
+	margin: 0;
+	max-width: 760px;
+	padding: 10px 12px;
+	border: 1px solid var(--bad);
+	border-radius: 8px;
+	color: var(--bad);
+}
+
+.settings {
+	display: grid;
+	grid-template-columns: 160px 1fr;
+	gap: 8px 12px;
+	margin: 0;
+}
+
+.settings dt {
+	color: var(--muted);
+}
+
+.settings dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.btn.link {
+	background: transparent;
+	border-color: transparent;
+	color: var(--accent);
+	text-decoration: underline;
+	padding-inline: 4px;
+}
+
+.btn.danger {
+	margin-left: auto;
+	border-color: var(--bad);
+	color: var(--bad);
+}
+
+.form {
+	display: grid;
+	gap: 14px;
+}
+
+.field {
+	display: grid;
+	gap: 4px;
+}
+
+.field label {
+	font-weight: 600;
+}
+
+.field-row {
+	display: flex;
+	gap: 8px;
+}
+
+.field input {
+	flex: 1;
+	min-width: 0;
+	font: inherit;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--text);
+}
+
+.field input:read-only {
+	color: var(--muted);
+}
+
+.hint,
+.field-error,
+.lead + .muted {
+	margin: 0;
+}
+
+.field-error {
+	color: var(--bad);
 }

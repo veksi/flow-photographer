@@ -1,78 +1,163 @@
 /**
- * The window. It reaches the Mac only through `window.flow` (see `src/main/preload.cjs`), and
- * shows every value with textContent, never as markup.
+ * The window. It reaches the Mac only through `flow` (see `src/main/preload.cjs`), and shows every
+ * value with textContent, never as markup.
  */
+import { button, byId, el } from './dom.js';
+import { flow } from './flow.js';
+import { dotClass, showProject, showProjectForm } from './projects-view.js';
+import { showSetup } from './setup-view.js';
 
-/** @typedef {import('../main/setup-check.js').SetupItem} SetupItem */
-/** @typedef {import('../main/updater.js').UpdateStatus} UpdateStatus */
-
-/**
- * @type {{
- *   appInfo: () => Promise<{ name: string, version: string, commit: string, branch: string }>,
- *   checkSetup: () => Promise<SetupItem[]>,
- *   checkForUpdate: () => Promise<UpdateStatus>,
- *   applyUpdate: () => Promise<{ ok: boolean, updated: boolean, message?: string }>,
- * }}
- */
-// @ts-expect-error Added by the preload script.
-const flow = window.flow;
+/** @typedef {import('./flow.js').Project} Project */
+/** @typedef {import('./flow.js').UpdateStatus} UpdateStatus */
+/** @typedef {import('./projects-view.js').LoginStatus} LoginStatus */
 
 /** How often to look for a newer version while the app is open. */
 const updateCheckMs = 30 * 60 * 1000;
 
-const byId = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
+const state = {
+	/** @type {Project[]} */
+	projects: [],
+	/** @type {Map<string, LoginStatus>} */
+	statuses: new Map(),
+	/** @type {{ kind: 'setup' } | { kind: 'project', id: string } | { kind: 'form', id: string | null }} */
+	view: { kind: 'setup' },
+};
 
-/**
- * @param {string} tag
- * @param {string} [className]
- * @param {string} [text]
- */
-function el(tag, className, text) {
-	const node = document.createElement(tag);
+const view = byId('view');
 
-	if (className) node.className = className;
-	if (text !== undefined) node.textContent = text;
+/** @param {string} id */
+const projectById = (id) => state.projects.find((project) => project.id === id);
 
-	return node;
+async function loadProjects() {
+	const { projects, notice } = await flow.listProjects();
+	const noticeNode = byId('notice');
+
+	state.projects = projects;
+	noticeNode.hidden = !notice;
+	noticeNode.textContent = notice ?? '';
 }
+
+function renderSidebar() {
+	const list = byId('project-list');
+
+	list.replaceChildren(
+		...state.projects.map((project) => {
+			const item = el('li');
+			const link = button(project.name, () => openProject(project.id), 'nav');
+			const selected = (state.view.kind === 'project' || state.view.kind === 'form') && state.view.id === project.id;
+
+			link.prepend(el('span', dotClass(state.statuses.get(project.id))));
+			if (selected) link.setAttribute('aria-current', 'page');
+			item.append(link);
+
+			return item;
+		})
+	);
+	byId('no-projects').hidden = state.projects.length > 0;
+	byId('show-setup').toggleAttribute('aria-current', state.view.kind === 'setup');
+}
+
+function render() {
+	renderSidebar();
+
+	if (state.view.kind === 'project') {
+		const { id } = state.view;
+		const project = projectById(id);
+
+		if (!project) return void openSetup();
+		showProject(view, project, state.statuses.get(id), {
+			edit: () => openForm(id),
+			logIn: () => void flow.startLogin(id),
+			confirmLogin: () => void flow.confirmLogin(),
+			cancelLogin: () => void flow.cancelLogin(),
+			logOut: async () => {
+				await flow.logout(id);
+				await loadProjects();
+				state.statuses.set(id, { state: 'none' });
+				render();
+			},
+			check: () => void checkSession(id),
+		});
+	} else if (state.view.kind === 'form') {
+		const { id } = state.view;
+
+		showProjectForm(view, id ? (projectById(id) ?? null) : null, {
+			saved: async (project) => {
+				await loadProjects();
+				// An address change may have cleared the session.
+				state.statuses.delete(project.id);
+				openProject(project.id);
+			},
+			cancel: () => (id ? openProject(id) : openSetup()),
+			deleted: async () => {
+				if (id) state.statuses.delete(id);
+				await loadProjects();
+				openStart();
+			},
+		});
+	}
+}
+
+/** @param {string} id */
+async function checkSession(id) {
+	state.statuses.set(id, { state: 'checking' });
+	render();
+
+	const status = await flow.checkSession(id);
+
+	// A login window opened meanwhile wins over the check.
+	if (state.statuses.get(id)?.state === 'checking') state.statuses.set(id, status);
+	render();
+}
+
+/** @param {string} id */
+function openProject(id) {
+	state.view = { kind: 'project', id };
+	if (!state.statuses.has(id)) void checkSession(id);
+	else render();
+}
+
+/** @param {string | null} id */
+function openForm(id) {
+	state.view = { kind: 'form', id };
+	render();
+}
+
+async function openSetup() {
+	state.view = { kind: 'setup' };
+	renderSidebar();
+
+	return showSetup(view);
+}
+
+/** Setup when something is missing or there are no projects yet, otherwise the newest project. */
+async function openStart() {
+	const items = await openSetup();
+	const newest = state.projects[0];
+
+	if (newest && items.every((item) => item.ok)) openProject(newest.id);
+}
+
+flow.onLoginState(async (event) => {
+	const { projectId } = event;
+
+	if (event.state === 'waiting') state.statuses.set(projectId, { state: 'waiting' });
+	else if (event.state === 'timed-out') state.statuses.set(projectId, { state: 'timed-out' });
+	else if (event.state === 'error') state.statuses.set(projectId, { state: 'error', message: event.message });
+	else {
+		// Logged in, or the window closed without a login: check what the saved session says now.
+		await loadProjects();
+		void checkSession(projectId);
+
+		return;
+	}
+	render();
+});
 
 async function showAppInfo() {
 	const info = await flow.appInfo();
 
 	byId('version').textContent = [info.version && `v${info.version}`, info.commit].filter(Boolean).join(' · ');
-}
-
-async function runSetupCheck() {
-	const lead = byId('setup-lead');
-	const list = byId('checks');
-	const button = /** @type {HTMLButtonElement} */ (byId('recheck'));
-
-	button.disabled = true;
-	lead.className = 'lead';
-	lead.textContent = 'Checking this Mac…';
-
-	const items = await flow.checkSetup();
-	const missing = items.filter((item) => !item.ok);
-
-	list.replaceChildren(
-		...items.map((item) => {
-			const row = el('li', `check ${item.ok ? 'ok' : 'bad'}`);
-
-			row.append(
-				el('span', 'mark', item.ok ? '✓' : '✕'),
-				el('span', 'label', item.name),
-				el('span', 'detail', item.detail)
-			);
-			if (!item.ok && item.fix) row.append(el('span', 'fix', item.fix));
-
-			return row;
-		})
-	);
-	lead.className = missing.length ? 'lead bad' : 'lead ok';
-	lead.textContent = missing.length
-		? `${missing.length === 1 ? 'One thing is' : `${missing.length} things are`} missing. Fix ${missing.length === 1 ? 'it' : 'them'}, then press Check again.`
-		: 'This Mac has everything the app needs.';
-	button.disabled = false;
 }
 
 /** @param {UpdateStatus} status */
@@ -87,32 +172,34 @@ function describeUpdate(status) {
 
 async function checkForUpdate() {
 	const label = byId('update-status');
-	const button = /** @type {HTMLButtonElement} */ (byId('update'));
+	const updateButton = /** @type {HTMLButtonElement} */ (byId('update'));
 	const status = await flow.checkForUpdate();
 
 	label.textContent = describeUpdate(status);
-	button.hidden = status.state !== 'available';
+	updateButton.hidden = status.state !== 'available';
 }
 
 async function applyUpdate() {
 	const label = byId('update-status');
-	const button = /** @type {HTMLButtonElement} */ (byId('update'));
+	const updateButton = /** @type {HTMLButtonElement} */ (byId('update'));
 
-	button.disabled = true;
+	updateButton.disabled = true;
 	label.textContent = 'Updating…';
 
 	// On success the app restarts, so only a failure comes back here.
 	const result = await flow.applyUpdate();
 
 	label.textContent = result.ok ? 'Up to date' : (result.message ?? 'The update failed.');
-	button.disabled = false;
-	button.hidden = result.ok;
+	updateButton.disabled = false;
+	updateButton.hidden = result.ok;
 }
 
-byId('recheck').addEventListener('click', () => void runSetupCheck());
 byId('update').addEventListener('click', () => void applyUpdate());
+byId('add-project').addEventListener('click', () => openForm(null));
+byId('show-setup').addEventListener('click', () => void openSetup());
 
 void showAppInfo();
-void runSetupCheck();
 void checkForUpdate();
 setInterval(() => void checkForUpdate(), updateCheckMs);
+await loadProjects();
+await openStart();

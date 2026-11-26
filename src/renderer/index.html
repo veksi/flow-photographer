@@ -25,25 +25,14 @@
 		<div class="layout">
 			<aside class="sidebar" aria-label="Projects">
 				<h2>Projects</h2>
-				<p class="muted">No projects yet.</p>
-				<button class="btn ghost" type="button" disabled title="Comes in the next step">Add project</button>
+				<ul class="project-list" id="project-list"></ul>
+				<p class="muted" id="no-projects">No projects yet.</p>
+				<button class="btn ghost" id="add-project" type="button">Add project</button>
+				<button class="btn nav setup-link" id="show-setup" type="button">Setup</button>
 			</aside>
 			<main>
-				<section class="card" aria-labelledby="setup-title">
-					<div class="card-head">
-						<h1 id="setup-title">Setup check</h1>
-						<button class="btn ghost" id="recheck" type="button">Check again</button>
-					</div>
-					<p class="lead" id="setup-lead" aria-live="polite">Checking this Mac…</p>
-					<ul class="checks" id="checks"></ul>
-				</section>
-				<section class="card" aria-labelledby="next-title">
-					<h2 id="next-title">Next</h2>
-					<p class="muted">
-						Projects come next: a project's app repo, its test address, how to log in, and the Figma page for its
-						screenshots.
-					</p>
-				</section>
+				<p class="notice" id="notice" role="status" hidden></p>
+				<div class="view" id="view" aria-live="polite"></div>
 			</main>
 		</div>
 	</body>
