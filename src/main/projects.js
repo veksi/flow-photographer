@@ -43,7 +43,7 @@ import { hostKey } from './login-page.js';
 
 /** @typedef {{ ok: true, project: Project } | { ok: false, errors: Record<string, string> }} SaveResult */
 
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxNameLength = 80;
 
 /**
@@ -133,7 +133,7 @@ function hasCredentials(url) {
  * @param {string} text
  * @param {number} [mode]
  */
-async function writeAtomic(file, text, mode = 0o644) {
+export async function writeAtomic(file, text, mode = 0o644) {
 	const temp = `${file}.${randomUUID()}.tmp`;
 
 	await writeFile(temp, text, { mode });
