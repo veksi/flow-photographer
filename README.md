@@ -18,15 +18,34 @@ pnpm install-launcher
 
 `pnpm install-launcher` adds **Flow Photographer** to `~/Applications`, so you can open it from Spotlight or the Dock. The first start downloads Electron's runtime, which takes a minute.
 
-The app checks your Mac on start and says what is missing. **Update and restart** in the top bar appears when a newer version is on GitHub: the app pulls it, reinstalls dependencies when they changed, and restarts. It never discards local changes or commits.
+The app checks your Mac on start and says what is missing. The first time, it offers to download the browser it uses for logging in (Chromium, about 150 MB). **Update and restart** in the top bar appears when a newer version is on GitHub: the app pulls it, reinstalls dependencies when they changed, and restarts. It never discards local changes or commits.
+
+## Projects and logging in
+
+Add a project with its name and the address of its test environment. The app repo, e2e repo and Figma page are optional. Without a Figma page, screenshots go to `~/Pictures/Flow Photographer/<project>/`, or to a folder you choose.
+
+You log in yourself: **Log in** opens a browser window at the test address. Log in as usual, including any one-time code. Once you reach the app, the window closes by itself and the project shows **Logged in**. If it doesn't close, press **I'm logged in**. The app never stores or types a password.
+
+The app saves the login session so later steps can use it, and checks it each time you open the project. When it has expired, log in again.
+
+Projects are kept in `~/Library/Application Support/Flow Photographer/projects.json`, and sessions in the `sessions` folder next to it, readable only by you.
+
+Not supported yet:
+
+- Test environments behind the browser's own password popup (HTTP basic auth).
+- Apps that keep the login only in sessionStorage. They always show as expired.
+- Google sign-in, and Okta or Microsoft logins with device checks.
 
 ## Work on it
 
 ```sh
 pnpm start          # run the app
+pnpm test           # unit tests, and login tests when Chromium is installed
 pnpm typecheck      # JSDoc types, checked by TypeScript
 pnpm format         # Prettier
 FLOW_SNAPSHOT=/tmp/window.png pnpm start   # save a picture of the window, print its text, quit
+FLOW_USER_DATA=$(mktemp -d) pnpm start     # start with no projects, in a throwaway folder
+node scripts/login-test-site.js            # a local site with a login form, for trying the login window
 ```
 
 - `src/main/`: the Electron main process. Everything that runs commands or touches the Mac lives here.
