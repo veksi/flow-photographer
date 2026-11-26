@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createProjectStore, safeFolderName } from './projects.js';
+
+async function setup() {
+	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));
+	const dataDir = path.join(root, 'data');
+	const picturesDir = path.join(root, 'Pictures');
+
+	await mkdir(dataDir);
+	await mkdir(picturesDir);
+
+	return { root, dataDir, picturesDir, store: createProjectStore({ dataDir, picturesDir }) };
+}
+
+/** @param {Awaited<ReturnType<ReturnType<typeof createProjectStore>['save']>>} result */
+function saved(result) {
+	assert.ok(result.ok, JSON.stringify(!result.ok && result.errors));
+
+	return result.project;
+}
+
+test('save creates a project with defaults', async () => {
+	const { store, picturesDir } = await setup();
+	const project = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	assert.match(project.id, /^[0-9a-f-]{36}$/);
+	assert.equal(project.screenshotFolder, path.join(picturesDir, 'Flow Photographer', 'Shop'));
+	assert.equal(project.session, null);
+	assert.equal(project.appRepo, null);
+	assert.deepEqual(
+		(await store.list()).projects.map((p) => p.id),
+		[project.id]
+	);
+});
+
+test('save reports every invalid field', async () => {
+	const { store } = await setup();
+	const result = await store.save({
+		name: ' ',
+		testAddress: 'ftp://x',
+		figmaPage: 'https://evil.com/design/x',
+		appRepo: 'relative/path',
+	});
+
+	assert.equal(result.ok, false);
+	assert.deepEqual(Object.keys(!result.ok ? result.errors : {}).sort(), [
+		'appRepo',
+		'figmaPage',
+		'name',
+		'testAddress',
+	]);
+});
+
+test('folder fields must be existing absolute folders', async () => {
+	const { store, root } = await setup();
+	const missing = await store.save({ name: 'A', testAddress: 'https://example.com', e2eRepo: path.join(root, 'nope') });
+	const good = await store.save({
+		name: 'B',
+		testAddress: 'https://example.com',
+		e2eRepo: root,
+		figmaPage: 'https://www.figma.com/design/abc/File?node-id=1-2',
+	});
+
+	assert.ok(!missing.ok && missing.errors.e2eRepo);
+	assert.equal(saved(good).e2eRepo, root);
+});
+
+test('names are unique ignoring case', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const second = await store.save({ name: 'shop', testAddress: 'https://example.com' });
+
+	assert.ok(!second.ok && second.errors.name);
+	saved(await store.save({ id: shop.id, name: 'Shop', testAddress: 'https://example.com' }));
+});
+
+test('editing an unknown id is refused', async () => {
+	const { store } = await setup();
+	const result = await store.save({
+		id: '00000000-0000-4000-8000-000000000000',
+		name: 'X',
+		testAddress: 'https://example.com',
+	});
+
+	assert.ok(!result.ok && result.errors.id);
+});
+
+test('renaming keeps the screenshot folder', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const renamed = saved(await store.save({ id: shop.id, name: 'Store', testAddress: 'https://example.com' }));
+
+	assert.equal(renamed.screenshotFolder, shop.screenshotFolder);
+	assert.equal(renamed.createdAt, shop.createdAt);
+});
+
+test('safeFolderName', () => {
+	assert.equal(safeFolderName('A/B'), 'A-B');
+	assert.equal(safeFolderName('..'), 'Project');
+	assert.equal(safeFolderName('Client: v2'), 'Client- v2');
+	assert.equal(safeFolderName('x'.repeat(100)).length, 80);
+});
+
+test('default folders stay inside Pictures/Flow Photographer', async () => {
+	const { store, picturesDir } = await setup();
+	const base = path.join(picturesDir, 'Flow Photographer') + path.sep;
+
+	for (const name of ['A/B', '..', '../../etc', 'Client: v2', 'y'.repeat(80)]) {
+		const project = saved(await store.save({ name, testAddress: 'https://example.com' }));
+
+		assert.ok(project.screenshotFolder.startsWith(base), `${name} → ${project.screenshotFolder}`);
+	}
+});
+
+test('a damaged projects.json is backed up', async () => {
+	const { store, dataDir } = await setup();
+
+	await writeFile(path.join(dataDir, 'projects.json'), '{not json');
+
+	const { projects, notice } = await store.list();
+	const backups = (await readdir(dataDir)).filter((name) => name.startsWith('projects.damaged-'));
+
+	assert.deepEqual(projects, []);
+	assert.ok(notice);
+	assert.equal(backups.length, 1);
+	assert.equal(await readFile(path.join(dataDir, String(backups[0])), 'utf8'), '{not json');
+});
+
+test('session files are private and cleared on host change', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const withSession = await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	const file = store.sessionPath(shop.id);
+
+	assert.equal(withSession.session?.origin, 'https://example.com');
+	assert.equal((await stat(file)).mode & 0o777, 0o600);
+	assert.equal((await stat(path.dirname(file))).mode & 0o777, 0o700);
+
+	const sameHost = saved(await store.save({ id: shop.id, name: 'Shop', testAddress: 'https://www.example.com/other' }));
+
+	assert.ok(sameHost.session);
+
+	const otherHost = saved(await store.save({ id: shop.id, name: 'Shop', testAddress: 'https://example.org' }));
+
+	assert.equal(otherHost.session, null);
+	await assert.rejects(stat(file));
+});
+
+test('clearSession deletes the file', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+
+	const cleared = await store.clearSession(shop.id);
+
+	assert.equal(cleared.session, null);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+	await store.clearSession(shop.id);
+});
+
+test('remove deletes the project and its session file', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	await store.remove(shop.id);
+
+	assert.deepEqual((await store.list()).projects, []);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+});
+
+test('sessionPath rejects anything but a UUID', async () => {
+	const { store } = await setup();
+
+	assert.throws(() => store.sessionPath('../x'));
+});
+
+test('two quick saves both land', async () => {
+	const { store } = await setup();
+
+	await Promise.all([
+		store.save({ name: 'One', testAddress: 'https://example.com' }),
+		store.save({ name: 'Two', testAddress: 'https://example.com' }),
+	]);
+
+	assert.equal((await store.list()).projects.length, 2);
+});
