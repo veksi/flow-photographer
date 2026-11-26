@@ -1,0 +1,8 @@
+packages:
+  - '.'
+
+saveExact: true
+engineStrict: true
+# Only install dependency versions that have been published for at least 7 days (in minutes).
+minimumReleaseAge: 10080
+# No dependency may run an install script. Electron downloads its runtime on first start instead.

@@ -1,0 +1,26 @@
+{
+	"name": "flow-photographer",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Desktop app that takes screenshots of a project's screens and puts them in Figma.",
+	"type": "module",
+	"main": "src/main/main.js",
+	"scripts": {
+		"start": "electron .",
+		"typecheck": "tsc --noEmit",
+		"format": "prettier --write .",
+		"format:check": "prettier --check .",
+		"install-launcher": "sh scripts/install-launcher.sh"
+	},
+	"packageManager": "pnpm@11.9.0",
+	"engines": {
+		"node": "^24.5.0",
+		"pnpm": "^11.9.0"
+	},
+	"devDependencies": {
+		"@types/node": "24.10.1",
+		"electron": "45.3.1",
+		"prettier": "3.8.1",
+		"typescript": "5.9.3"
+	}
+}

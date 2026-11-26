@@ -1,0 +1,8 @@
+node_modules/
+.pnpm-store/
+dist/
+out/
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
