@@ -52,16 +52,23 @@ Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
 
 ```sh
 pnpm start          # run the app
+pnpm dev            # run the app with the window served by Vite, so edits show at once
+pnpm build          # build the window and the preload into dist/
 pnpm test           # unit tests, and login tests when Chromium is installed
-pnpm typecheck      # JSDoc types, checked by TypeScript
+pnpm typecheck      # TypeScript
+pnpm lint           # oxlint, with the React hooks rules
 pnpm format         # Prettier
 FLOW_SNAPSHOT=/tmp/window.png pnpm start   # save a picture of the window, print its text, quit
 FLOW_USER_DATA=$(mktemp -d) pnpm start     # start with no projects, in a throwaway folder
 node scripts/login-test-site.ts            # a local site with a login form, for trying the login window
 ```
 
-- `src/main/`: the Electron main process. Everything that runs commands or touches the Mac lives here.
-- `src/preload/preload.ts` (built to `dist/preload.cjs`): the only bridge to the window. Keep it to a few named functions.
-- `src/renderer/`: the window. No Node access; values are shown with `textContent`, never as HTML.
+- `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
+- `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
+- `src/shared/`: types only. The bridge contract and the values both sides use.
+- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries and events).
+- `scripts/`: small TypeScript scripts, run with node.
+
+The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the top bar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.
 
 Dependencies are pinned to exact versions at least 7 days old (`pnpm-workspace.yaml`), and no dependency may run an install script.
