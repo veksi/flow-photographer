@@ -7,6 +7,10 @@ export type Access = (typeof accessValues)[number];
 export const screenKinds = ['page', 'state'] as const;
 export type ScreenKind = (typeof screenKinds)[number];
 
+/** The frontend stacks the app can tell apart. */
+export const stacks = ['next', 'nuxt', 'react', 'angular', 'vue'] as const;
+export type Stack = (typeof stacks)[number];
+
 export interface Screen {
 	/** Unique within its flow. */
 	id: string;
