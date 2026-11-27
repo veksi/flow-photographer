@@ -3,7 +3,9 @@ import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
 import type { Project, ProjectInput, ProjectList, SaveResult, Session } from '../shared/types.ts';
-import { hostKey } from './login-page.ts';
+import { maxNameLength, safeFolderName } from '../shared/folders.ts';
+import { hostKey } from './address.ts';
+import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
 /**
  * Projects and their saved login sessions, kept on this Mac only. No Electron import: the caller
@@ -19,24 +21,6 @@ export type ProjectStore = ReturnType<typeof createProjectStore>;
 export type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const maxNameLength = 80;
-
-/**
- * A project name made safe as one folder name: no slashes, colons or control characters, no
- * leading dots, at most 80 characters.
- */
-export function safeFolderName(name: string): string {
-	const safe = name
-		// oxlint-disable-next-line no-control-regex -- control characters are exactly what a folder name must not keep
-		.replace(/[/\\:\u0000-\u001f]/g, '-')
-		.trim()
-		.replace(/^\.+/, '')
-		.slice(0, maxNameLength)
-		.trim();
-
-	return safe || 'Project';
-}
-
 /**
  * Enough of a project to show and use it; anything else in the list is left out.
  */
@@ -97,48 +81,18 @@ function hasCredentials(url: string): boolean {
 /** Whether two session records are the same saved login. */
 const sameSession = (a: Session, b: Session) => a.savedAt === b.savedAt && a.origin === b.origin;
 
-/**
- * Writes through a temporary file in the same folder, so a crash never leaves half a file.
- */
-export async function writeAtomic(file: string, text: string, mode = 0o644): Promise<void> {
-	const temp = `${file}.${randomUUID()}.tmp`;
-
-	await writeFile(temp, text, { mode });
-	await chmod(temp, mode);
-	await rename(temp, file);
-}
-
 export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; picturesDir: string }) {
 	const projectsFile = path.join(dataDir, 'projects.json');
 	const sessionsDir = path.join(dataDir, 'sessions');
-	/** Changes run one at a time, so two quick saves can't overwrite each other. */
-	let queue = Promise.resolve();
-
-	function exclusive<T>(change: () => Promise<T>): Promise<T> {
-		const result = queue.then(change, change);
-
-		queue = result.then(
-			() => undefined,
-			() => undefined
-		);
-
-		return result;
-	}
+	/** Where a new project's screenshot folder is made, unless the designer chooses one. */
+	const screenshotsDir = path.join(picturesDir, 'Flow Photographer');
+	const exclusive = createQueue();
 
 	/**
 	 * What went wrong with the last damaged project list, kept until the window asks for the list,
 	 * so it shows even when a save was the first to notice.
 	 */
 	let damagedNotice: string | null = null;
-
-	/** @param text The file as it was. */
-	async function keepDamagedCopy(text: string): Promise<string> {
-		const backup = path.join(dataDir, `projects.damaged-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
-
-		await writeFile(backup, text);
-
-		return backup;
-	}
 
 	/**
 	 * Reads the project list. A missing file is an empty list. A damaged one is copied aside and
@@ -168,7 +122,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 
 		if (!Array.isArray(parsed)) {
 			// Two reads at once must not both back it up, so only the one that moves the file reports it.
-			const backup = path.join(dataDir, `projects.damaged-${Date.now()}.json`);
+			const backup = damagedPath(projectsFile);
 
 			try {
 				await rename(projectsFile, backup);
@@ -192,8 +146,10 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 		const dropped = parsed.length - projects.length;
 
 		if (dropped) {
-			const backup = await keepDamagedCopy(text);
+			const backup = damagedPath(projectsFile);
 
+			// The file as it was, before the readable entries replace it.
+			await writeFile(backup, text);
 			await writeAtomic(projectsFile, `${JSON.stringify(projects, null, '\t')}\n`);
 			damagedNotice = `${dropped} ${dropped === 1 ? 'entry' : 'entries'} in the project list couldn't be read and were left out. The old file was kept as ${backup}.`;
 		}
@@ -283,6 +239,8 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 	}
 
 	return {
+		screenshotsDir,
+
 		sessionPath,
 
 		list: listProjects,
@@ -312,7 +270,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 					screenshotFolder:
 						optional(input.screenshotFolder) ??
 						existing?.screenshotFolder ??
-						path.join(picturesDir, 'Flow Photographer', safeFolderName(name)),
+						path.join(screenshotsDir, safeFolderName(name)),
 					createdAt: existing?.createdAt ?? new Date().toISOString(),
 					// Another site's cookies must never be sent to the new address.
 					session: hostChanged ? null : (existing?.session ?? null),

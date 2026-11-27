@@ -8,9 +8,10 @@ import type { Browser } from 'playwright-core';
 import type { LoginEvent } from '../shared/types.ts';
 import { isBrowserInstalled, launchChromium } from './browser.ts';
 import { probeLoginFields } from './login-page.ts';
-import { createLoginManager, probeAddress } from './login.ts';
+import { createLoginManager } from './login.ts';
+import { probeAddress } from './probe.ts';
 import { createProjectStore } from './projects.ts';
-import { startLoginSite } from './testing/login-site.ts';
+import { loggedInState, startLoginSite } from './testing/login-site.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
 let site: Awaited<ReturnType<typeof startLoginSite>>;
@@ -19,22 +20,6 @@ before(async () => {
 	site = await startLoginSite();
 });
 after(() => site?.close());
-
-const loggedInState = () => ({
-	cookies: [
-		{
-			name: 'sid',
-			value: 'test',
-			domain: '127.0.0.1',
-			path: '/',
-			expires: -1,
-			httpOnly: true,
-			secure: false,
-			sameSite: 'Lax' as const,
-		},
-	],
-	origins: [],
-});
 
 async function tempDir() {
 	return mkdtemp(path.join(tmpdir(), 'flow-login-'));
@@ -84,37 +69,6 @@ async function waitFor(events: LoginEvent[], state: LoginEvent['state'], timeout
 	}
 	assert.fail(`No ${state} event; got ${JSON.stringify(events)}`);
 }
-
-test('probeAddress without a session lands on the login page', { skip }, async () => {
-	const result = await probeAddress({ url: site.url, testAddress: site.url, storageStatePath: null });
-
-	assert.ok(result.ok);
-	assert.equal(result.loginPage, true);
-	assert.equal(result.url, `${site.url}login`);
-});
-
-test('probeAddress with a session lands on the app', { skip }, async () => {
-	const file = path.join(await tempDir(), 'state.json');
-
-	await writeFile(file, JSON.stringify(loggedInState()));
-
-	const result = await probeAddress({ url: site.url, testAddress: site.url, storageStatePath: file });
-
-	assert.ok(result.ok);
-	assert.equal(result.loginPage, false);
-	assert.equal(result.origin, new URL(site.url).origin);
-});
-
-test('probeAddress on a closed port is unreachable', { skip }, async () => {
-	const closed = await startLoginSite();
-
-	await closed.close();
-
-	const result = await probeAddress({ url: closed.url, testAddress: closed.url, storageStatePath: null });
-
-	assert.equal(result.ok, false);
-	assert.match(!result.ok ? result.message : '', /VPN/);
-});
 
 test('check reports none, expired and logged-in', { skip }, async (t) => {
 	const { store, project, manager } = await setup(t);
@@ -266,13 +220,6 @@ test('a browser that fails right after starting is closed', { skip }, async (t) 
 	assert.match(String(error.message), /boom/);
 	assert.equal(browsers[0]?.isConnected(), false);
 	assert.equal(manager.activeProjectId(), null);
-});
-
-test('probeAddress treats an error page as unreachable, not as the app', { skip }, async () => {
-	const result = await probeAddress({ url: `${site.url}down`, testAddress: site.url, storageStatePath: null });
-
-	assert.equal(result.ok, false);
-	assert.match(String(!result.ok && result.message), /503/);
 });
 
 test('a check on an environment that is down never reports logged-in', { skip }, async (t) => {

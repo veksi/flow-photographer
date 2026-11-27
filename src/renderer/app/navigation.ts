@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import type { SnapshotHint } from '../../shared/snapshot.ts';
 import type { Project, ProjectList } from '../../shared/types.ts';
 import { useBridge } from '../lib/bridge.tsx';
 import { keys, useProjects, useSetupCheck } from '../lib/queries.ts';
@@ -42,7 +43,7 @@ export function useNavigation() {
 	}
 
 	/** Only for `FLOW_SNAPSHOT` runs: opens the page they ask for on the newest project, whatever Setup says. */
-	async function openAsked(id: string, asked: 'project' | 'flow' | 'form') {
+	async function openAsked(id: string, asked: NonNullable<SnapshotHint['view']>) {
 		if (asked === 'project') return setView({ kind: 'project', id });
 		if (asked === 'form') return setView({ kind: 'form', id });
 

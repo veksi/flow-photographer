@@ -1,15 +1,20 @@
-import { defaultFolder } from './defaultFolder.ts';
+import { safeFolderName } from '../../../shared/folders.ts';
+import type { ProjectField } from '../../../shared/types.ts';
+import { useAppInfo } from '../../lib/queries.ts';
 import { FolderField } from './FolderField.tsx';
 import { FormSection } from './FormSection.tsx';
 import { TextField } from './TextField.tsx';
 
-export type FieldName = 'name' | 'testAddress' | 'appRepo' | 'e2eRepo' | 'figmaPage' | 'screenshotFolder';
-
 /** What every field takes: its value, how to change it, and the error from a failed save. */
-export type FieldProps = (name: FieldName) => { value: string; onChange: (value: string) => void; error?: string };
+export type FieldProps = (name: ProjectField) => { value: string; onChange: (value: string) => void; error?: string };
 
-/** The three panels of the project form. A new project (`isNew`) shows the default folder while the folder is empty. */
+/**
+ * The three panels of the project form. A new project (`isNew`) shows the folder the app will make for it while the
+ * folder is empty.
+ */
 export function FormFields({ props, isNew }: { props: FieldProps; isNew: boolean }) {
+	const screenshotsDir = useAppInfo().data?.screenshotsDir;
+
 	return (
 		<>
 			<FormSection caption="Basics">
@@ -40,7 +45,7 @@ export function FormFields({ props, isNew }: { props: FieldProps; isNew: boolean
 					label="Screenshot folder"
 					{...props('screenshotFolder')}
 					hint="Used when there is no Figma page."
-					placeholder={isNew ? defaultFolder(props('name').value) : undefined}
+					placeholder={isNew && screenshotsDir ? `${screenshotsDir}/${safeFolderName(props('name').value)}` : undefined}
 				/>
 			</FormSection>
 		</>

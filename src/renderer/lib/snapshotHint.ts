@@ -1,11 +1,7 @@
-/** What `FLOW_SNAPSHOT` runs can ask for through the page address: a theme and a page. Nothing else is read. */
-export interface SnapshotHint {
-	theme?: 'dark' | 'light';
-	view?: 'project' | 'flow' | 'form';
-}
+import { snapshotThemes, snapshotViews, type SnapshotHint } from '../../shared/snapshot.ts';
 
-const themes: readonly string[] = ['dark', 'light'];
-const views: readonly string[] = ['project', 'flow', 'form'];
+const themes: readonly string[] = snapshotThemes;
+const views: readonly string[] = snapshotViews;
 
 /** Reads `theme` and `view` from a hash like `#theme=dark&view=project`. Unknown keys and values are ignored. */
 export function parseSnapshotHint(hash: string): SnapshotHint {

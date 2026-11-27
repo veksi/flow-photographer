@@ -352,3 +352,34 @@ test('saveEdits refuses the same flow or screen twice', async () => {
 	assert.equal(result.ok, false);
 	assert.deepEqual(Object.keys(!result.ok ? result.errors : {}).sort(), ['0.screens.1.id', '1.id']);
 });
+
+test("the app's own access check fills in flows, but never over the designer's choice", async () => {
+	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
+	const scanned: ScannedFlow[] = [
+		{ id: 'offers', name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
+		{ id: 'about', name: 'About', start: '/about', access: 'unknown', screens: [] },
+		{ id: 'help', name: 'Help', start: '/help', access: 'unknown', screens: [] },
+	];
+
+	await store.applyScan(projectId, scanned, now);
+	// The designer decides About themselves, while the check is still running.
+	assert.ok(
+		(
+			await store.saveEdits(projectId, [
+				scanned[0],
+				{ ...scanned[1], access: 'logged-out' },
+				scanned[2],
+			] as ScannedFlow[])
+		).ok
+	);
+
+	const list = await store.setCheckedAccess(projectId, { offers: 'logged-in', about: 'logged-in', gone: 'logged-in' });
+	const byId = Object.fromEntries(list.flows.map((flow) => [flow.id, [flow.access, flow.accessFrom]]));
+
+	assert.deepEqual(byId, {
+		offers: ['logged-in', 'check'],
+		about: ['logged-out', 'designer'],
+		help: ['unknown', 'scan'],
+	});
+	assert.deepEqual(await store.get(projectId), list);
+});

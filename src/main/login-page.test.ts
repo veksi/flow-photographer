@@ -1,25 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLoginWatcher, hostKey, isLoginPage, isLoginPath, isSameHost } from './login-page.ts';
+import { createLoginWatcher, isLoginPage, isLoginPath } from './login-page.ts';
 
 const app = 'https://example.com';
 const appPage = { url: 'https://example.com/dashboard', hasPasswordField: false, hasOneTimeCodeField: false };
 const loginForm = { url: 'https://example.com/login', hasPasswordField: true, hasOneTimeCodeField: false };
 const codePage = { url: 'https://example.com/verify', hasPasswordField: false, hasOneTimeCodeField: true };
 const ssoPage = { url: 'https://idp.example.org/authorize', hasPasswordField: false, hasOneTimeCodeField: false };
-
-test('hostKey ignores scheme and www, keeps the port', () => {
-	assert.equal(hostKey('http://www.Example.com/a'), 'example.com');
-	assert.equal(hostKey('https://example.com:8443/'), 'example.com:8443');
-	assert.equal(hostKey('ftp://example.com'), null);
-	assert.equal(hostKey('not a url'), null);
-});
-
-test('isSameHost', () => {
-	assert.ok(isSameHost('https://www.example.com/dashboard', 'http://example.com'));
-	assert.ok(!isSameHost('http://localhost:4000/', 'http://localhost:3000/app/'));
-	assert.ok(!isSameHost('https://login.microsoftonline.com/x', 'https://example.com'));
-});
 
 test('isLoginPath matches path and hash segments', () => {
 	for (const url of [
@@ -56,7 +43,7 @@ test('watcher: no login page seen means never done', () => {
 	assert.equal(watcher.observe(appPage, 0), false);
 	assert.equal(watcher.observe(appPage, 1000), false);
 	assert.equal(watcher.observe(appPage, 5000), false);
-	assert.equal(watcher.seenLoginPage(), false);
+	assert.equal(watcher.acceptsOnClose(appPage), false);
 });
 
 test('watcher: done after 2 s on the app following a login page', () => {
@@ -66,7 +53,6 @@ test('watcher: done after 2 s on the app following a login page', () => {
 	assert.equal(watcher.observe(appPage, 100), false);
 	assert.equal(watcher.observe(appPage, 2099), false);
 	assert.equal(watcher.observe(appPage, 2100), true);
-	assert.equal(watcher.seenLoginPage(), true);
 });
 
 test('watcher: a login page in between restarts the 2 s', () => {
@@ -87,7 +73,7 @@ test('watcher: blank and browser error pages are not login pages', () => {
 
 	assert.equal(watcher.observe(blank, 0), false);
 	assert.equal(watcher.observe(error, 100), false);
-	assert.equal(watcher.seenLoginPage(), false);
+	assert.equal(watcher.acceptsOnClose(appPage), false, 'neither counts as a login page seen');
 	assert.equal(watcher.observe(appPage, 200), false);
 	assert.equal(watcher.observe(appPage, 5000), false);
 });

@@ -2,11 +2,11 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
-import type { ProjectInput, ScannedFlow } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
 import { devUrl } from './dev-url.ts';
 import { createFlowStore } from './flows.ts';
+import { flowEdits, projectId, projectInput } from './ipc-input.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
 import { run } from './run.ts';
@@ -14,65 +14,18 @@ import { createScanManager } from './scan.ts';
 import { checkSetup } from './setup-check.ts';
 import { loadShellPath } from './shell-path.ts';
 import { snapshotHash } from './snapshot-hash.ts';
-import { appRoot, applyUpdate, checkForUpdate, gitInfo } from './updater.ts';
+import { appRoot, createUpdater } from './updater.ts';
 
 const appName = 'Flow Photographer';
+
+const updater = createUpdater(appRoot);
 
 app.setName(appName);
 // For snapshots and tests: keep projects and sessions in a throwaway folder.
 if (process.env.FLOW_USER_DATA) app.setPath('userData', process.env.FLOW_USER_DATA);
 
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const projectFields = ['id', 'name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
-const maxFieldLength = 2000;
-
-function projectId(id: unknown): string {
-	if (typeof id !== 'string' || !uuidPattern.test(id)) throw new Error('Not a project id.');
-
-	return id;
-}
-
-/**
- * The window is not trusted: only known fields, strings or null, of sane length.
- */
-function projectInput(input: unknown): ProjectInput {
-	if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Not a project.');
-
-	const fields: Record<string, string | null> = {};
-
-	for (const [key, value] of Object.entries(input)) {
-		if (!projectFields.includes(key)) throw new Error(`Unknown field: ${key}`);
-		if (value !== null && (typeof value !== 'string' || value.length > maxFieldLength)) {
-			throw new Error(`Invalid value for ${key}.`);
-		}
-		fields[key] = value;
-	}
-	if (fields.id !== undefined && fields.id !== null) projectId(fields.id);
-
-	return {
-		...fields,
-		id: fields.id ?? undefined,
-		name: fields.name ?? '',
-		testAddress: fields.testAddress ?? '',
-	};
-}
-
 function sendToWindows(channel: string, event: unknown) {
 	for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, event);
-}
-
-const maxEditsLength = 200_000;
-
-/**
- * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
- */
-function flowEdits(edits: unknown): ScannedFlow[] {
-	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {
-		throw new Error('Not a list of flows.');
-	}
-	if (JSON.stringify(edits).length > maxEditsLength) throw new Error('The list of flows is too long.');
-
-	return edits;
 }
 
 /**
@@ -145,6 +98,11 @@ function registerProjectHandlers() {
 		emit: (event) => sendToWindows(channels.onScanState, event),
 	});
 
+	ipcMain.handle(channels.appInfo, async () => ({
+		version: app.getVersion(),
+		commit: await updater.currentCommit(),
+		screenshotsDir: store.screenshotsDir,
+	}));
 	ipcMain.handle(channels.listProjects, () => store.list());
 	ipcMain.handle(channels.saveProject, (_event, input) => store.save(projectInput(input)));
 	ipcMain.handle(channels.deleteProject, async (_event, id) => {
@@ -180,10 +138,9 @@ function registerProjectHandlers() {
 }
 
 ipcMain.handle(channels.checkSetup, () => checkSetup());
-ipcMain.handle(channels.appInfo, async () => ({ name: appName, version: app.getVersion(), ...(await gitInfo()) }));
-ipcMain.handle(channels.checkForUpdate, () => checkForUpdate());
+ipcMain.handle(channels.checkForUpdate, () => updater.checkForUpdate());
 ipcMain.handle(channels.applyUpdate, async () => {
-	const result = await applyUpdate();
+	const result = await updater.applyUpdate();
 
 	if (result.ok && result.updated) {
 		app.relaunch();

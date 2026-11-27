@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import type { LoginEvent, SessionStatus } from '../shared/types.ts';
-import { isBrowserInstalled, launchChromium } from './browser.ts';
-import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.ts';
+import { isSameHost } from './address.ts';
+import { isBrowserInstalled, launchChromium, viewport } from './browser.ts';
+import type { Launch } from './browser.ts';
+import { createLoginWatcher, isLoginPage, probeLoginFields } from './login-page.ts';
 import type { PageSample } from './login-page.ts';
+import { firstLine, probeAddress } from './probe.ts';
 import type { ProjectStore, StorageState } from './projects.ts';
 
 /**
@@ -14,75 +17,121 @@ import type { ProjectStore, StorageState } from './projects.ts';
  * checks only open a page and look at it. Session contents are never logged.
  */
 
-type Launch = (headless: boolean) => Promise<Browser>;
-
 type FinishHow = 'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout';
 
-/** The open login window. */
+/** A login event without its project. */
+type LoginUpdate = Omit<LoginEvent, 'projectId'>;
+
+/** The login in progress: starting up, or with its window open. */
 interface ActiveLogin {
 	projectId: string;
 	finish: (how: FinishHow) => Promise<void>;
 }
 
-const viewport = { width: 1440, height: 900 };
+interface LoginWindow {
+	browser: Browser;
+	context: BrowserContext;
+	page: Page;
+}
+
 const pollMs = 500;
 const loginTimeoutMs = 10 * 60_000;
-const loadTimeoutMs = 10_000;
-const settleTimeoutMs = 5000;
-
-const firstLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
 
 /**
- * Opens a URL headless, with a saved session or a clean browser, and says whether it landed on a
- * login page. Never types or clicks.
+ * Watches an open login window until the designer has logged in, closes it, cancels, or time runs
+ * out. Then it saves the session or says why not, and closes the browser.
+ *
+ * @param save Stores the session of a finished login.
+ * @param onEnd Called once, when the login is over either way.
+ * @returns `finish`, to end the login from outside (the designer confirmed or cancelled).
  */
-export async function probeAddress(
-	{ url, testAddress, storageStatePath }: { url: string; testAddress: string; storageStatePath: string | null },
-	launch: Launch = launchChromium
-): Promise<
-	{ ok: true; loginPage: boolean; url: string; origin: string; state: StorageState } | { ok: false; message: string }
-> {
-	let browser: Browser | undefined;
+function watchLogin({
+	window: { browser, context, page },
+	testAddress,
+	save,
+	emit,
+	onEnd,
+}: {
+	window: LoginWindow;
+	testAddress: string;
+	save: (state: StorageState, origin: string) => Promise<unknown>;
+	emit: (update: LoginUpdate) => void;
+	onEnd: () => void;
+}): ActiveLogin['finish'] {
+	const watcher = createLoginWatcher(testAddress);
+	/**
+	 * The last page seen, and the session while on the app (it can't be read after the window closes).
+	 */
+	const latest: { sample: PageSample | null; state: StorageState | null } = { sample: null, state: null };
+	let finished = false;
+	let looking = false;
 
-	try {
-		browser = await launch(true);
+	const currentPage = () => context.pages().at(-1);
 
-		const context = await browser.newContext({ viewport, storageState: storageStatePath ?? undefined });
-		const page = await context.newPage();
+	async function finish(how: FinishHow): Promise<void> {
+		if (finished) return;
+		finished = true;
+		clearInterval(poll);
+		clearTimeout(timeout);
 
-		const response = await page.goto(url, { waitUntil: 'load', timeout: loadTimeoutMs });
+		try {
+			const page = currentPage();
 
-		await page.waitForLoadState('networkidle', { timeout: settleTimeoutMs }).catch(() => undefined);
-
-		// A late redirect can destroy the page mid-look; look once more after it loads.
-		const fields = await page.evaluate(probeLoginFields).catch(async () => {
-			await page.waitForLoadState('load', { timeout: loadTimeoutMs });
-
-			return page.evaluate(probeLoginFields);
-		});
-		const finalUrl = page.url();
-		const status = response?.status() ?? 0;
-
-		// An error page has no login form either: without this, a site that is down would pass for the app.
-		if (status >= 400 && !fields.hasPasswordField && !fields.hasOneTimeCodeField) {
-			return {
-				ok: false,
-				message: `The address answered with an error (${status}). Check the address, and whether it needs VPN.`,
-			};
+			if ((how === 'detected' || how === 'confirmed') && page) {
+				await save(await context.storageState({ indexedDB: true }), new URL(page.url()).origin);
+				emit({ state: 'logged-in' });
+			} else if (how === 'closed' && latest.sample && latest.state && watcher.acceptsOnClose(latest.sample)) {
+				await save(latest.state, new URL(latest.sample.url).origin);
+				emit({ state: 'logged-in' });
+			} else {
+				emit({ state: how === 'timeout' ? 'timed-out' : 'not-logged-in' });
+			}
+		} catch (error) {
+			emit({ state: 'error', message: `Couldn't save the login: ${firstLine(error)}` });
+		} finally {
+			onEnd();
+			await browser.close().catch(() => undefined);
 		}
-
-		return {
-			ok: true,
-			loginPage: isLoginPage({ url: finalUrl, ...fields }, testAddress),
-			url: finalUrl,
-			origin: new URL(finalUrl).origin,
-			state: await context.storageState({ indexedDB: true }),
-		};
-	} catch (error) {
-		return { ok: false, message: `${firstLine(error)} Check the address, and whether it needs VPN.` };
-	} finally {
-		await browser?.close().catch(() => undefined);
 	}
+
+	async function look(): Promise<void> {
+		const page = currentPage();
+
+		if (looking || finished || !page) return;
+		looking = true;
+
+		try {
+			const fields = await page.evaluate(probeLoginFields);
+			const sample: PageSample = { url: page.url(), ...fields };
+
+			if (!isLoginPage(sample, testAddress) && isSameHost(sample.url, testAddress)) {
+				latest.state = await context.storageState({ indexedDB: true });
+			}
+			latest.sample = sample;
+			if (watcher.observe(sample, Date.now())) await finish('detected');
+		} catch {
+			// The page is navigating; look again on the next tick.
+		} finally {
+			looking = false;
+		}
+	}
+
+	const poll = setInterval(() => void look(), pollMs);
+	const timeout = setTimeout(() => void finish('timeout'), loginTimeoutMs);
+
+	browser.on('disconnected', () => void finish('closed'));
+	// On macOS the browser can outlive its last window, so a closed window ends the login too.
+	const endWhenLastPageCloses = (opened: Page) =>
+		opened.on('close', () => {
+			if (!context.pages().length) void finish('closed');
+		});
+
+	endWhenLastPageCloses(page);
+	context.on('page', endWhenLastPageCloses);
+
+	emit({ state: 'waiting' });
+
+	return finish;
 }
 
 /**
@@ -101,7 +150,7 @@ export function createLoginManager({
 	const checks = new Map<string, Promise<SessionStatus>>();
 
 	/** A browser with one empty page. A browser that starts but can't be used is closed again. */
-	async function openWindow(): Promise<{ browser: Browser; context: BrowserContext; page: Page }> {
+	async function openWindow(): Promise<LoginWindow> {
 		const browser = await launch(false);
 
 		try {
@@ -133,10 +182,15 @@ export function createLoginManager({
 
 		active = claim;
 
-		/** Ends a login that never got its window. Only this login's claim is released. */
-		const stop = (event: Omit<LoginEvent, 'projectId'>) => {
+		const say = (update: LoginUpdate) => emit({ projectId, ...update });
+		/** Only this login's claim is released: a later login may hold the place by then. */
+		const release = () => {
 			if (active === claim) active = null;
-			emit({ projectId, ...event });
+		};
+		/** Ends a login that never got its window. */
+		const stop = (update: LoginUpdate) => {
+			release();
+			say(update);
 		};
 		let project: Awaited<ReturnType<ProjectStore['get']>>;
 
@@ -151,102 +205,30 @@ export function createLoginManager({
 		}
 		if (cancelled) return stop({ state: 'not-logged-in' });
 
-		let opened: Awaited<ReturnType<typeof openWindow>>;
+		let window: LoginWindow;
 
 		try {
-			opened = await openWindow();
+			window = await openWindow();
 		} catch (error) {
 			return stop({ state: 'error', message: `Couldn't open the browser: ${firstLine(error)}` });
 		}
-
-		const { browser, context, page } = opened;
-
 		if (cancelled) {
-			await browser.close().catch(() => undefined);
+			await window.browser.close().catch(() => undefined);
 
 			return stop({ state: 'not-logged-in' });
 		}
 
 		const { testAddress } = project;
-		const watcher = createLoginWatcher(testAddress);
-		/**
-		 * The last page seen, and the session while on the app (it can't be read after the window closes).
-		 */
-		const latest: { sample: PageSample | null; state: StorageState | null } = { sample: null, state: null };
-		let finished = false;
-		let looking = false;
-		let poll: NodeJS.Timeout | undefined;
-		let timeout: NodeJS.Timeout | undefined;
 
-		const currentPage = () => context.pages().at(-1);
-
-		async function save(state: StorageState, origin: string): Promise<void> {
-			await store.writeSession(projectId, state, origin, testAddress);
-			emit({ projectId, state: 'logged-in' });
-		}
-
-		async function finish(how: FinishHow): Promise<void> {
-			if (finished) return;
-			finished = true;
-			clearInterval(poll);
-			clearTimeout(timeout);
-
-			try {
-				const page = currentPage();
-
-				if ((how === 'detected' || how === 'confirmed') && page) {
-					await save(await context.storageState({ indexedDB: true }), new URL(page.url()).origin);
-				} else if (how === 'closed' && latest.sample && latest.state && watcher.acceptsOnClose(latest.sample)) {
-					await save(latest.state, new URL(latest.sample.url).origin);
-				} else {
-					emit({ projectId, state: how === 'timeout' ? 'timed-out' : 'not-logged-in' });
-				}
-			} catch (error) {
-				emit({ projectId, state: 'error', message: `Couldn't save the login: ${firstLine(error)}` });
-			} finally {
-				if (active === claim) active = null;
-				await browser.close().catch(() => undefined);
-			}
-		}
-
-		async function look(): Promise<void> {
-			const page = currentPage();
-
-			if (looking || finished || !page) return;
-			looking = true;
-
-			try {
-				const fields = await page.evaluate(probeLoginFields);
-				const sample: PageSample = { url: page.url(), ...fields };
-
-				if (!isLoginPage(sample, testAddress) && isSameHost(sample.url, testAddress)) {
-					latest.state = await context.storageState({ indexedDB: true });
-				}
-				latest.sample = sample;
-				if (watcher.observe(sample, Date.now())) await finish('detected');
-			} catch {
-				// The page is navigating; look again on the next tick.
-			} finally {
-				looking = false;
-			}
-		}
-
-		claim.finish = finish;
-		browser.on('disconnected', () => void finish('closed'));
-		// On macOS the browser can outlive its last window, so a closed window ends the login too.
-		const endWhenLastPageCloses = (opened: Page) =>
-			opened.on('close', () => {
-				if (!context.pages().length) void finish('closed');
-			});
-
-		endWhenLastPageCloses(page);
-		context.on('page', endWhenLastPageCloses);
-
-		emit({ projectId, state: 'waiting' });
-		poll = setInterval(() => void look(), pollMs);
-		timeout = setTimeout(() => void finish('timeout'), loginTimeoutMs);
+		claim.finish = watchLogin({
+			window,
+			testAddress,
+			save: (state, origin) => store.writeSession(projectId, state, origin, testAddress),
+			emit: say,
+			onEnd: release,
+		});
 		// A wrong address still leaves the window open, showing the browser's error page.
-		await page.goto(testAddress).catch(() => undefined);
+		await window.page.goto(testAddress).catch(() => undefined);
 	}
 
 	async function runCheck(projectId: string): Promise<SessionStatus> {

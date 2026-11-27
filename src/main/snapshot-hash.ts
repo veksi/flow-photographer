@@ -1,10 +1,12 @@
+import { snapshotThemes, snapshotViews } from '../shared/snapshot.ts';
+
 /**
  * The page address hash for `FLOW_SNAPSHOT` runs: `FLOW_THEME` (dark or light) and `FLOW_VIEW` (project, flow or form)
  * tell the window which theme and page to show, so a picture can be taken of each. Anything else is dropped, and a
  * normal run (no `FLOW_SNAPSHOT`) gets no hash at all.
  */
-const themes = ['dark', 'light'];
-const views = ['project', 'flow', 'form'];
+const themes: readonly string[] = snapshotThemes;
+const views: readonly string[] = snapshotViews;
 
 export function snapshotHash(env: Record<string, string | undefined>): string {
 	if (!env.FLOW_SNAPSHOT) return '';

@@ -1,14 +1,19 @@
-import { isBrowserInstalled } from './browser.ts';
+import packageJson from '../../package.json' with { type: 'json' };
 import type { SetupItem } from '../shared/types.ts';
+import { isBrowserInstalled } from './browser.ts';
 import { run } from './run.ts';
 
-const minimum = { node: '24.5.0', pnpm: '11.9.0' };
+/** The oldest Node and pnpm the app runs with: the `engines` of package.json, without the `^`. */
+export const minimum = {
+	node: packageJson.engines.node.replace(/^\D+/, ''),
+	pnpm: packageJson.engines.pnpm.replace(/^\D+/, ''),
+};
 
 /** First `x.y.z` in a text, or null. */
-const versionIn = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1, 4).map(Number) ?? null;
+export const versionIn = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1, 4).map(Number) ?? null;
 
 /** True when `found` is at least `wanted`. */
-function atLeast(found: number[], wanted: string): boolean {
+export function atLeast(found: number[], wanted: string): boolean {
 	const want = wanted.split('.').map(Number);
 
 	for (let i = 0; i < 3; i++) {

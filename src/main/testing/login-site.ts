@@ -25,6 +25,23 @@ const loginForm = page(
 
 const appPage = page('App', '<h1>App</h1><p>You are logged in.</p>');
 
+/** A saved session (Playwright's `storageState`) that the site takes as logged in. */
+export const loggedInState = () => ({
+	cookies: [
+		{
+			name: 'sid',
+			value: 'test',
+			domain: '127.0.0.1',
+			path: '/',
+			expires: -1,
+			httpOnly: true,
+			secure: false,
+			sameSite: 'Lax' as const,
+		},
+	],
+	origins: [],
+});
+
 export function startLoginSite(): Promise<{ url: string; close: () => Promise<void> }> {
 	const server = createServer((request, response) => {
 		const loggedIn = /(?:^|;\s*)sid=test(?:;|$)/.test(request.headers.cookie ?? '');

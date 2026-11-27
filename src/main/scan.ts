@@ -1,7 +1,9 @@
+import { accessValues, screenKinds } from '../shared/types.ts';
 import type { Access, FlowList, Project, ScanEvent } from '../shared/types.ts';
 import type { FlowStore } from './flows.ts';
-import { parseScanResult } from './flows.ts';
-import { probeAddress } from './login.ts';
+import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
+import { createProber } from './probe.ts';
+import type { Prober, ProbeResult } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { run } from './run.ts';
@@ -17,8 +19,6 @@ import { run } from './run.ts';
  */
 
 export type ScanManager = ReturnType<typeof createScanManager>;
-
-type ProbeResult = Awaited<ReturnType<typeof probeAddress>>;
 
 const scanTimeoutMs = 15 * 60_000;
 
@@ -36,7 +36,7 @@ const schema = {
 					id: { type: 'string' },
 					name: { type: 'string' },
 					start: { type: 'string' },
-					access: { enum: ['logged-in', 'logged-out', 'unknown'] },
+					access: { enum: accessValues },
 					screens: {
 						type: 'array',
 						items: {
@@ -44,7 +44,7 @@ const schema = {
 							properties: {
 								id: { type: 'string' },
 								name: { type: 'string' },
-								kind: { enum: ['page', 'state'] },
+								kind: { enum: screenKinds },
 							},
 							required: ['id', 'name', 'kind'],
 						},
@@ -74,7 +74,7 @@ Read the code (routes, pages, navigation, route guards) and return the app's use
 - access: "logged-in" when the start page is behind the login (a route guard, auth middleware, a protected layout), "logged-out" when it is public, "unknown" when you can't tell.
 - screens: in the order a user sees them. Include each page, and the states worth a screenshot: an empty list, a validation error, an open modal, a filled-in form, a success message. Give each an id (reuse existing ones), a name a designer would recognise, and kind "page" or "state".
 
-Rules: only read files. Never open .env files, keys or credentials. Return at most 40 flows and 15 screens per flow. Leave out debug and error pages unless they belong to a flow.
+Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxFlows} flows and ${maxScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.
 
 Existing list (JSON):
 ${JSON.stringify(existing)}
@@ -151,33 +151,43 @@ export function createScanManager({
 	flows,
 	emit,
 	runClaude = (args, options) => run('claude', args, { ...options, timeoutMs: scanTimeoutMs }),
-	probe = probeAddress,
+	createProber: openProber = createProber,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
 	emit: (event: ScanEvent) => void;
 	runClaude?: (args: string[], options: { cwd: string; signal: AbortSignal }) => Promise<RunResult>;
-	probe?: typeof probeAddress;
+	createProber?: () => Prober;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
 	/**
-	 * Checks flows whose access is still unknown by opening their start page without a session.
+	 * Checks flows whose access is still unknown by opening their start page without a session, all
+	 * in one browser. Cancelling closes the browser, which ends the look in progress.
 	 */
 	async function checkAccess(project: Project, list: FlowList, signal: AbortSignal): Promise<Record<string, Access>> {
 		const checked: Record<string, Access> = {};
+		const prober = openProber();
+		const closeOnCancel = () => void prober.close();
 
-		for (const flow of list.flows) {
-			if (signal.aborted) break;
-			if (flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing) continue;
+		signal.addEventListener('abort', closeOnCancel);
 
-			const url = new URL(flow.start, project.testAddress).href;
-			const access = accessFromProbe(
-				url,
-				await probe({ url, testAddress: project.testAddress, storageStatePath: null })
-			);
+		try {
+			for (const flow of list.flows) {
+				if (signal.aborted) break;
+				if (flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing) continue;
 
-			if (access !== 'unknown') checked[flow.id] = access;
+				const url = new URL(flow.start, project.testAddress).href;
+				const access = accessFromProbe(
+					url,
+					await prober.probe({ url, testAddress: project.testAddress, storageStatePath: null })
+				);
+
+				if (access !== 'unknown') checked[flow.id] = access;
+			}
+		} finally {
+			signal.removeEventListener('abort', closeOnCancel);
+			await prober.close();
 		}
 
 		return checked;

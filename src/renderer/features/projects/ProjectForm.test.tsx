@@ -118,20 +118,34 @@ describe('ProjectForm', () => {
 		expect(screen.getByLabelText('Name')).toHaveValue('Shop');
 	});
 
-	test('shows the default folder for a new project', async () => {
+	test('shows the default folder for a new project, under the folder the app says and named as the app will name it', async () => {
 		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />);
+		const folder = () => screen.getByLabelText('Screenshot folder');
 
-		expect(screen.getByLabelText('Screenshot folder')).toHaveAttribute(
-			'placeholder',
-			'~/Pictures/Flow Photographer/Project'
+		await waitFor(() =>
+			expect(folder()).toHaveAttribute('placeholder', '/Users/me/Pictures/Flow Photographer/Project')
 		);
 
 		await user.type(screen.getByLabelText('Name'), 'A/B');
+		expect(folder()).toHaveAttribute('placeholder', '/Users/me/Pictures/Flow Photographer/A-B');
 
-		expect(screen.getByLabelText('Screenshot folder')).toHaveAttribute(
-			'placeholder',
-			'~/Pictures/Flow Photographer/A-B'
-		);
+		// The same limits as the folder the app makes: at most 80 characters.
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'x'.repeat(90));
+		expect(folder()).toHaveAttribute('placeholder', `/Users/me/Pictures/Flow Photographer/${'x'.repeat(80)}`);
+	});
+
+	test('shows no default folder until the app has said where it is, and none when editing', async () => {
+		const never = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({ appInfo: vi.fn(() => new Promise<never>(() => {})) }),
+		});
+
+		expect(screen.getByLabelText('Screenshot folder')).not.toHaveAttribute('placeholder');
+		never.unmount();
+
+		renderWithApp(<ProjectForm project={projectFixture()} {...handlers()} />);
+		await waitFor(() => expect(screen.getByLabelText('Screenshot folder')).toHaveValue('/tmp/alpha'));
+		expect(screen.getByLabelText('Screenshot folder')).not.toHaveAttribute('placeholder');
 	});
 
 	test('has no default folder placeholder when editing', () => {

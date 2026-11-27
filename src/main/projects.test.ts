@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { SaveResult } from '../shared/types.ts';
-import { createProjectStore, safeFolderName } from './projects.ts';
+import { safeFolderName } from '../shared/folders.ts';
+import { createProjectStore } from './projects.ts';
 
 async function setup() {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));

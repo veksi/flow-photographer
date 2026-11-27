@@ -1,8 +1,9 @@
+import { isSameHost } from './address.ts';
+
 /**
  * Telling a login page from the app behind it. Used by the login window (has the designer logged
- * in yet?), the session check (is the saved session still good?) and, later, flow detection (is
- * this screen behind the login?). Everything here is pure except `probeLoginFields`, which runs
- * inside the page.
+ * in yet?), the session check (is the saved session still good?) and the scan (is this flow behind
+ * the login?). Everything here is pure except `probeLoginFields`, which runs inside the page.
  */
 
 /** URL path segments that mark a login, sign-in or one-time-code page. */
@@ -16,31 +17,6 @@ export interface PageSample {
 	url: string;
 	hasPasswordField: boolean;
 	hasOneTimeCodeField: boolean;
-}
-
-/**
- * The host of an http(s) URL in lowercase without a leading `www.`, port kept: the typed address
- * often redirects from http to https or adds `www.`, and both should still count as the same app.
- *
- * @returns null when the URL isn't http or https.
- */
-export function hostKey(url: string): string | null {
-	let parsed: URL;
-
-	try {
-		parsed = new URL(url);
-	} catch {
-		return null;
-	}
-	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-
-	return parsed.host.toLowerCase().replace(/^www\./, '');
-}
-
-export function isSameHost(url: string, testAddress: string): boolean {
-	const host = hostKey(url);
-
-	return host !== null && host === hostKey(testAddress);
 }
 
 /**
@@ -102,10 +78,6 @@ export function createLoginWatcher(testAddress: string) {
 		/** For a window the designer closed: the last page counts without the 2 s wait. */
 		acceptsOnClose(sample: PageSample): boolean {
 			return seenLogin && !isLoginPage(sample, testAddress);
-		},
-
-		seenLoginPage(): boolean {
-			return seenLogin;
 		},
 	};
 }

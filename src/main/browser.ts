@@ -1,6 +1,7 @@
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { run } from './run.ts';
 import { appRoot } from './updater.ts';
 
@@ -8,6 +9,12 @@ import { appRoot } from './updater.ts';
  * Playwright's own Chromium, used for the login window and session checks. It is downloaded once
  * per Mac (about 150 MB) into Playwright's cache, by the setup check's Install button.
  */
+
+/** Starts a browser; tests pass their own. */
+export type Launch = (headless: boolean) => Promise<Browser>;
+
+/** The window size of the login window and of every headless look at a page. */
+export const viewport = { width: 1440, height: 900 };
 
 export async function isBrowserInstalled(): Promise<boolean> {
 	try {
@@ -29,6 +36,6 @@ export function installBrowser() {
 	return run('node', [cli, 'install', '--no-shell', 'chromium'], { timeoutMs: 15 * 60_000 });
 }
 
-export function launchChromium(headless: boolean) {
+export function launchChromium(headless: boolean): Promise<Browser> {
 	return chromium.launch({ headless, channel: 'chromium' });
 }

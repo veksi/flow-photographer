@@ -1,13 +1,17 @@
 /** Values the window and the main process pass to each other. */
 
-export type Access = 'logged-in' | 'logged-out' | 'unknown';
+export const accessValues = ['logged-in', 'logged-out', 'unknown'] as const;
+export type Access = (typeof accessValues)[number];
+
+/** A page of its own, or a state of a page (a modal, an error, an empty list). */
+export const screenKinds = ['page', 'state'] as const;
+export type ScreenKind = (typeof screenKinds)[number];
 
 export interface Screen {
 	/** Unique within its flow. */
 	id: string;
 	name: string;
-	/** A page of its own, or a state of a page (a modal, an error, an empty list). */
-	kind: 'page' | 'state';
+	kind: ScreenKind;
 	origin: 'scan' | 'designer';
 	/** The designer changed it, so a rescan leaves it alone. */
 	edited: boolean;
@@ -42,7 +46,7 @@ export interface FlowList {
 export interface ScannedScreen {
 	id?: string;
 	name: string;
-	kind: 'page' | 'state';
+	kind: ScreenKind;
 }
 
 export interface ScannedFlow {
@@ -80,6 +84,10 @@ export interface ProjectList {
 	projects: Project[];
 	notice: string | null;
 }
+
+/** The fields of the project form, in its order. */
+export const projectFields = ['name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'] as const;
+export type ProjectField = (typeof projectFields)[number];
 
 /** What the form sends. A missing or empty optional field means "none". */
 export interface ProjectInput {
@@ -135,10 +143,11 @@ export interface UpdateStatus {
 }
 
 export interface AppInfo {
-	name: string;
 	version: string;
+	/** The short commit this copy runs. */
 	commit: string;
-	branch: string;
+	/** The folder new projects' screenshot folders are made in. */
+	screenshotsDir: string;
 }
 
 export type SaveFlowsResult = { ok: true; list: FlowList } | { ok: false; errors: Record<string, string> };

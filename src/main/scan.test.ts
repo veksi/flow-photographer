@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { ScanEvent } from '../shared/types.ts';
-import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
+import { accessValues, screenKinds } from '../shared/types.ts';
+import { createFlowStore, maxFlows, maxScreens } from './flows.ts';
+import type { ProbeResult } from './probe.ts';
 import { accessFromProbe, createScanManager, scanArgs } from './scan.ts';
 
 const answer = (flows: object[]): RunResult => ({
@@ -50,7 +52,13 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 	for (const rule of ['Read(**/.env)', 'Read(**/.env.*)', 'Grep(**/.env)', 'Grep(**/.env.*)']) {
 		assert.ok(deny.includes(rule), rule);
 	}
-	assert.ok(JSON.parse(String(after('--json-schema'))).properties.flows);
+
+	const flow = JSON.parse(String(after('--json-schema'))).properties.flows.items.properties;
+
+	// The schema and the prompt state the same values and limits the store checks.
+	assert.deepEqual(flow.access.enum, [...accessValues]);
+	assert.deepEqual(flow.screens.items.properties.kind.enum, [...screenKinds]);
+	assert.ok(String(args[1]).includes(`at most ${maxFlows} flows and ${maxScreens} screens per flow`));
 	assert.match(String(args[1]), /"log-in"/);
 	assert.match(String(args[1]), /"form"/);
 	assert.match(String(args[1]), /Never open \.env files/);
@@ -87,6 +95,8 @@ async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]>
 
 	const events: ScanEvent[] = [];
 	const calls: { command: string; args: string[]; cwd?: string }[] = [];
+	/** One per access check: the addresses it looked at, and whether it was closed. */
+	const probers: { probed: string[]; closed: boolean }[] = [];
 	const manager = createScanManager({
 		projects,
 		flows,
@@ -99,17 +109,26 @@ async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]>
 				{ id: 'offers', name: 'Offers', start: '/offers', access: 'logged-in', screens: [] },
 			]);
 		},
-		probe: async ({ url }) => ({
-			ok: true,
-			loginPage: true,
-			url,
-			origin: new URL(url).origin,
-			state: { cookies: [], origins: [] },
-		}),
+		createProber: () => {
+			const prober = { probed: [] as string[], closed: false };
+
+			probers.push(prober);
+
+			return {
+				probe: async ({ url }): Promise<ProbeResult> => {
+					prober.probed.push(url);
+
+					return { ok: true, loginPage: true, url, origin: new URL(url).origin, state: { cookies: [], origins: [] } };
+				},
+				close: async () => {
+					prober.closed = true;
+				},
+			};
+		},
 		...overrides,
 	});
 
-	return { project: saved.project, projects, flows, events, calls, manager };
+	return { project: saved.project, projects, flows, events, calls, probers, manager };
 }
 
 test('a scan runs Claude in the app repo, saves the flows and checks unknown access', async () => {
@@ -131,6 +150,52 @@ test('a scan runs Claude in the app repo, saves the flows and checks unknown acc
 	assert.equal(login?.access, 'logged-out');
 	assert.equal(login?.accessFrom, 'check');
 	assert.equal(list.flows.find((f) => f.id === 'offers')?.accessFrom, 'scan');
+});
+
+test('the access check looks at every unknown flow with one browser, and closes it', async () => {
+	const { project, probers, manager } = await setup({
+		runClaude: async () =>
+			answer([
+				{ id: 'log-in', name: 'Log in', start: '/login', access: 'unknown', screens: [] },
+				{ id: 'offers', name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
+				{ id: 'about', name: 'About', start: '/about', access: 'logged-out', screens: [] },
+			]),
+	});
+
+	await manager.start(project.id);
+
+	assert.deepEqual(probers, [{ probed: ['https://example.com/login', 'https://example.com/offers'], closed: true }]);
+});
+
+test('cancelling during the access check closes its browser at once', async () => {
+	let looking: () => void = () => undefined;
+	const reachedCheck = new Promise<void>((resolve) => {
+		looking = resolve;
+	});
+	let closed = false;
+	let endLook: (result: ProbeResult) => void = () => undefined;
+	const { project, events, manager } = await setup({
+		createProber: () => ({
+			// A look that only ends when the browser is closed under it.
+			probe: () =>
+				new Promise<ProbeResult>((resolve) => {
+					endLook = resolve;
+					looking();
+				}),
+			close: async () => {
+				closed = true;
+				endLook({ ok: false, message: 'Browser closed.' });
+			},
+		}),
+	});
+	const scan = manager.start(project.id);
+
+	await reachedCheck;
+	manager.cancel();
+	await scan;
+
+	assert.equal(closed, true);
+	assert.equal(events.at(-1)?.state, 'cancelled');
 });
 
 test('a scan needs an app repo', async () => {

@@ -1,16 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import type { Project, ProjectInput } from '../../../shared/types.ts';
+import { projectFields } from '../../../shared/types.ts';
+import type { Project, ProjectField, ProjectInput } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { PageTitle } from '../../ui/PageTitle.tsx';
-import { FormFields, type FieldName } from './FormFields.tsx';
+import { FormFields } from './FormFields.tsx';
 import { useDeleteProject } from './useDeleteProject.ts';
-
-const fieldNames: FieldName[] = ['name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
 
 /**
  * The project form, for adding (project null) or editing. What the designer types lives here, so a project reload or an
@@ -29,7 +28,7 @@ export function ProjectForm({
 }) {
 	const bridge = useBridge();
 	const client = useQueryClient();
-	const [values, setValues] = useState<Record<FieldName, string>>(() => ({
+	const [values, setValues] = useState<Record<ProjectField, string>>(() => ({
 		name: project?.name ?? '',
 		testAddress: project?.testAddress ?? '',
 		appRepo: project?.appRepo ?? '',
@@ -41,8 +40,8 @@ export function ProjectForm({
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
 
-	const set = (name: FieldName, value: string) => setValues((current) => ({ ...current, [name]: value }));
-	const props = (name: FieldName) => ({
+	const set = (name: ProjectField, value: string) => setValues((current) => ({ ...current, [name]: value }));
+	const props = (name: ProjectField) => ({
 		value: values[name],
 		onChange: (value: string) => set(name, value),
 		error: errors[name],
@@ -55,7 +54,7 @@ export function ProjectForm({
 		setErrors({});
 		setFormError('');
 
-		const trimmed = Object.fromEntries(fieldNames.map((name) => [name, values[name].trim() || null]));
+		const trimmed = Object.fromEntries(projectFields.map((name) => [name, values[name].trim() || null]));
 		const input: ProjectInput = { ...trimmed, name: trimmed.name ?? '', testAddress: trimmed.testAddress ?? '' };
 
 		if (project) input.id = project.id;
@@ -75,7 +74,7 @@ export function ProjectForm({
 			const fieldErrors: Record<string, string> = {};
 
 			for (const [key, message] of Object.entries(result.errors)) {
-				if (fieldNames.includes(key as FieldName)) fieldErrors[key] = message;
+				if (projectFields.includes(key as ProjectField)) fieldErrors[key] = message;
 				else setFormError(message);
 			}
 			setErrors(fieldErrors);

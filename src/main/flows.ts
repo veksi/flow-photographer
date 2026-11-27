@@ -1,7 +1,9 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { accessValues, screenKinds } from '../shared/types.ts';
 import type { Access, Flow, FlowList, SaveFlowsResult, ScannedFlow, ScannedScreen, Screen } from '../shared/types.ts';
-import { uuidPattern, writeAtomic } from './projects.ts';
+import { uuidPattern } from './projects.ts';
+import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
 /**
  * The flows of a project and the screens in each, as the designer will pick them for screenshots.
@@ -17,14 +19,12 @@ import { uuidPattern, writeAtomic } from './projects.ts';
 export type FlowStore = ReturnType<typeof createFlowStore>;
 
 /** What one scan may return. */
-const maxFlows = 40;
-const maxScreens = 15;
+export const maxFlows = 40;
+export const maxScreens = 15;
 /** What a list may hold in all: scans add to it and keep what they no longer find. */
 const maxStoredFlows = 500;
 const maxStoredScreens = 100;
 const maxName = 120;
-const accessValues: unknown[] = ['logged-in', 'logged-out', 'unknown'];
-const kinds: unknown[] = ['page', 'state'];
 
 const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [] });
 
@@ -176,7 +176,7 @@ export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[
 		for (const screen of flow.screens.slice(0, maxScreens)) {
 			const screenName = text(screen?.name);
 
-			if (!screenName || !kinds.includes(screen?.kind)) {
+			if (!screenName || !screenKinds.includes(screen?.kind)) {
 				return { ok: false, message: `Claude's answer had a screen that doesn't fit in ${name}.` };
 			}
 			screens.push({ ...(text(screen.id) && { id: text(screen.id) }), name: screenName, kind: screen.kind });
@@ -215,7 +215,7 @@ function validateEdits(edits: ScannedFlow[]): Record<string, string> {
 			if (screen?.id && screenIds.has(screen.id)) errors[`${i}.screens.${j}.id`] = 'This screen is in the flow twice.';
 			if (screen?.id) screenIds.add(screen.id);
 			if (!text(screen?.name)) errors[`${i}.screens.${j}.name`] = 'Enter a name.';
-			if (!kinds.includes(screen?.kind)) errors[`${i}.screens.${j}.kind`] = 'Choose page or state.';
+			if (!screenKinds.includes(screen?.kind)) errors[`${i}.screens.${j}.kind`] = 'Choose page or state.';
 		});
 	});
 
@@ -276,18 +276,7 @@ function applyEdits(list: FlowList, edits: ScannedFlow[]): FlowList {
 
 export function createFlowStore({ dataDir }: { dataDir: string }) {
 	const flowsDir = path.join(dataDir, 'flows');
-	let queue = Promise.resolve();
-
-	function exclusive<T>(change: () => Promise<T>): Promise<T> {
-		const result = queue.then(change, change);
-
-		queue = result.then(
-			() => undefined,
-			() => undefined
-		);
-
-		return result;
-	}
+	const exclusive = createQueue();
 
 	function fileOf(projectId: string): string {
 		if (!uuidPattern.test(projectId)) throw new Error('Not a project id.');
@@ -311,7 +300,7 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		} catch {
 			// Damaged: kept aside below.
 		}
-		await rename(file, `${file}.damaged-${Date.now()}`).catch(() => undefined);
+		await rename(file, damagedPath(file)).catch(() => undefined);
 
 		return emptyList();
 	}

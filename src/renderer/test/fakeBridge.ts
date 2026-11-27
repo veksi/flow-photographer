@@ -30,7 +30,11 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 	const loginListeners = new Set<(event: LoginEvent) => void>();
 	const scanListeners = new Set<(event: ScanEvent) => void>();
 	const bridge: FlowBridge = {
-		appInfo: vi.fn(async () => ({ name: 'Flow Photographer', version: '0.1.0', commit: 'abc1234', branch: 'main' })),
+		appInfo: vi.fn(async () => ({
+			version: '0.1.0',
+			commit: 'abc1234',
+			screenshotsDir: '/Users/me/Pictures/Flow Photographer',
+		})),
 		checkSetup: vi.fn(async () => []),
 		checkForUpdate: vi.fn(async () => ({ state: 'up-to-date' as const })),
 		applyUpdate: vi.fn(async () => ({ ok: true, updated: true })),
