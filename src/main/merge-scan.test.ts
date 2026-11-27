@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { Flow, FlowEdit, FlowList, FlowState, ScannedFlow } from '../shared/types.ts';
 import { createFlowStore } from './flows.ts';
-import { flowKey, mergeScan, screenKey } from './merge-scan.ts';
+import { flowKey, mergeScan, newFlow, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const t0 = '2026-11-27T10:00:00.000Z';
@@ -651,6 +651,95 @@ test('a dropped screen is dropped again without asking', async () => {
 
 	assert.deepEqual(list.conflicts, []);
 	assert.equal(list.flows[1]?.screens.length, 2);
+	assert.deepEqual(summary, none);
+});
+
+test('a dropped flow stays dropped after the hidden flow it resembled is restored', async () => {
+	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-merge-')) });
+
+	await store.applyScan(projectId, [sign, checkout], t0);
+
+	const hidden = await store.saveEdits(
+		projectId,
+		[edit((await store.get(projectId)).flows[0]!, { state: 'deleted' })],
+		tEdit
+	);
+
+	assert.ok(hidden.ok);
+
+	const restored = await store.saveEdits(projectId, [edit(hidden.list.flows[0]!, { state: 'active' })], tEdit);
+
+	assert.ok(restored.ok);
+
+	const { list, summary } = mergeScan({ ...restored.list, resolved: [signatureKey] }, [signature], t1);
+
+	assert.deepEqual(ids(list), ['sign', 'checkout']);
+	assert.deepEqual(list.conflicts, []);
+	assert.deepEqual(summary, none);
+});
+
+test('a dropped screen stays dropped after the deleted screen it resembled is restored', async () => {
+	const dup = { id: 'no-items', name: 'Empty cart', kind: 'state' as const };
+	const stored = await withHidden();
+	const flow = stored.flows[1]!;
+	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-merge-')) });
+
+	await store.applyScan(projectId, [sign, checkout], t0);
+
+	const restored = await store.saveEdits(
+		projectId,
+		[edit(flow, { screens: edit(flow).screens.map((s) => ({ ...s, deleted: false })) })],
+		tEdit
+	);
+
+	assert.ok(restored.ok);
+
+	const { list, summary } = mergeScan(
+		{ ...restored.list, resolved: [screenKey('checkout', 'no-items', 'Empty cart')] },
+		[{ ...checkout, screens: [...checkout.screens, dup] }],
+		t1
+	);
+
+	assert.deepEqual(list.conflicts, []);
+	assert.deepEqual(
+		list.flows.find((f) => f.id === 'checkout')?.screens.map((s) => s.id),
+		['cart', 'empty']
+	);
+	assert.deepEqual(summary, none);
+});
+
+test('a dropped item is not counted as left out when the list is full', async () => {
+	const full: FlowList = {
+		...empty,
+		resolved: [signatureKey],
+		flows: Array.from({ length: 500 }, (_, i) =>
+			newFlow({ name: 'Flow', start: '/x', access: 'unknown', screens: [] }, `f${i}`, null)
+		),
+	};
+	const plain: ScannedFlow = {
+		id: 'signature',
+		name: 'Signature',
+		start: '/contracts/1/signature',
+		access: 'logged-in',
+		screens: [],
+	};
+	const { list, summary } = mergeScan(full, [plain], t1);
+
+	assert.equal(list.flows.length, 500);
+	assert.deepEqual(summary, none);
+});
+
+test('a flow key ignores a trailing slash and spaces in the start path', () => {
+	assert.equal(flowKey('a', '/offers/'), flowKey('a', ' /offers'));
+	assert.equal(flowKey('a', '/'), JSON.stringify(['flow', 'a', '/']));
+});
+
+test('the same item coming back with a trailing slash is still dropped', async () => {
+	const stored = { ...(await withHidden()), resolved: [signatureKey] };
+	const { list, summary } = mergeScan(stored, [{ ...signature, start: '/contracts/1/signature/' }], t1);
+
+	assert.deepEqual(list.conflicts, []);
+	assert.deepEqual(ids(list), ['sign', 'checkout']);
 	assert.deepEqual(summary, none);
 });
 
