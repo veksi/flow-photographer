@@ -55,6 +55,7 @@ function Harness({
 }
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -74,6 +75,37 @@ describe('FlowsCard', () => {
 		await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
 		expect(bridge.cancelScan).toHaveBeenCalledTimes(1);
+	});
+
+	test('keeps a running scan for the whole session, even after the project was left for a while', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+
+		function Switcher() {
+			const [shown, setShown] = useState(true);
+
+			return (
+				<>
+					<button onClick={() => setShown((now) => !now)}>Toggle</button>
+					{shown && <Harness project={withRepo} />}
+				</>
+			);
+		}
+
+		const { bridge, user } = renderWithApp(<Switcher />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+		});
+
+		await screen.findByText('Flow a');
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'scanning', message: 'Reading the routes…' }));
+		await user.click(screen.getByRole('button', { name: 'Toggle' }));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+		});
+		await user.click(screen.getByRole('button', { name: 'Toggle' }));
+
+		expect(await screen.findByText('Reading the routes…')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+		vi.useRealTimers();
 	});
 
 	test('starts a scan with a first message, and says so when it cannot start', async () => {

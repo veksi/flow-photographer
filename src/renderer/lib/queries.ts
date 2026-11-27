@@ -18,10 +18,14 @@ export const keys = {
 	scan: (id: string) => ['scan', id],
 };
 
-/** Everything comes from the main process and changes only when told to, so nothing refetches on its own. */
+/**
+ * Everything comes from the main process and changes only when told to, so nothing refetches on its own, and nothing
+ * is dropped from the cache: the data is tiny, and a running scan's state (which has no fetcher to bring it back) must
+ * outlast leaving the project, as it did when the window kept it in maps for the whole session.
+ */
 export function createQueryClient(): QueryClient {
 	return new QueryClient({
-		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: Infinity } },
+		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: Infinity, gcTime: Infinity } },
 	});
 }
 
