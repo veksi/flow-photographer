@@ -9,7 +9,7 @@ import type { RunResult } from './run.ts';
 import { accessValues, screenKinds } from '../shared/types.ts';
 import { createFlowStore, maxFlows, maxScreens } from './flows.ts';
 import type { ProbeResult } from './probe.ts';
-import { accessFromProbe, createScanManager, scanArgs } from './scan.ts';
+import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
 
 const answer = (flows: object[]): RunResult => ({
 	ok: true,
@@ -73,6 +73,76 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 });
 
 const emptyList: FlowList = { scannedAt: null, dismissed: [], flows: [] };
+
+test('the prompt lists hidden flows and deleted screens, and says not to return them', () => {
+	const screen = { origin: 'scan', edited: false, missing: false } as const;
+	const flow = {
+		start: '/x',
+		access: 'unknown',
+		accessFrom: 'scan',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		hiddenAt: null,
+		addedAt: null,
+	} as const;
+	const prompt = String(
+		scanArgs(
+			{
+				scannedAt: null,
+				dismissed: ['old'],
+				flows: [
+					{
+						...flow,
+						id: 'kept',
+						name: 'Kept',
+						state: 'ignored',
+						screens: [
+							{ ...screen, id: 'a', name: 'A', kind: 'page', deleted: false },
+							{ ...screen, id: 'b', name: 'B', kind: 'page', deleted: true },
+						],
+					},
+					{ ...flow, id: 'gone', name: 'Gone', state: 'deleted', screens: [] },
+				],
+			},
+			[]
+		)[1]
+	);
+	const existing = JSON.parse(prompt.split('Existing list (JSON):\n')[1]?.split('\n')[0] ?? 'null');
+
+	assert.deepEqual(
+		existing.map((f: { id: string; state: string }) => [f.id, f.state]),
+		[
+			['kept', 'ignored'],
+			['gone', 'deleted'],
+		]
+	);
+	assert.deepEqual(
+		existing[0].screens.map((s: { id: string; deleted: boolean }) => [s.id, s.deleted]),
+		[
+			['a', false],
+			['b', true],
+		]
+	);
+	assert.match(prompt, /ignored or deleted/);
+	assert.match(prompt, /\["old"\]/);
+});
+
+test('doneMessage says what the scan added', () => {
+	const message = (flows: number, screens: number, leftOut: number, conflicts: number, firstScan: boolean) =>
+		doneMessage({ flows, screens, leftOut, conflicts }, firstScan);
+
+	assert.equal(message(6, 0, 0, 0, true), 'Found 6 flows.');
+	assert.equal(message(1, 0, 0, 0, true), 'Found 1 flow.');
+	assert.equal(message(2, 3, 0, 0, false), 'Found 2 new flows and 3 new screens.');
+	assert.equal(message(1, 0, 0, 0, false), 'Found 1 new flow.');
+	assert.equal(message(0, 1, 0, 0, false), 'Found 1 new screen.');
+	assert.equal(message(0, 0, 0, 0, false), 'Nothing new.');
+	assert.equal(message(1, 0, 3, 0, false), 'Found 1 new flow. The list is full, so 3 flows were left out.');
+	assert.equal(message(0, 0, 1, 0, false), 'Nothing new. The list is full, so 1 flow was left out.');
+	assert.equal(message(0, 0, 0, 2, false), 'Nothing new. 2 possible duplicates to review.');
+	assert.equal(message(1, 0, 0, 1, false), 'Found 1 new flow. 1 possible duplicate to review.');
+});
 
 test('scanArgs adds a hint for each stack and nothing for the others', () => {
 	const prompt = (stacks: Parameters<typeof scanArgs>[1]) => String(scanArgs(emptyList, stacks)[1]);
@@ -164,7 +234,7 @@ test('a scan runs Claude in the app repo, saves the flows and checks unknown acc
 		events.map((e) => e.state),
 		['detecting', 'scanning', 'checking', 'done']
 	);
-	assert.match(String(events.at(-1)?.message), /2 flows/);
+	assert.equal(events.at(-1)?.message, 'Found 2 flows.');
 
 	const list = await flows.get(project.id);
 	const login = list.flows.find((f) => f.id === 'log-in');
@@ -188,6 +258,48 @@ test('the access check looks at every unknown flow with one browser, and closes 
 	await manager.start(project.id);
 
 	assert.deepEqual(probers, [{ probed: ['https://example.com/login', 'https://example.com/offers'], closed: true }]);
+});
+
+test('the access check skips ignored and deleted flows', async () => {
+	const { project, flows, probers, manager } = await setup({
+		runClaude: async () =>
+			answer([
+				{ id: 'help', name: 'Help', start: '/help', access: 'unknown', screens: [] },
+				{ id: 'terms', name: 'Terms', start: '/terms', access: 'unknown', screens: [] },
+				{ id: 'about', name: 'About', start: '/about', access: 'unknown', screens: [] },
+			]),
+	});
+	const unknown = (id: string) => ({ id, name: id, start: `/${id}`, access: 'unknown' as const, screens: [] });
+	const { list } = await flows.applyScan(project.id, [unknown('help'), unknown('terms')], '2026-11-27T10:00:00.000Z');
+	const [help, terms] = list.flows;
+
+	assert.ok(help && terms);
+
+	const edit = (flow: typeof help, state: 'ignored' | 'deleted') => ({
+		id: flow.id,
+		name: flow.name,
+		start: flow.start,
+		access: flow.access,
+		state,
+		screens: [],
+	});
+
+	assert.ok((await flows.saveEdits(project.id, [edit(help, 'ignored'), edit(terms, 'deleted')])).ok);
+	await manager.start(project.id);
+
+	assert.deepEqual(
+		probers.map((p) => p.probed),
+		[['https://example.com/about']]
+	);
+});
+
+test('a second scan with nothing new says so', async () => {
+	const { project, events, manager } = await setup();
+
+	await manager.start(project.id);
+	assert.equal(events.at(-1)?.message, 'Found 2 flows.');
+	await manager.start(project.id);
+	assert.equal(events.at(-1)?.message, 'Nothing new.');
 });
 
 test('cancelling during the access check closes its browser at once', async () => {

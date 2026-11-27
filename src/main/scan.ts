@@ -4,6 +4,7 @@ import type { FlowStore } from './flows.ts';
 import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
+import type { ScanSummary } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { run } from './run.ts';
@@ -74,7 +75,8 @@ function prompt(list: FlowList, stacks: Stack[]): string {
 		id: flow.id,
 		name: flow.name,
 		start: flow.start,
-		screens: flow.screens.map((screen) => ({ id: screen.id, name: screen.name })),
+		state: flow.state,
+		screens: flow.screens.map((screen) => ({ id: screen.id, name: screen.name, deleted: screen.deleted })),
 	}));
 
 	return `You are helping a designer list the screens of the web app in this repository, so they can take screenshots of them later.
@@ -91,7 +93,7 @@ Rules: only read files. Never open .env files, keys or credentials. Return at mo
 Existing list (JSON):
 ${JSON.stringify(existing)}
 
-Flow ids the designer deleted, which you must not return: ${JSON.stringify(list.dismissed)}`;
+Do not return flows whose state is ignored or deleted, nor screens marked deleted: the designer hid them. Do not return these flow ids, which the designer deleted earlier: ${JSON.stringify(list.dismissed)}`;
 }
 
 /**
@@ -138,6 +140,28 @@ export function accessFromProbe(requestedUrl: string, result: ProbeResult): Acce
 	const redirected = requested.origin !== landed.origin || requested.pathname !== landed.pathname;
 
 	return redirected ? 'logged-in' : 'logged-out';
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/** What the scan found, for the designer. */
+export function doneMessage(summary: ScanSummary, firstScan: boolean): string {
+	const found = firstScan
+		? [plural(summary.flows, 'flow')]
+		: [
+				summary.flows && plural(summary.flows, 'new flow'),
+				summary.screens && plural(summary.screens, 'new screen'),
+			].filter(Boolean);
+	const sentences = [found.length ? `Found ${found.join(' and ')}.` : 'Nothing new.'];
+
+	if (summary.leftOut) {
+		sentences.push(
+			`The list is full, so ${plural(summary.leftOut, 'flow')} ${summary.leftOut === 1 ? 'was' : 'were'} left out.`
+		);
+	}
+	if (summary.conflicts) sentences.push(`${plural(summary.conflicts, 'possible duplicate')} to review.`);
+
+	return sentences.join(' ');
 }
 
 /** Claude's or the command's own words, for the designer. */
@@ -189,7 +213,8 @@ export function createScanManager({
 		try {
 			for (const flow of list.flows) {
 				if (signal.aborted) break;
-				if (flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing) continue;
+				if (flow.state !== 'active' || flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing)
+					continue;
 
 				const url = new URL(flow.start, project.testAddress).href;
 				const access = accessFromProbe(
@@ -252,19 +277,12 @@ export function createScanManager({
 				return emit({ projectId, state: 'failed', message: parsed?.message ?? failure(result) });
 			}
 
-			const list = await flows.applyScan(projectId, parsed.flows, new Date().toISOString());
-			const known = new Set(before.flows.map((flow) => flow.id));
-			const found = list.flows.filter((flow) => !flow.missing).length;
-			const added = list.flows.filter((flow) => !known.has(flow.id)).length;
+			const { list, summary } = await flows.applyScan(projectId, parsed.flows, new Date().toISOString());
 
 			emit({ projectId, state: 'checking', message: 'Checking which flows need a login…' });
 			await flows.setCheckedAccess(projectId, await checkAccess(project, list, signal));
 			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
-			emit({
-				projectId,
-				state: 'done',
-				message: `Found ${found} ${found === 1 ? 'flow' : 'flows'}${added ? `, ${added} new` : ''}.`,
-			});
+			emit({ projectId, state: 'done', message: doneMessage(summary, before.scannedAt === null) });
 		} catch (error) {
 			emit({ projectId, state: 'failed', message: error instanceof Error ? error.message : String(error) });
 		} finally {

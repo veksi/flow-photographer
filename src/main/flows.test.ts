@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import type { Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
 import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
-import { createFlowStore, mergeScan, parseScanResult } from './flows.ts';
+import { createFlowStore, parseScanResult } from './flows.ts';
+import { mergeScan } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
@@ -37,11 +38,13 @@ const freshStore = async () => createFlowStore({ dataDir: await mkdtemp(path.joi
 
 /** Applies one scan of flows named `Flow <id>` and returns the stored list. */
 const scanned = async (store: FlowStore, ids: string[]): Promise<FlowList> =>
-	store.applyScan(
-		projectId,
-		ids.map((id) => ({ id, name: `Flow ${id}`, start: `/${id}`, access: 'unknown' as const, screens: [] })),
-		now
-	);
+	(
+		await store.applyScan(
+			projectId,
+			ids.map((id) => ({ id, name: `Flow ${id}`, start: `/${id}`, access: 'unknown' as const, screens: [] })),
+			now
+		)
+	).list;
 
 /** A flow as the editor sends it, with `change` applied. */
 const edit = (flow: Flow, change: Partial<FlowEdit> = {}): FlowEdit => ({
@@ -59,135 +62,6 @@ test('slug makes short kebab-case ids', () => {
 	assert.equal(slug('  Čestitka  2 '), 'cestitka-2');
 	assert.equal(slug('***'), 'item');
 	assert.equal(slug('x'.repeat(100)).length, 48);
-});
-
-test('a first scan adds every flow and screen', () => {
-	const list = mergeScan(empty, firstScan, now);
-
-	assert.equal(list.scannedAt, now);
-	assert.deepEqual(
-		list.flows.map((f) => f.id),
-		['log-in', 'create-offer']
-	);
-
-	const login = list.flows[0];
-
-	assert.ok(login);
-	assert.equal(login.origin, 'scan');
-	assert.equal(login.accessFrom, 'scan');
-	assert.equal(login.missing, false);
-	assert.deepEqual([login.state, login.hiddenAt, login.addedAt], ['active', null, null]);
-	assert.equal(login.screens[0]?.deleted, false);
-	assert.deepEqual(
-		login.screens.map((s) => [s.id, s.kind, s.origin]),
-		[
-			['form', 'page', 'scan'],
-			['error', 'state', 'scan'],
-		]
-	);
-});
-
-test('a rescan keeps designer edits, order and ids, and marks what disappeared', () => {
-	const first = mergeScan(empty, firstScan, now);
-	const [login, offer] = first.flows;
-
-	assert.ok(login && offer);
-
-	const edited: FlowList = {
-		...first,
-		flows: [
-			{ ...offer, name: 'New offer (renamed)', edited: true },
-			{ ...login, access: 'logged-in', accessFrom: 'designer' },
-		],
-	};
-	const rescan = mergeScan(
-		edited,
-		[
-			{ ...firstScan[1], id: 'create-offer', name: 'Create offer v2', access: 'logged-in', screens: [] },
-			{
-				...firstScan[0],
-				name: 'Sign in',
-				access: 'logged-out',
-				screens: [{ id: 'form', name: 'Sign-in form', kind: 'page' }],
-			},
-			{ id: 'settings', name: 'Settings', start: '/settings', access: 'logged-in', screens: [] },
-		],
-		now
-	);
-	const [offer2, login2, settings] = rescan.flows;
-
-	assert.deepEqual(
-		rescan.flows.map((f) => f.id),
-		['create-offer', 'log-in', 'settings'],
-		'existing order kept, new flows at the end'
-	);
-	assert.equal(offer2?.name, 'New offer (renamed)', 'edited name kept');
-	assert.equal(offer2?.access, 'logged-in', 'scan access taken when the designer never set it');
-	assert.equal(offer2?.screens[0]?.missing, true, 'screen no longer found');
-	assert.equal(login2?.name, 'Sign in', 'unedited name updated');
-	assert.equal(login2?.access, 'logged-in', 'designer access kept');
-	assert.equal(login2?.screens[0]?.name, 'Sign-in form');
-	assert.equal(login2?.screens[1]?.missing, true);
-	assert.equal(settings?.missing, false);
-});
-
-test('flows missing from a rescan are kept and marked; designer flows are never marked', () => {
-	const first = mergeScan(empty, firstScan, now);
-	const withOwn: FlowList = {
-		...first,
-		flows: [
-			...first.flows,
-			{
-				id: 'own',
-				name: 'My flow',
-				start: '/x',
-				access: 'unknown',
-				accessFrom: 'designer',
-				origin: 'designer',
-				edited: true,
-				missing: false,
-				state: 'active',
-				hiddenAt: null,
-				addedAt: null,
-				screens: [],
-			},
-		],
-	};
-	const rescan = mergeScan(withOwn, [], now);
-
-	assert.deepEqual(
-		rescan.flows.map((f) => [f.id, f.missing]),
-		[
-			['log-in', true],
-			['create-offer', true],
-			['own', false],
-		]
-	);
-});
-
-test('a scanned id that clashes or is missing gets a unique slug', () => {
-	const list = mergeScan(
-		empty,
-		[
-			{ name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
-			{ id: 'offers', name: 'Offers list', start: '/offers', access: 'unknown', screens: [] },
-		],
-		now
-	);
-
-	assert.deepEqual(
-		list.flows.map((f) => f.id),
-		['offers', 'offers-2']
-	);
-});
-
-test('dismissed flows are not added back by a rescan', () => {
-	const list = mergeScan({ ...empty, dismissed: ['log-in'] }, firstScan, now);
-
-	assert.deepEqual(
-		list.flows.map((f) => f.id),
-		['create-offer']
-	);
 });
 
 test('parseScanResult reads structured output and rejects anything else', () => {
@@ -225,7 +99,7 @@ test('the store saves, edits and removes a project list', async () => {
 
 	assert.deepEqual(await store.get(projectId), empty);
 
-	const stored = await store.applyScan(projectId, firstScan, now);
+	const { list: stored } = await store.applyScan(projectId, firstScan, now);
 
 	assert.equal(stored.flows.length, 2);
 
@@ -494,7 +368,7 @@ test('a save that would grow the list past 500 flows is refused', async () => {
 				screens: [],
 			})),
 			now
-		);
+		).list;
 	}
 	await mkdir(path.join(dataDir, 'flows'));
 	await writeFile(path.join(dataDir, 'flows', `${projectId}.json`), JSON.stringify(list));
@@ -523,40 +397,6 @@ test('the store refuses ids that are not project ids', async () => {
 	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
 
 	await assert.rejects(store.get('../x'));
-});
-
-test('a rescan without ids matches flows and screens by name, and keeps dismissed ones out', () => {
-	const noIds: ScannedFlow[] = [
-		{ name: 'Offers', start: '/offers', access: 'unknown', screens: [{ name: 'Offer list', kind: 'page' }] },
-		{ name: 'Log in', start: '/login', access: 'logged-out', screens: [] },
-	];
-	const first = mergeScan({ ...empty, dismissed: ['log-in'] }, noIds, now);
-	const second = mergeScan(first, noIds, now);
-
-	assert.deepEqual(
-		second.flows.map((f) => [f.id, f.missing]),
-		[['offers', false]]
-	);
-	assert.deepEqual(
-		second.flows[0]?.screens.map((s) => [s.id, s.missing]),
-		[['offer-list', false]]
-	);
-});
-
-test('two flows with the same name in one scan keep their ids across rescans', () => {
-	const twins: ScannedFlow[] = [
-		{ name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
-		{ name: 'Offers', start: '/offers/archive', access: 'unknown', screens: [] },
-	];
-	const second = mergeScan(mergeScan(empty, twins, now), twins, now);
-
-	assert.deepEqual(
-		second.flows.map((f) => [f.id, f.start, f.missing]),
-		[
-			['offers', '/offers', false],
-			['offers-2', '/offers/archive', false],
-		]
-	);
 });
 
 test('a list grown by several scans can still be saved, and stops growing at 500 flows', async () => {
@@ -588,7 +428,7 @@ test('a list grown by several scans can still be saved, and stops growing at 500
 
 	let list = empty;
 
-	for (let round = 0; round < 14; round++) list = mergeScan(list, scan(round), now);
+	for (let round = 0; round < 14; round++) list = mergeScan(list, scan(round), now).list;
 	assert.equal(list.flows.length, 500);
 });
 
@@ -627,7 +467,9 @@ test("the app's own access check fills in flows, but never over the designer's c
 		{ id: 'help', name: 'Help', start: '/help', access: 'unknown', screens: [] },
 	];
 
-	const { flows } = await store.applyScan(projectId, suggested, now);
+	const {
+		list: { flows },
+	} = await store.applyScan(projectId, suggested, now);
 	const [offers, about, help] = flows;
 
 	assert.ok(offers && about && help);

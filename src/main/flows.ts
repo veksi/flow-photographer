@@ -12,6 +12,7 @@ import type {
 	Screen,
 } from '../shared/types.ts';
 import { slug, uniqueId } from './flow-ids.ts';
+import { maxStoredFlows, maxStoredScreens, mergeScan } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
@@ -20,8 +21,8 @@ import { createQueue, damagedPath, writeAtomic } from './storage.ts';
  *
  * Claude's scan suggests the list; the designer edits it. Ids stay put across scans and edits,
  * because screenshots, Figma frames and recipes are filed under `<flow id>:<screen id>`. A rescan
- * therefore merges into the list: it keeps the designer's edits and order, adds what is new, and
- * marks what it no longer finds instead of deleting it.
+ * therefore only adds to the list (see `merge-scan.ts`): it changes nothing that is there and marks
+ * what it no longer finds instead of deleting it.
  *
  * Nothing is thrown away. A deleted or ignored flow and a deleted screen stay in the list with their
  * state, and a save changes only what it sends: whatever it leaves out stays as it is, in its place.
@@ -34,96 +35,9 @@ export type FlowStore = ReturnType<typeof createFlowStore>;
 /** What one scan may return. */
 export const maxFlows = 40;
 export const maxScreens = 15;
-/** What a list may hold in all: scans add to it and keep what they no longer find. */
-const maxStoredFlows = 500;
-const maxStoredScreens = 100;
 const maxName = 120;
 
 const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [] });
-
-/**
- * Merges one list of items into another by id: existing items keep their place (and their fields
- * when the designer edited them), new ones go at the end, and scanned items no longer found are
- * marked missing.
- *
- * A scanned item without an id is the one its name names, so a rescan finds it again; a repeat
- * within one scan gets `-2`, `-3`, … `skip` holds the ids not to add back, and the list stops
- * growing at `limit` items.
- */
-function mergeById<
-	T extends { id: string; origin: 'scan' | 'designer'; edited: boolean; missing: boolean },
-	S extends { id?: string; name: string },
->(
-	existing: T[],
-	scanned: S[],
-	skip: Set<string>,
-	limit: number,
-	build: (old: T | undefined, item: S, id: string) => T
-): T[] {
-	const byId = new Map(existing.map((item) => [item.id, item]));
-	const seen = new Set<string>();
-	const updated = new Map<string, T>();
-	const added: T[] = [];
-
-	for (const item of scanned) {
-		const id = uniqueId(item.id || slug(item.name), seen);
-		const old = byId.get(id);
-
-		if (old) updated.set(id, build(old, item, id));
-		else if (!skip.has(id) && existing.length + added.length < limit) added.push(build(undefined, item, id));
-	}
-
-	return [...existing.map((item) => updated.get(item.id) ?? { ...item, missing: item.origin === 'scan' }), ...added];
-}
-
-/**
- * Merges a scan into the list. `now` is the ISO time of the scan.
- */
-export function mergeScan(list: FlowList, scanned: ScannedFlow[], now: string): FlowList {
-	const flows = mergeById<Flow, ScannedFlow>(
-		list.flows,
-		scanned,
-		new Set(list.dismissed),
-		maxStoredFlows,
-		(old, item, id) => {
-			// The designer's choice always stands; the app's own check stands until the scan is sure.
-			const keepAccess =
-				old !== undefined &&
-				(old.accessFrom === 'designer' || (old.accessFrom === 'check' && item.access === 'unknown'));
-
-			return {
-				id,
-				name: old?.edited ? old.name : item.name,
-				start: old?.edited ? old.start : item.start,
-				access: keepAccess ? old.access : item.access,
-				accessFrom: keepAccess ? old.accessFrom : ('scan' as const),
-				origin: old?.origin ?? 'scan',
-				edited: old?.edited ?? false,
-				missing: false,
-				state: old?.state ?? 'active',
-				hiddenAt: old?.hiddenAt ?? null,
-				addedAt: old?.addedAt ?? null,
-				screens: mergeById<Screen, ScannedScreen>(
-					old?.screens ?? [],
-					item.screens,
-					new Set(),
-					maxStoredScreens,
-					(oldScreen, screen, screenId) => ({
-						id: screenId,
-						name: oldScreen?.edited ? oldScreen.name : screen.name,
-						kind: oldScreen?.edited ? oldScreen.kind : screen.kind,
-						origin: oldScreen?.origin ?? 'scan',
-						edited: oldScreen?.edited ?? false,
-						missing: false,
-						deleted: oldScreen?.deleted ?? false,
-					})
-				),
-			};
-		}
-	);
-
-	return { scannedAt: now, dismissed: list.dismissed, flows };
-}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim().slice(0, maxName) : '');
 
@@ -355,7 +269,11 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		get: (projectId: string) => exclusive(() => read(projectId)),
 
 		applyScan: (projectId: string, scanned: ScannedFlow[], now: string) =>
-			exclusive(async () => write(projectId, mergeScan(await read(projectId), scanned, now))),
+			exclusive(async () => {
+				const merged = mergeScan(await read(projectId), scanned, now);
+
+				return { list: await write(projectId, merged.list), summary: merged.summary };
+			}),
 
 		saveEdits: (projectId: string, edits: FlowEdit[], now: string = new Date().toISOString()) =>
 			exclusive(async (): Promise<SaveFlowsResult> => {
