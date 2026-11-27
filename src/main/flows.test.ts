@@ -3,19 +3,15 @@ import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createFlowStore, mergeScan, parseScanResult, slug } from './flows.js';
-
-/** @typedef {import('../shared/types.ts').FlowList} FlowList */
-/** @typedef {import('../shared/types.ts').ScannedFlow} ScannedFlow */
+import type { FlowList, ScannedFlow } from '../shared/types.ts';
+import { createFlowStore, mergeScan, parseScanResult, slug } from './flows.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
 
-/** @type {FlowList} */
-const empty = { scannedAt: null, dismissed: [], flows: [] };
+const empty: FlowList = { scannedAt: null, dismissed: [], flows: [] };
 
-/** @type {ScannedFlow[]} */
-const firstScan = [
+const firstScan: ScannedFlow[] = [
 	{
 		id: 'log-in',
 		name: 'Log in',
@@ -72,8 +68,7 @@ test('a rescan keeps designer edits, order and ids, and marks what disappeared',
 
 	assert.ok(login && offer);
 
-	/** @type {FlowList} */
-	const edited = {
+	const edited: FlowList = {
 		...first,
 		flows: [
 			{ ...offer, name: 'New offer (renamed)', edited: true },
@@ -113,8 +108,7 @@ test('a rescan keeps designer edits, order and ids, and marks what disappeared',
 
 test('flows missing from a rescan are kept and marked; designer flows are never marked', () => {
 	const first = mergeScan(empty, firstScan, now);
-	/** @type {FlowList} */
-	const withOwn = {
+	const withOwn: FlowList = {
 		...first,
 		flows: [
 			...first.flows,

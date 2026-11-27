@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { BrowserContext } from 'playwright-core';
 import type { Project, ProjectInput, SaveResult, Session } from '../shared/types.ts';
 import { hostKey } from './login-page.ts';
 
@@ -13,6 +14,9 @@ import { hostKey } from './login-page.ts';
  */
 
 export type ProjectStore = ReturnType<typeof createProjectStore>;
+
+/** Playwright's `storageState`: the cookies and local storage of a logged-in browser. */
+export type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxNameLength = 80;
@@ -320,7 +324,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 		},
 
 		/** @param state Playwright's storageState. */
-		writeSession(id: string, state: object, origin: string): Promise<Project> {
+		writeSession(id: string, state: StorageState, origin: string): Promise<Project> {
 			return exclusive(async () => {
 				const file = sessionPath(id);
 
@@ -338,7 +342,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 		 *
 		 * @returns null when the session changed meanwhile.
 		 */
-		refreshSession(id: string, state: object, checked: Session): Promise<Project | null> {
+		refreshSession(id: string, state: StorageState, checked: Session): Promise<Project | null> {
 			return exclusive(async () => {
 				const current = (await readProjects()).find((project) => project.id === id)?.session;
 

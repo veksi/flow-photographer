@@ -4,7 +4,7 @@ import type { LoginEvent, SessionStatus } from '../shared/types.ts';
 import { isBrowserInstalled, launchChromium } from './browser.ts';
 import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.ts';
 import type { PageSample } from './login-page.ts';
-import type { ProjectStore } from './projects.ts';
+import type { ProjectStore, StorageState } from './projects.ts';
 
 /**
  * Logging in by hand, and checking saved sessions.
@@ -40,7 +40,7 @@ export async function probeAddress(
 	{ url, testAddress, storageStatePath }: { url: string; testAddress: string; storageStatePath: string | null },
 	launch: Launch = launchChromium
 ): Promise<
-	{ ok: true; loginPage: boolean; url: string; origin: string; state: object } | { ok: false; message: string }
+	{ ok: true; loginPage: boolean; url: string; origin: string; state: StorageState } | { ok: false; message: string }
 > {
 	let browser: Browser | undefined;
 
@@ -137,7 +137,7 @@ export function createLoginManager({
 		/**
 		 * The last page seen, and the session while on the app (it can't be read after the window closes).
 		 */
-		const latest: { sample: PageSample | null; state: object | null } = { sample: null, state: null };
+		const latest: { sample: PageSample | null; state: StorageState | null } = { sample: null, state: null };
 		let finished = false;
 		let looking = false;
 		let poll: NodeJS.Timeout | undefined;
@@ -145,7 +145,7 @@ export function createLoginManager({
 
 		const currentPage = () => context.pages().at(-1);
 
-		async function save(state: object, origin: string): Promise<void> {
+		async function save(state: StorageState, origin: string): Promise<void> {
 			await store.writeSession(projectId, state, origin);
 			emit({ projectId, state: 'logged-in' });
 		}

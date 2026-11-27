@@ -8,7 +8,7 @@ Electron app for designers: screenshots of a project's screens into Figma. Plan:
 - The window has no Node access (`contextIsolation`, `sandbox`, no `nodeIntegration`) and a strict CSP. Anything that touches the Mac goes through a named function in `preload.cjs`, handled in `src/main/`.
 - Show values in the window with `textContent`, never `innerHTML`.
 - Run commands with `run()` (`src/main/run.js`): no shell, arguments as an array.
-- Headless Claude runs (`claude -p`, e.g. the scan in `src/main/scan.js`) get read-only tools and deny rules for `.env` files, keys and `.auth/`. Never put a password, session or cookie in a prompt.
+- Headless Claude runs (`claude -p`, e.g. the scan in `src/main/scan.ts`) get read-only tools and deny rules for `.env` files, keys and `.auth/`. Never put a password, session or cookie in a prompt.
 - The app never stores, reads or types a password or one-time code, and never submits a login form: designers log in themselves. Session files (`<userData>/sessions/`) are never logged, printed or read by Claude; Claude only gets their path.
 - The updater only fast-forwards. Never add a reset, stash or force path that could lose local work.
 - Dependencies: exact versions at least 7 days old, added with `pnpm add -D <pkg>@<version>`. No dependency may run an install script.

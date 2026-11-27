@@ -1,5 +1,9 @@
-import { parseScanResult } from './flows.js';
+import type { Access, FlowList, Project, ScanEvent } from '../shared/types.ts';
+import type { FlowStore } from './flows.ts';
+import { parseScanResult } from './flows.ts';
 import { probeAddress } from './login.ts';
+import type { ProjectStore } from './projects.ts';
+import type { RunResult } from './run.ts';
 import { run } from './run.ts';
 
 /**
@@ -11,13 +15,9 @@ import { run } from './run.ts';
  * so too. The app never sends Claude a password, a session or a cookie.
  */
 
-/** @typedef {import('../shared/types.ts').FlowList} FlowList */
-/** @typedef {import('../shared/types.ts').Access} Access */
-/** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */
-/** @typedef {import('./run.ts').RunResult} RunResult */
-/** @typedef {ReturnType<typeof import('./projects.ts').createProjectStore>} ProjectStore */
-/** @typedef {ReturnType<typeof import('./flows.js').createFlowStore>} FlowStore */
-/** @typedef {Awaited<ReturnType<typeof probeAddress>>} ProbeResult */
+export type ScanManager = ReturnType<typeof createScanManager>;
+
+type ProbeResult = Awaited<ReturnType<typeof probeAddress>>;
 
 const scanTimeoutMs = 15 * 60_000;
 
@@ -56,8 +56,7 @@ const schema = {
 	required: ['flows'],
 };
 
-/** @param {FlowList} list */
-function prompt(list) {
+function prompt(list: FlowList): string {
 	const existing = list.flows.map((flow) => ({
 		id: flow.id,
 		name: flow.name,
@@ -85,9 +84,9 @@ Flow ids the designer deleted, which you must not return: ${JSON.stringify(list.
 /**
  * The `claude` arguments for a scan.
  *
- * @param {FlowList} list The current list, so Claude can reuse its ids.
+ * `list` is the current list, so Claude can reuse its ids.
  */
-export function scanArgs(list) {
+export function scanArgs(list: FlowList): string[] {
 	const deny = deniedFiles.flatMap((pattern) => [`Read(${pattern})`, `Grep(${pattern})`, `Glob(${pattern})`]);
 
 	return [
@@ -112,12 +111,8 @@ export function scanArgs(list) {
  * What a look at a flow's start page without a session says about its access. A redirect to a
  * login page means the flow is behind the login; a login page that loads as itself is a flow for
  * logged-out users (the login itself).
- *
- * @param {string} requestedUrl
- * @param {ProbeResult} result
- * @returns {Access}
  */
-export function accessFromProbe(requestedUrl, result) {
+export function accessFromProbe(requestedUrl: string, result: ProbeResult): Access {
 	if (!result.ok) return 'unknown';
 	if (!result.loginPage) return 'logged-out';
 
@@ -129,7 +124,7 @@ export function accessFromProbe(requestedUrl, result) {
 }
 
 /** Claude's or the command's own words, for the designer. */
-function failure(/** @type {RunResult} */ result) {
+function failure(result: RunResult): string {
 	const parsed = parseScanResult(result.stdout);
 
 	if (!parsed.ok && result.stdout) return parsed.message;
@@ -145,14 +140,6 @@ function failure(/** @type {RunResult} */ result) {
 
 /**
  * One scan at a time.
- *
- * @param {{
- *   projects: ProjectStore,
- *   flows: FlowStore,
- *   emit: (event: ScanEvent) => void,
- *   runClaude?: (args: string[], options: { cwd: string, signal: AbortSignal }) => Promise<RunResult>,
- *   probe?: typeof probeAddress,
- * }} options
  */
 export function createScanManager({
 	projects,
@@ -160,20 +147,20 @@ export function createScanManager({
 	emit,
 	runClaude = (args, options) => run('claude', args, { ...options, timeoutMs: scanTimeoutMs }),
 	probe = probeAddress,
+}: {
+	projects: ProjectStore;
+	flows: FlowStore;
+	emit: (event: ScanEvent) => void;
+	runClaude?: (args: string[], options: { cwd: string; signal: AbortSignal }) => Promise<RunResult>;
+	probe?: typeof probeAddress;
 }) {
-	/** @type {{ projectId: string, controller: AbortController } | null} */
-	let running = null;
+	let running: { projectId: string; controller: AbortController } | null = null;
 
 	/**
 	 * Checks flows whose access is still unknown by opening their start page without a session.
-	 *
-	 * @param {import('../shared/types.ts').Project} project
-	 * @param {FlowList} list
-	 * @param {AbortSignal} signal
 	 */
-	async function checkAccess(project, list, signal) {
-		/** @type {Record<string, Access>} */
-		const checked = {};
+	async function checkAccess(project: Project, list: FlowList, signal: AbortSignal): Promise<Record<string, Access>> {
+		const checked: Record<string, Access> = {};
 
 		for (const flow of list.flows) {
 			if (signal.aborted) break;
@@ -191,8 +178,7 @@ export function createScanManager({
 		return checked;
 	}
 
-	/** @param {string} projectId */
-	async function start(projectId) {
+	async function start(projectId: string): Promise<void> {
 		if (running) {
 			emit({ projectId, state: 'failed', message: 'A scan is already running. Wait for it or cancel it.' });
 

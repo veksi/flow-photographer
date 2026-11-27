@@ -3,20 +3,18 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createFlowStore } from './flows.js';
+import type { ScanEvent } from '../shared/types.ts';
+import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
-import { accessFromProbe, createScanManager, scanArgs } from './scan.js';
+import type { RunResult } from './run.ts';
+import { accessFromProbe, createScanManager, scanArgs } from './scan.ts';
 
-/** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */
-/** @typedef {import('./run.ts').RunResult} RunResult */
-
-const answer = (/** @type {object[]} */ flows) =>
-	/** @type {RunResult} */ ({
-		ok: true,
-		code: 0,
-		stderr: '',
-		stdout: JSON.stringify({ structured_output: { flows } }),
-	});
+const answer = (flows: object[]): RunResult => ({
+	ok: true,
+	code: 0,
+	stderr: '',
+	stdout: JSON.stringify({ structured_output: { flows } }),
+});
 
 test('scanArgs runs Claude read-only, without env files, and passes the existing ids', () => {
 	const args = scanArgs({
@@ -36,7 +34,7 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 			},
 		],
 	});
-	const after = (/** @type {string} */ flag) => args[args.indexOf(flag) + 1];
+	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
 	assert.equal(args[0], '-p');
 	assert.equal(after('--tools'), 'Read,Grep,Glob');
@@ -57,12 +55,12 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 });
 
 test('accessFromProbe tells a login flow from one behind the login', () => {
-	const probe = (/** @type {string} */ url, /** @type {boolean} */ loginPage) => ({
-		ok: /** @type {const} */ (true),
+	const probe = (url: string, loginPage: boolean) => ({
+		ok: true as const,
 		loginPage,
 		url,
 		origin: new URL(url).origin,
-		state: {},
+		state: { cookies: [], origins: [] },
 	});
 
 	assert.equal(accessFromProbe('https://e.com/offers', probe('https://e.com/login?next=/offers', true)), 'logged-in');
@@ -71,7 +69,7 @@ test('accessFromProbe tells a login flow from one behind the login', () => {
 	assert.equal(accessFromProbe('https://e.com/x', { ok: false, message: 'down' }), 'unknown');
 });
 
-async function setup(/** @type {Partial<Parameters<typeof createScanManager>[0]>} */ overrides = {}) {
+async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]> = {}) {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-scan-'));
 	const dataDir = path.join(root, 'data');
 	const repo = path.join(root, 'repo');
@@ -85,10 +83,8 @@ async function setup(/** @type {Partial<Parameters<typeof createScanManager>[0]>
 
 	assert.ok(saved.ok);
 
-	/** @type {ScanEvent[]} */
-	const events = [];
-	/** @type {{ command: string, args: string[], cwd?: string }[]} */
-	const calls = [];
+	const events: ScanEvent[] = [];
+	const calls: { command: string; args: string[]; cwd?: string }[] = [];
 	const manager = createScanManager({
 		projects,
 		flows,
@@ -101,7 +97,13 @@ async function setup(/** @type {Partial<Parameters<typeof createScanManager>[0]>
 				{ id: 'offers', name: 'Offers', start: '/offers', access: 'logged-in', screens: [] },
 			]);
 		},
-		probe: async ({ url }) => ({ ok: true, loginPage: true, url, origin: new URL(url).origin, state: {} }),
+		probe: async ({ url }) => ({
+			ok: true,
+			loginPage: true,
+			url,
+			origin: new URL(url).origin,
+			state: { cookies: [], origins: [] },
+		}),
 		...overrides,
 	});
 
@@ -157,10 +159,8 @@ test('a failed Claude run is reported and saves nothing', async () => {
 });
 
 test('one scan at a time, and cancel stops it', async () => {
-	/** @type {(value: RunResult) => void} */
-	let finish = () => undefined;
-	/** @type {AbortSignal | undefined} */
-	let seenSignal;
+	let finish: (value: RunResult) => void = () => undefined;
+	let seenSignal: AbortSignal | undefined;
 	const { project, events, manager } = await setup({
 		runClaude: (_args, options) => {
 			seenSignal = options.signal;

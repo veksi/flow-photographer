@@ -8,7 +8,7 @@
 	"scripts": {
 		"start": "electron .",
 		"build": "vite build && vite build -c vite.preload.config.ts && node scripts/stamp-build.ts",
-		"test": "node --test \"src/main/**/*.test.js\" \"src/main/**/*.test.ts\" \"vite/**/*.test.ts\" && vitest run",
+		"test": "node --test \"src/main/**/*.test.ts\" \"vite/**/*.test.ts\" && vitest run",
 		"typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
 		"lint": "oxlint",
 		"format": "prettier --write .",

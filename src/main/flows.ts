@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import type { Access, Flow, FlowList, SaveFlowsResult, ScannedFlow, ScannedScreen, Screen } from '../shared/types.ts';
 import { uuidPattern, writeAtomic } from './projects.ts';
 
 /**
@@ -13,28 +14,20 @@ import { uuidPattern, writeAtomic } from './projects.ts';
  * Stored per project in `<userData>/flows/<project id>.json`.
  */
 
-/** @typedef {import('../shared/types.ts').Access} Access */
-/** @typedef {import('../shared/types.ts').Screen} Screen */
-/** @typedef {import('../shared/types.ts').Flow} Flow */
-/** @typedef {import('../shared/types.ts').FlowList} FlowList */
-/** @typedef {import('../shared/types.ts').ScannedScreen} ScannedScreen */
-/** @typedef {import('../shared/types.ts').ScannedFlow} ScannedFlow */
+export type FlowStore = ReturnType<typeof createFlowStore>;
 
 const maxFlows = 40;
 const maxScreens = 15;
 const maxName = 120;
-const accessValues = ['logged-in', 'logged-out', 'unknown'];
-const kinds = ['page', 'state'];
+const accessValues: unknown[] = ['logged-in', 'logged-out', 'unknown'];
+const kinds: unknown[] = ['page', 'state'];
 
-/** @returns {FlowList} */
-const emptyList = () => ({ scannedAt: null, dismissed: [], flows: [] });
+const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [] });
 
 /**
  * A short kebab-case id from a name: lowercase ASCII letters and digits, at most 48 characters.
- *
- * @param {string} name
  */
-export function slug(name) {
+export function slug(name: string): string {
 	const id = name
 		.normalize('NFKD')
 		.replace(/[̀-ͯ]/g, '')
@@ -50,10 +43,9 @@ export function slug(name) {
 /**
  * `wanted` when free, otherwise `wanted-2`, `wanted-3`, …
  *
- * @param {string} wanted
- * @param {Set<string>} taken Updated with the id returned.
+ * `taken` is updated with the id returned.
  */
-function uniqueId(wanted, taken) {
+function uniqueId(wanted: string, taken: Set<string>): string {
 	let id = wanted;
 
 	for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`;
@@ -67,20 +59,16 @@ function uniqueId(wanted, taken) {
  * when the designer edited them), new ones go at the end, and scanned items no longer found are
  * marked missing.
  *
- * @template {{ id: string, origin: 'scan' | 'designer', edited: boolean, missing: boolean }} T
- * @template {{ id?: string, name: string }} S
- * @param {T[]} existing
- * @param {S[]} scanned
- * @param {Set<string>} skip Ids not to add back.
- * @param {(old: T | undefined, item: S, id: string) => T} build
+ * `skip` holds the ids not to add back.
  */
-function mergeById(existing, scanned, skip, build) {
+function mergeById<
+	T extends { id: string; origin: 'scan' | 'designer'; edited: boolean; missing: boolean },
+	S extends { id?: string; name: string },
+>(existing: T[], scanned: S[], skip: Set<string>, build: (old: T | undefined, item: S, id: string) => T): T[] {
 	const byId = new Map(existing.map((item) => [item.id, item]));
 	const taken = new Set([...byId.keys(), ...skip]);
-	/** @type {Map<string, T>} */
-	const updated = new Map();
-	/** @type {T[]} */
-	const added = [];
+	const updated = new Map<string, T>();
+	const added: T[] = [];
 
 	for (const item of scanned) {
 		const old = item.id ? byId.get(item.id) : undefined;
@@ -94,53 +82,51 @@ function mergeById(existing, scanned, skip, build) {
 }
 
 /**
- * @param {FlowList} list
- * @param {ScannedFlow[]} scanned
- * @param {string} now ISO time of the scan.
- * @returns {FlowList}
+ * Merges a scan into the list. `now` is the ISO time of the scan.
  */
-export function mergeScan(list, scanned, now) {
-	const flows = mergeById(list.flows, scanned, new Set(list.dismissed), (old, item, id) => {
+export function mergeScan(list: FlowList, scanned: ScannedFlow[], now: string): FlowList {
+	const flows = mergeById<Flow, ScannedFlow>(list.flows, scanned, new Set(list.dismissed), (old, item, id) => {
 		// The designer's choice always stands; the app's own check stands until the scan is sure.
 		const keepAccess =
-			old && (old.accessFrom === 'designer' || (old.accessFrom === 'check' && item.access === 'unknown'));
+			old !== undefined && (old.accessFrom === 'designer' || (old.accessFrom === 'check' && item.access === 'unknown'));
 
 		return {
 			id,
 			name: old?.edited ? old.name : item.name,
 			start: old?.edited ? old.start : item.start,
 			access: keepAccess ? old.access : item.access,
-			accessFrom: keepAccess ? old.accessFrom : 'scan',
+			accessFrom: keepAccess ? old.accessFrom : ('scan' as const),
 			origin: old?.origin ?? 'scan',
 			edited: old?.edited ?? false,
 			missing: false,
-			screens: mergeById(old?.screens ?? [], item.screens, new Set(), (oldScreen, screen, screenId) => ({
-				id: screenId,
-				name: oldScreen?.edited ? oldScreen.name : screen.name,
-				kind: oldScreen?.edited ? oldScreen.kind : screen.kind,
-				origin: oldScreen?.origin ?? 'scan',
-				edited: oldScreen?.edited ?? false,
-				missing: false,
-			})),
+			screens: mergeById<Screen, ScannedScreen>(
+				old?.screens ?? [],
+				item.screens,
+				new Set(),
+				(oldScreen, screen, screenId) => ({
+					id: screenId,
+					name: oldScreen?.edited ? oldScreen.name : screen.name,
+					kind: oldScreen?.edited ? oldScreen.kind : screen.kind,
+					origin: oldScreen?.origin ?? 'scan',
+					edited: oldScreen?.edited ?? false,
+					missing: false,
+				})
+			),
 		};
 	});
 
 	return { scannedAt: now, dismissed: list.dismissed, flows };
 }
 
-/** @param {unknown} value */
-const text = (value) => (typeof value === 'string' ? value.trim().slice(0, maxName) : '');
+const text = (value: unknown): string => (typeof value === 'string' ? value.trim().slice(0, maxName) : '');
 
 /**
  * Reads `claude -p --output-format json` output and checks the suggested flows. Text is trimmed
  * and the list capped, so a long answer can't flood the window.
- *
- * @param {string} stdout
- * @returns {{ ok: true, flows: ScannedFlow[] } | { ok: false, message: string }}
  */
-export function parseScanResult(stdout) {
-	/** @type {any} */
-	let output;
+export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[] } | { ok: false; message: string } {
+	// What Claude answered is unchecked until the loops below have looked at it.
+	let output: any;
 
 	try {
 		output = JSON.parse(stdout);
@@ -155,8 +141,7 @@ export function parseScanResult(stdout) {
 
 	if (!Array.isArray(flows)) return { ok: false, message: "Claude's answer had no list of flows." };
 
-	/** @type {ScannedFlow[]} */
-	const parsed = [];
+	const parsed: ScannedFlow[] = [];
 
 	for (const flow of flows.slice(0, maxFlows)) {
 		const name = text(flow?.name);
@@ -166,8 +151,7 @@ export function parseScanResult(stdout) {
 			return { ok: false, message: `Claude's answer had a flow that doesn't fit: ${name || 'no name'}.` };
 		}
 
-		/** @type {ScannedScreen[]} */
-		const screens = [];
+		const screens: ScannedScreen[] = [];
 
 		for (const screen of flow.screens.slice(0, maxScreens)) {
 			const screenName = text(screen?.name);
@@ -185,12 +169,9 @@ export function parseScanResult(stdout) {
 
 /**
  * Checks what the editor sends. Errors are keyed by position: `0.name`, `2.screens.1.name`.
- *
- * @param {ScannedFlow[]} edits
  */
-function validateEdits(edits) {
-	/** @type {Record<string, string>} */
-	const errors = {};
+function validateEdits(edits: ScannedFlow[]): Record<string, string> {
+	const errors: Record<string, string> = {};
 
 	if (!Array.isArray(edits) || edits.length > maxFlows * 2) return { list: 'Not a list of flows.' };
 	edits.forEach((flow, i) => {
@@ -214,19 +195,14 @@ function validateEdits(edits) {
 /**
  * Applies the editor's list: changed names mark items as edited, a changed access becomes the
  * designer's, new items get ids, and deleted scanned flows are remembered as dismissed.
- *
- * @param {FlowList} list
- * @param {ScannedFlow[]} edits
- * @returns {FlowList}
  */
-function applyEdits(list, edits) {
+function applyEdits(list: FlowList, edits: ScannedFlow[]): FlowList {
 	const byId = new Map(list.flows.map((flow) => [flow.id, flow]));
 	const taken = new Set([
 		...list.dismissed,
 		...edits.flatMap((flow) => (flow.id && byId.has(flow.id) ? [flow.id] : [])),
 	]);
-	/** @type {Flow[]} */
-	const flows = edits.map((edit) => {
+	const flows = edits.map((edit): Flow => {
 		const old = edit.id ? byId.get(edit.id) : undefined;
 		const name = text(edit.name);
 		const start = text(edit.start);
@@ -238,7 +214,7 @@ function applyEdits(list, edits) {
 			name,
 			start,
 			access: edit.access,
-			accessFrom: old && old.access === edit.access ? old.accessFrom : 'designer',
+			accessFrom: old && old.access === edit.access ? old.accessFrom : ('designer' as const),
 			origin: old?.origin ?? 'designer',
 			edited: old ? old.edited || old.name !== name || old.start !== start : true,
 			missing: old?.missing ?? false,
@@ -268,17 +244,11 @@ function applyEdits(list, edits) {
 	return { ...list, dismissed, flows };
 }
 
-/** @param {{ dataDir: string }} folders */
-export function createFlowStore({ dataDir }) {
+export function createFlowStore({ dataDir }: { dataDir: string }) {
 	const flowsDir = path.join(dataDir, 'flows');
 	let queue = Promise.resolve();
 
-	/**
-	 * @template T
-	 * @param {() => Promise<T>} change
-	 * @returns {Promise<T>}
-	 */
-	function exclusive(change) {
+	function exclusive<T>(change: () => Promise<T>): Promise<T> {
 		const result = queue.then(change, change);
 
 		queue = result.then(
@@ -289,20 +259,15 @@ export function createFlowStore({ dataDir }) {
 		return result;
 	}
 
-	/** @param {string} projectId */
-	function fileOf(projectId) {
+	function fileOf(projectId: string): string {
 		if (!uuidPattern.test(projectId)) throw new Error('Not a project id.');
 
 		return path.join(flowsDir, `${projectId}.json`);
 	}
 
-	/**
-	 * @param {string} projectId
-	 * @returns {Promise<FlowList>}
-	 */
-	async function read(projectId) {
+	async function read(projectId: string): Promise<FlowList> {
 		const file = fileOf(projectId);
-		let content;
+		let content: string;
 
 		try {
 			content = await readFile(file, 'utf8');
@@ -321,11 +286,7 @@ export function createFlowStore({ dataDir }) {
 		return emptyList();
 	}
 
-	/**
-	 * @param {string} projectId
-	 * @param {FlowList} list
-	 */
-	async function write(projectId, list) {
+	async function write(projectId: string, list: FlowList): Promise<FlowList> {
 		await mkdir(flowsDir, { recursive: true });
 		await writeAtomic(fileOf(projectId), `${JSON.stringify(list, null, '\t')}\n`);
 
@@ -333,24 +294,13 @@ export function createFlowStore({ dataDir }) {
 	}
 
 	return {
-		/** @param {string} projectId */
-		get: (projectId) => exclusive(() => read(projectId)),
+		get: (projectId: string) => exclusive(() => read(projectId)),
 
-		/**
-		 * @param {string} projectId
-		 * @param {ScannedFlow[]} scanned
-		 * @param {string} now
-		 */
-		applyScan: (projectId, scanned, now) =>
+		applyScan: (projectId: string, scanned: ScannedFlow[], now: string) =>
 			exclusive(async () => write(projectId, mergeScan(await read(projectId), scanned, now))),
 
-		/**
-		 * @param {string} projectId
-		 * @param {ScannedFlow[]} edits
-		 * @returns {Promise<{ ok: true, list: FlowList } | { ok: false, errors: Record<string, string> }>}
-		 */
-		saveEdits: (projectId, edits) =>
-			exclusive(async () => {
+		saveEdits: (projectId: string, edits: ScannedFlow[]) =>
+			exclusive(async (): Promise<SaveFlowsResult> => {
 				const errors = validateEdits(edits);
 
 				if (Object.keys(errors).length) return { ok: false, errors };
@@ -360,11 +310,9 @@ export function createFlowStore({ dataDir }) {
 
 		/**
 		 * Sets the access of flows the app checked itself, unless the designer set it meanwhile.
-		 *
-		 * @param {string} projectId
-		 * @param {Record<string, Access>} checked By flow id.
+		 * `checked` is by flow id.
 		 */
-		setCheckedAccess: (projectId, checked) =>
+		setCheckedAccess: (projectId: string, checked: Record<string, Access>) =>
 			exclusive(async () => {
 				const list = await read(projectId);
 
@@ -372,13 +320,12 @@ export function createFlowStore({ dataDir }) {
 					...list,
 					flows: list.flows.map((flow) =>
 						checked[flow.id] && flow.accessFrom !== 'designer'
-							? { ...flow, access: /** @type {Access} */ (checked[flow.id]), accessFrom: 'check' }
+							? { ...flow, access: checked[flow.id] as Access, accessFrom: 'check' }
 							: flow
 					),
 				});
 			}),
 
-		/** @param {string} projectId */
-		remove: (projectId) => exclusive(() => rm(fileOf(projectId), { force: true })),
+		remove: (projectId: string) => exclusive(() => rm(fileOf(projectId), { force: true })),
 	};
 }
