@@ -16,15 +16,14 @@ export function useScreenRows(initial: FlowEdit['screens']) {
 		setRows((current) => [...current, { key, name: '', kind: 'page' }]);
 	}
 
-	function move(index: number, by: -1 | 1) {
+	/** Takes the row at `from` and puts it at `to`; the rows in between shift by one. */
+	function move(from: number, to: number) {
 		setRows((current) => {
 			const next = [...current];
-			const a = next[index];
-			const b = next[index + by];
+			const [row] = next.splice(from, 1);
 
-			if (!a || !b) return current;
-			next[index] = b;
-			next[index + by] = a;
+			if (!row || to < 0 || to >= current.length) return current;
+			next.splice(to, 0, row);
 
 			return next;
 		});

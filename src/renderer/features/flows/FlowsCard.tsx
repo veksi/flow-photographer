@@ -2,9 +2,9 @@ import type { Flow, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
+import { confirmDeleteFlow, editsWithout } from './deleteFlow.ts';
 import { FlowItem, flowColumns } from './FlowItem.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
-import { toEdits } from './toEdits.ts';
 import { useFlowScan } from './useFlowScan.ts';
 
 const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
@@ -45,8 +45,8 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 	const largest = list ? Math.max(0, ...list.flows.map((flow) => flow.screens.length)) : 0;
 
 	function remove(flow: Flow) {
-		if (!list || !confirm(`Delete ${flow.name}? A scan won't add it back.`)) return;
-		void save(toEdits(list.flows.filter((other) => other.id !== flow.id)));
+		if (!list || !confirmDeleteFlow(flow)) return;
+		void save(editsWithout(list.flows, flow));
 	}
 
 	return (

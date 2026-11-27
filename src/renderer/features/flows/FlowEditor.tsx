@@ -2,14 +2,13 @@ import { useState, type FormEvent } from 'react';
 import type { Access, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { errorText } from '../../lib/text.ts';
-import { Button } from '../../ui/Button.tsx';
-import { Card } from '../../ui/Card.tsx';
-import { Field } from '../../ui/Field.tsx';
-import { TextInput } from '../../ui/TextInput.tsx';
-import { AccessSelect } from './AccessSelect.tsx';
+import { confirmDeleteFlow, editsWithout } from './deleteFlow.ts';
+import { EditorBar } from './EditorBar.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
+import { FlowDetails } from './FlowDetails.tsx';
+import { FlowSidePanel } from './FlowSidePanel.tsx';
 import { mergeEdit } from './mergeEdit.ts';
-import { ScreenRows } from './ScreenRows.tsx';
+import { ScreensPanel } from './ScreensPanel.tsx';
 import { toEdits } from './toEdits.ts';
 import { useScreenRows } from './useScreenRows.ts';
 
@@ -43,12 +42,30 @@ export function FlowEditor({
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
 
-	async function save(event: FormEvent) {
-		event.preventDefault();
+	// What the editor opened with is the first render's form, which `useState` keeps.
+	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind])]);
+	const [opened] = useState(form);
+
+	/** Sends `edits`, then hands over the saved list; or shows what went wrong. `shown` maps refused fields and rows. */
+	async function send(edits: FlowEdit[], shown?: (errors: Record<string, string>) => string) {
 		setSaving(true);
 		setErrors({});
 		setInvalid(new Set());
 		setFormError('');
+
+		try {
+			const result = await bridge.saveFlows(project.id, edits);
+
+			if (result.ok) return onSaved(result.list);
+			setFormError(shown ? shown(result.errors) : (Object.values(result.errors)[0] ?? "The flows couldn't be saved."));
+		} catch (error) {
+			setFormError(errorText(error));
+		}
+		setSaving(false);
+	}
+
+	function save(event: FormEvent) {
+		event.preventDefault();
 
 		const edited: FlowEdit = {
 			...(existing && { id: existing.id }),
@@ -59,65 +76,55 @@ export function FlowEditor({
 		};
 		const { edits, index } = mergeEdit(toEdits(list.flows), existing?.id, edited);
 
-		try {
-			const result = await bridge.saveFlows(project.id, edits);
-
-			if (result.ok) return onSaved(result.list);
-
-			// Errors are keyed by position in the whole list; show this flow's.
-			const shown = editErrors(result.errors, index, rows.length);
+		// Errors are keyed by position in the whole list; show this flow's.
+		void send(edits, (refused) => {
+			const shown = editErrors(refused, index, rows.length);
 
 			setErrors(shown.fields);
 			setInvalid(new Set([...shown.badRows].map((row) => rows[row]?.key).filter((key) => key !== undefined)));
-			setFormError(shown.formError);
-		} catch (error) {
-			setFormError(errorText(error));
-		}
-		setSaving(false);
+
+			return shown.formError;
+		});
+	}
+
+	function deleteFlow() {
+		if (existing && confirmDeleteFlow(existing)) void send(editsWithout(list.flows, existing));
 	}
 
 	return (
-		<Card>
-			<h1>{existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}</h1>
-			<form className="grid gap-3.5" onSubmit={(event) => void save(event)}>
-				<Field label="Name" htmlFor="flow-name" error={errors.name}>
-					<TextInput id="flow-name" value={name} autoFocus onChange={(event) => setName(event.target.value)} />
-				</Field>
-				<Field label="Starts at (path)" htmlFor="flow-start" error={errors.start}>
-					<TextInput
-						id="flow-start"
-						value={start}
-						placeholder="/offers/new"
-						onChange={(event) => setStart(event.target.value)}
+		<form className="grid gap-5" onSubmit={save}>
+			<EditorBar
+				project={project.name}
+				flow={existing?.name ?? 'New flow'}
+				changed={form !== opened}
+				saving={saving}
+				onCancel={onCancel}
+			/>
+			<div className="flex flex-wrap items-start gap-7">
+				<div className="grid min-w-0 flex-[999_1_560px] gap-5">
+					<FlowDetails
+						title={existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}
+						name={name}
+						start={start}
+						access={access}
+						errors={errors}
+						onName={setName}
+						onStart={setStart}
+						onAccess={setAccess}
 					/>
-				</Field>
-				<Field label="Login" htmlFor="flow-access" error={errors.access}>
-					<AccessSelect id="flow-access" className="justify-self-start" value={access} onChange={setAccess} />
-				</Field>
-				<div className="grid gap-1">
-					<span className="font-semibold">Screens, in order</span>
-					<ScreenRows
+					<ScreensPanel
 						rows={rows}
 						invalid={invalid}
+						formError={formError}
 						focusKey={focusKey}
+						onAdd={addRow}
 						onChange={change}
 						onMove={move}
 						onRemove={remove}
 					/>
 				</div>
-				<Button variant="ghost" onClick={addRow}>
-					Add screen
-				</Button>
-				{formError && <p className="m-0 text-bad">{formError}</p>}
-				<div className="flex flex-wrap items-center gap-2">
-					<Button type="submit" disabled={saving}>
-						Save
-					</Button>
-					<Button variant="ghost" onClick={onCancel}>
-						Cancel
-					</Button>
-				</div>
-			</form>
-		</Card>
+				<FlowSidePanel flow={existing} busy={saving} onDelete={deleteFlow} />
+			</div>
+		</form>
 	);
 }

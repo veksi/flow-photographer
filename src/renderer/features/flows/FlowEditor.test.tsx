@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { Flow, FlowList } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
@@ -50,7 +50,7 @@ describe('FlowEditor', () => {
 		expect(screenNames()).toEqual(['A', 'C', 'B2']);
 		await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[0] as HTMLElement);
 		expect(screenNames()).toEqual(['C', 'B2']);
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
 			{
@@ -87,15 +87,17 @@ describe('FlowEditor', () => {
 		expect(screen.getByRole('heading', { level: 1, name: 'Add a flow to Alpha' })).toBeInTheDocument();
 		expect(screen.getByLabelText('Name')).toHaveFocus();
 		expect(screen.getByLabelText('Starts at (path)')).toHaveValue('/');
-		expect(screen.getByLabelText('Login')).toHaveValue('unknown');
+		expect(screen.getByRole('radio', { name: 'Not sure' })).toBeChecked();
 		await user.type(screen.getByLabelText('Name'), 'Checkout');
 		await user.clear(screen.getByLabelText('Starts at (path)'));
 		await user.type(screen.getByLabelText('Starts at (path)'), '  /cart ');
-		await user.selectOptions(screen.getByLabelText('Login'), 'Logged in');
+		await user.click(screen.getByRole('radio', { name: 'Logged in' }));
 		await user.click(screen.getByRole('button', { name: 'Add screen' }));
 		await user.type(screen.getByLabelText('Screen name'), 'Cart');
-		await user.selectOptions(screen.getByLabelText('Page or state'), 'State');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(
+			within(screen.getByRole('radiogroup', { name: 'Page or state' })).getByRole('radio', { name: 'State' })
+		);
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
 			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', screens: [] },
@@ -118,7 +120,7 @@ describe('FlowEditor', () => {
 		);
 
 		expect(screen.getByRole('heading', { level: 1, name: 'Edit Flow a' })).toBeInTheDocument();
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 		await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -132,12 +134,12 @@ describe('FlowEditor', () => {
 			}),
 		});
 
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		const error = await screen.findByText('Give the flow a name.');
 
 		expect(error.previousElementSibling).toBe(screen.getByLabelText('Name'));
-		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Save flow' })).toBeEnabled();
 	});
 
 	test('a missing screen name marks that row and shows "Every screen needs a name."', async () => {
@@ -151,7 +153,7 @@ describe('FlowEditor', () => {
 			}),
 		});
 
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(await screen.findByText('Every screen needs a name.')).toBeInTheDocument();
 
@@ -171,12 +173,189 @@ describe('FlowEditor', () => {
 			{ bridge: fakeBridge({ saveFlows }) }
 		);
 
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 		expect(await screen.findByText('Elsewhere.')).toBeInTheDocument();
 
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 		expect(await screen.findByText('Disk full')).toBeInTheDocument();
 		expect(screen.queryByText('Elsewhere.')).not.toBeInTheDocument();
+	});
+
+	test('the login setting is a segmented control and saves the picked access', async () => {
+		const list = listOf(flowFixture('a', []));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getByRole('radiogroup', { name: 'The flow starts' })).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: 'Logged out' })).toBeChecked();
+		await user.click(screen.getByRole('radio', { name: 'Logged in' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ id: 'a', access: 'logged-in' })]);
+	});
+
+	test('the top bar shows the breadcrumb, and "Unsaved changes" once the form differs from what was opened', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(/Alpha\s*\/\s*Flow a/);
+		expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+
+		await user.type(screen.getByLabelText('Name'), '!');
+		expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+
+		await user.type(screen.getByLabelText('Name'), '{Backspace}');
+		expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole('radio', { name: 'State' }));
+		expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+	});
+
+	test('a new flow is called "New flow" in the breadcrumb and has no Delete flow button', () => {
+		renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
+
+		expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(/Alpha\s*\/\s*New flow/);
+		expect(screen.getByText('Added by you')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Delete flow' })).not.toBeInTheDocument();
+	});
+
+	test('numbers the screens and counts pages and states', () => {
+		const states = { ...screenFixture('s2', 'B'), kind: 'state' as const };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), states, screenFixture('s3', 'C')]));
+
+		renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getByText('3 screens · 2 pages · 1 state')).toBeInTheDocument();
+	});
+
+	test('filtering hides rows, but Save sends every screen in order', async () => {
+		const state = { ...screenFixture('s2', 'Empty list'), kind: 'state' as const };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'Offer list'), state, screenFixture('s3', 'Vehicle')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.type(screen.getByLabelText('Filter screens'), 'list');
+		expect(screenNames()).toEqual(['Offer list', 'Empty list']);
+		expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument();
+
+		await user.click(screen.getByRole('radio', { name: 'States' }));
+		expect(screenNames()).toEqual(['Empty list']);
+		expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
+		// The row keeps its place in the whole list.
+		expect(screen.getByText('2')).toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({
+				screens: [
+					{ id: 's1', name: 'Offer list', kind: 'page' },
+					{ id: 's2', name: 'Empty list', kind: 'state' },
+					{ id: 's3', name: 'Vehicle', kind: 'page' },
+				],
+			}),
+		]);
+	});
+
+	test('"Showing X of N" is not there while nothing is hidden', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument();
+		await user.type(screen.getByLabelText('Filter screens'), 'zzz');
+		expect(screen.getByText('Showing 0 of 1')).toBeInTheDocument();
+	});
+
+	test('Move up and Move down skip the rows a filter hides', async () => {
+		const list = listOf(
+			flowFixture('a', [screenFixture('s1', 'Cart one'), screenFixture('s2', 'Other'), screenFixture('s3', 'Cart two')])
+		);
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.type(screen.getByLabelText('Filter screens'), 'cart');
+		expect(screen.getAllByRole('button', { name: 'Move up' })[0]).toBeDisabled();
+		expect(screen.getAllByRole('button', { name: 'Move down' })[1]).toBeDisabled();
+
+		await user.click(screen.getAllByRole('button', { name: 'Move up' })[1] as HTMLElement);
+		expect(screenNames()).toEqual(['Cart two', 'Cart one']);
+
+		await user.clear(screen.getByLabelText('Filter screens'));
+		expect(screenNames()).toEqual(['Cart two', 'Cart one', 'Other']);
+	});
+
+	test('an error on a row the filter hides still shows "Every screen needs a name."', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), screenFixture('s2', '')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
+			bridge: fakeBridge({
+				saveFlows: vi.fn(async () => ({
+					ok: false as const,
+					errors: { '0.screens.1.name': 'Name every screen.' },
+				})),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Filter screens'), 'A');
+		expect(screenNames()).toEqual(['A']);
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(await screen.findByText('Every screen needs a name.')).toBeInTheDocument();
+		await user.clear(screen.getByLabelText('Filter screens'));
+		expect(screen.getAllByLabelText('Screen name')[1]).toHaveAttribute('aria-invalid', 'true');
+	});
+
+	test('the side panel says how the flow was found', () => {
+		const flow = { ...flowFixture('a', []), edited: true };
+
+		renderWithApp(<FlowEditor project={project} list={listOf(flow)} flowId="a" {...handlers()} />);
+
+		expect(screen.getByText('Scan, renamed by you')).toBeInTheDocument();
+	});
+
+	test('Delete flow asks first, then saves the list without this flow and hands it to onSaved', async () => {
+		const confirm = vi.fn(() => true);
+		const saved = listOf(flowFixture('b', []));
+		const { onSaved } = handlers();
+		const { bridge, user } = renderWithApp(
+			<FlowEditor
+				project={project}
+				list={listOf(flowFixture('a', []), flowFixture('b', []))}
+				flowId="a"
+				onSaved={onSaved}
+				onCancel={vi.fn()}
+			/>,
+			{ bridge: fakeBridge({ saveFlows: vi.fn(async () => ({ ok: true as const, list: saved })) }) }
+		);
+
+		vi.stubGlobal('confirm', confirm);
+		await user.click(screen.getByRole('button', { name: 'Delete flow' }));
+
+		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			{ id: 'b', name: 'Flow b', start: '/b', access: 'logged-out', screens: [] },
+		]);
+		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+		vi.unstubAllGlobals();
+	});
+
+	test('Delete flow does nothing when the designer says no, and shows the error when the save fails', async () => {
+		const saveFlows = vi.fn(async () => ({ ok: false as const, errors: { '0.name': 'Nope.' } }));
+		const { user } = renderWithApp(
+			<FlowEditor project={project} list={listOf(flowFixture('a', []))} flowId="a" {...handlers()} />,
+			{ bridge: fakeBridge({ saveFlows }) }
+		);
+
+		vi.stubGlobal(
+			'confirm',
+			vi.fn(() => false)
+		);
+		await user.click(screen.getByRole('button', { name: 'Delete flow' }));
+		expect(saveFlows).not.toHaveBeenCalled();
+
+		vi.stubGlobal(
+			'confirm',
+			vi.fn(() => true)
+		);
+		await user.click(screen.getByRole('button', { name: 'Delete flow' }));
+		expect(await screen.findByText('Nope.')).toBeInTheDocument();
+		vi.unstubAllGlobals();
 	});
 
 	test('keeps the typed values when an event arrives', async () => {

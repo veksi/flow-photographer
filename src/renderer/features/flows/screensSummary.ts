@@ -1,5 +1,7 @@
 import type { Screen } from '../../../shared/types.ts';
 
+type Kinded = Pick<Screen, 'kind'>;
+
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /**
@@ -8,7 +10,7 @@ const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
  * @param max The screen count of the largest flow; its bar is the full width. With 0, every bar is empty.
  */
 export function screensSummary(
-	screens: Screen[],
+	screens: Kinded[],
 	max: number
 ): { total: string; split: string; pagePct: number; statePct: number } {
 	const pages = screens.filter((screen) => screen.kind === 'page').length;
