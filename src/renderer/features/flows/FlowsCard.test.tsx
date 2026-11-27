@@ -6,6 +6,7 @@ import { keys } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { FlowsCard } from './FlowsCard.tsx';
+import { ScanButton } from './ScanButton.tsx';
 
 const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	id,
@@ -21,11 +22,11 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 });
 
 const listOf = (...flows: Flow[]): FlowList => ({ scannedAt: '2026-11-01T10:00:00.000Z', dismissed: [], flows });
-/** The expanded part of one flow. */
-const inFlow = (name: string) => within(screen.getByText(name).closest('details') as HTMLElement);
 const withRepo = projectFixture({ appRepo: '/tmp/alpha-app' });
+/** The row of one flow. */
+const rowOf = (name: string) => within(screen.getByText(name).closest('[role="row"]') as HTMLElement);
 
-/** The card with its expanded flows held the way `App` holds them. */
+/** The flows panel with the scan button, which the project page keeps in its header. */
 function Harness({
 	project,
 	onEditFlow = () => {},
@@ -33,24 +34,11 @@ function Harness({
 	project: Project;
 	onEditFlow?: (flowId: string | null) => void;
 }) {
-	const [open, setOpen] = useState<Set<string>>(() => new Set());
-
 	return (
-		<FlowsCard
-			project={project}
-			openFlows={open}
-			onToggle={(flowId, isOpen) =>
-				setOpen((current) => {
-					const next = new Set(current);
-
-					if (isOpen) next.add(flowId);
-					else next.delete(flowId);
-
-					return next;
-				})
-			}
-			onEditFlow={onEditFlow}
-		/>
+		<>
+			<ScanButton project={project} />
+			<FlowsCard project={project} onEditFlow={onEditFlow} />
+		</>
 	);
 }
 
@@ -155,20 +143,54 @@ describe('FlowsCard', () => {
 		expect(screen.getByText(/^No flows yet\./)).toBeInTheDocument();
 	});
 
-	test('marks a flow and a screen that the last scan did not find', async () => {
-		const missing = flowFixture('a', {
-			missing: true,
-			screens: [{ id: 's', name: 'Gone', kind: 'state', origin: 'scan', edited: false, missing: true }],
+	test('shows the columns, the summary, a row for each flow and the legend', async () => {
+		const first = flowFixture('a', {
+			screens: [
+				{ id: 'p', name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false },
+				{ id: 'q', name: 'Cart', kind: 'page', origin: 'scan', edited: false, missing: false },
+				{ id: 's', name: 'Error', kind: 'state', origin: 'scan', edited: false, missing: false },
+			],
 		});
+		const second = flowFixture('b', { access: 'logged-in' });
+		const third = flowFixture('c', { access: 'unknown', screens: [] });
 
 		renderWithApp(<Harness project={withRepo} />, {
-			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(missing)) }),
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(first, second, third)) }),
 		});
 
 		await screen.findByText('Flow a');
 
-		expect(screen.getAllByText('Not found in last scan')).toHaveLength(2);
-		expect(screen.getByText('1 screen')).toBeInTheDocument();
+		for (const name of ['Flow', 'Starts', 'Screens', 'Status']) {
+			expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
+		}
+		expect(screen.getByText('3 active · 4 screens')).toBeInTheDocument();
+
+		const a = rowOf('Flow a');
+
+		expect(a.getByText('/a')).toBeInTheDocument();
+		expect(a.getByText('Logged out')).toBeInTheDocument();
+		expect(a.getByText('3 screens')).toBeInTheDocument();
+		expect(a.getByText('2 pages · 1 state')).toBeInTheDocument();
+		expect(a.getByText('Ready')).toBeInTheDocument();
+		expect(rowOf('Flow b').getByText('Logged in')).toBeInTheDocument();
+		expect(rowOf('Flow b').getByText('1 screen')).toBeInTheDocument();
+		expect(rowOf('Flow c').getByText('Not sure')).toBeInTheDocument();
+		expect(rowOf('Flow c').getByText('0 screens')).toBeInTheDocument();
+		expect(screen.getByText('Pages')).toBeInTheDocument();
+		expect(screen.getByText('States (modals, errors, empty lists)')).toBeInTheDocument();
+	});
+
+	test('marks a flow that the last scan did not find', async () => {
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () => listOf(flowFixture('a', { missing: true }), flowFixture('b'))),
+			}),
+		});
+
+		await screen.findByText('Flow a');
+
+		expect(rowOf('Flow a').getByText('Not found in last scan')).toBeInTheDocument();
+		expect(rowOf('Flow b').queryByText('Not found in last scan')).not.toBeInTheDocument();
 	});
 
 	test('shows the load failure as the scan status', async () => {
@@ -183,50 +205,19 @@ describe('FlowsCard', () => {
 		expect(await screen.findByText("Couldn't load the flows: Disk is gone")).toBeInTheDocument();
 	});
 
-	test('changing a flow’s access saves the whole list with only that flow changed', async () => {
-		const first = flowFixture('a');
-		const second = flowFixture('b', { access: 'unknown' });
-		const saved = listOf(first, { ...second, access: 'logged-in' });
+	test('Delete flow asks first and then saves the list without it', async () => {
+		const confirm = vi.fn(() => true);
+		const saved = listOf(flowFixture('b'));
 		const { bridge, client, user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
-				getFlows: vi.fn(async () => listOf(first, second)),
+				getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))),
 				saveFlows: vi.fn(async () => ({ ok: true as const, list: saved })),
 			}),
 		});
 
-		await screen.findByText('Flow b');
-		await user.click(screen.getByText('Flow b'));
-		await user.selectOptions(inFlow('Flow b').getByRole('combobox', { name: /Starts/ }), 'Logged in');
-
-		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{
-				id: 'a',
-				name: 'Flow a',
-				start: '/a',
-				access: 'logged-out',
-				screens: [{ id: 'a-home', name: 'Home', kind: 'page' }],
-			},
-			{
-				id: 'b',
-				name: 'Flow b',
-				start: '/b',
-				access: 'logged-in',
-				screens: [{ id: 'b-home', name: 'Home', kind: 'page' }],
-			},
-		]);
-		await waitFor(() => expect(client.getQueryData(keys.flows('alpha'))).toEqual(saved));
-	});
-
-	test('Delete flow asks first and then saves the list without it', async () => {
-		const confirm = vi.fn(() => true);
-		const { bridge, user } = renderWithApp(<Harness project={withRepo} />, {
-			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))) }),
-		});
-
 		vi.stubGlobal('confirm', confirm);
 		await screen.findByText('Flow a');
-		await user.click(screen.getByText('Flow a'));
-		await user.click(inFlow('Flow a').getByRole('button', { name: 'Delete flow' }));
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
 
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
@@ -238,6 +229,7 @@ describe('FlowsCard', () => {
 				screens: [{ id: 'b-home', name: 'Home', kind: 'page' }],
 			},
 		]);
+		await waitFor(() => expect(client.getQueryData(keys.flows('alpha'))).toEqual(saved));
 	});
 
 	test('does not delete when the designer says no', async () => {
@@ -249,8 +241,8 @@ describe('FlowsCard', () => {
 			'confirm',
 			vi.fn(() => false)
 		);
-		await user.click(await screen.findByText('Flow a'));
-		await user.click(inFlow('Flow a').getByRole('button', { name: 'Delete flow' }));
+		await screen.findByText('Flow a');
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
 
 		expect(bridge.saveFlows).not.toHaveBeenCalled();
 	});
@@ -263,41 +255,46 @@ describe('FlowsCard', () => {
 			}),
 		});
 
-		await user.click(await screen.findByText('Flow a'));
-		await user.selectOptions(screen.getByRole('combobox', { name: /Starts/ }), 'Not sure');
+		vi.stubGlobal(
+			'confirm',
+			vi.fn(() => true)
+		);
+		await screen.findByText('Flow a');
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
 
 		expect(await screen.findByText('Give the flow a name.')).toBeInTheDocument();
 	});
 
-	test('Add flow and Edit open the editor', async () => {
+	test('Add flow, a flow name and Edit flow open the editor', async () => {
 		const onEditFlow = vi.fn();
 		const { user } = renderWithApp(<Harness project={withRepo} onEditFlow={onEditFlow} />, {
-			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
-		});
-
-		await user.click(await screen.findByRole('button', { name: 'Add flow' }));
-		await user.click(screen.getByText('Flow a'));
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
-
-		expect(onEditFlow).toHaveBeenNthCalledWith(1, null);
-		expect(onEditFlow).toHaveBeenNthCalledWith(2, 'a');
-	});
-
-	test('an expanded flow stays expanded after a finished scan refetches the list', async () => {
-		const { bridge, user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))) }),
 		});
 
-		await user.click(await screen.findByText('Flow b'));
+		await user.click(await screen.findByRole('button', { name: 'Add flow' }));
+		await user.click(screen.getByRole('button', { name: 'Flow a' }));
+		await user.click(rowOf('Flow b').getByRole('button', { name: 'Edit flow' }));
 
-		const details = () => screen.getByText('Flow b').closest('details');
+		expect(onEditFlow).toHaveBeenNthCalledWith(1, null);
+		expect(onEditFlow).toHaveBeenNthCalledWith(2, 'a');
+		expect(onEditFlow).toHaveBeenNthCalledWith(3, 'b');
+	});
 
-		await waitFor(() => expect(details()).toHaveAttribute('open'));
-		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done', message: 'Found 2 flows.' }));
-		await waitFor(() => expect(bridge.getFlows).toHaveBeenCalledTimes(2));
+	test('rows have no login select: a flow is changed in the editor', async () => {
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+		});
 
-		expect(screen.getByText('Found 2 flows.')).toBeInTheDocument();
-		expect(details()).toHaveAttribute('open');
-		expect(within(screen.getByText('Flow a').closest('details') as HTMLElement).getByText('Home')).not.toBeVisible();
+		await screen.findByText('Flow a');
+
+		expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+	});
+
+	test('the scan button reads "Scan again" once the project was scanned', async () => {
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+		});
+
+		expect(await screen.findByRole('button', { name: 'Scan again' })).toBeEnabled();
 	});
 });

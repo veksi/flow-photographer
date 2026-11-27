@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { FlowList, SetupItem } from '../../shared/types.ts';
 import { keys } from '../lib/queries.ts';
@@ -123,11 +123,11 @@ describe('App', () => {
 		expect(bridge.checkSession).toHaveBeenCalledWith('alpha');
 	});
 
-	test('Edit opens the form, and Cancel goes back to the project', async () => {
+	test('Edit project opens the form, and Cancel goes back to the project', async () => {
 		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 
 		expect(screen.getByRole('heading', { level: 1, name: 'Edit Alpha' })).toBeInTheDocument();
 		expect(screen.getByLabelText('Name')).toHaveValue('Alpha');
@@ -153,7 +153,7 @@ describe('App', () => {
 		const { user } = renderWithApp(<App />, { bridge });
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe('App', () => {
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
 		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 		await user.click(screen.getByRole('button', { name: 'Delete project' }));
 
 		expect(await screen.findByRole('heading', { level: 1, name: 'Beta' })).toBeInTheDocument();
@@ -184,7 +184,7 @@ describe('App', () => {
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
 		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [], notice: null });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 		await user.click(screen.getByRole('button', { name: 'Delete project' }));
 
 		expect(await screen.findByRole('heading', { level: 1, name: 'Setup check' })).toBeInTheDocument();
@@ -199,7 +199,7 @@ describe('App', () => {
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
 		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 		await user.click(screen.getByRole('button', { name: 'Delete project' }));
 		await screen.findByRole('heading', { level: 1, name: 'Beta' });
 
@@ -218,7 +218,7 @@ describe('App', () => {
 		const { client, user } = renderWithApp(<App />, { bridge });
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
-		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 		expect(screen.getByRole('heading', { level: 1, name: 'Edit Alpha' })).toBeInTheDocument();
 
 		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
@@ -295,20 +295,16 @@ describe('App', () => {
 			expect(screen.getByLabelText('Name')).toHaveValue('Checkout');
 		});
 
-		test('an expanded flow is still expanded after the editor is cancelled', async () => {
+		test('Edit flow opens the editor, and Cancel goes back to the flows', async () => {
 			const { user } = renderWithApp(<App />, { bridge: flowBridge() });
 
-			await user.click(await screen.findByText('Cart'));
-			await user.click(
-				within(screen.getByText('Cart').closest('details') as HTMLElement).getByRole('button', { name: 'Edit' })
-			);
+			await user.click(await screen.findByRole('button', { name: 'Edit flow' }));
 
 			expect(await screen.findByRole('heading', { level: 1, name: 'Edit Cart' })).toBeInTheDocument();
 
 			await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
-			expect(await screen.findByText('Cart')).toBeInTheDocument();
-			await waitFor(() => expect(screen.getByText('Cart').closest('details')).toHaveAttribute('open'));
+			expect(await screen.findByRole('button', { name: 'Cart' })).toBeInTheDocument();
 		});
 	});
 });

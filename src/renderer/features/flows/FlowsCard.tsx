@@ -1,104 +1,109 @@
-import { useQueryClient } from '@tanstack/react-query';
-import type { FlowEdit, Project, ScanEvent } from '../../../shared/types.ts';
+import type { Flow, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
-import { keys, useFlows, useScan } from '../../lib/queries.ts';
-import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
-import { Card, CardHead } from '../../ui/Card.tsx';
-import { FlowItem } from './FlowItem.tsx';
+import { Icon } from '../../ui/Icon.tsx';
+import { FlowItem, flowColumns } from './FlowItem.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
+import { toEdits } from './toEdits.ts';
+import { useFlowScan } from './useFlowScan.ts';
+
+const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
+
+const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + flow.screens.length, 0);
+
+function Summary({ list }: { list: FlowList }) {
+	const screens = screenCount(list.flows);
+
+	return (
+		<span className="text-muted">{`${list.flows.length} active · ${screens} ${screens === 1 ? 'screen' : 'screens'}`}</span>
+	);
+}
+
+function Legend() {
+	return (
+		<div className="flex flex-wrap items-center gap-4 border-t border-row-line px-2.5 pt-2.5 pb-2 text-xs text-muted">
+			<span className="inline-flex items-center gap-1.5">
+				<span aria-hidden="true" className="h-1 w-2.5 rounded-[2px] bg-page-bar" />
+				Pages
+			</span>
+			<span className="inline-flex items-center gap-1.5">
+				<span aria-hidden="true" className="h-1 w-2.5 rounded-[2px] bg-state-bar" />
+				States (modals, errors, empty lists)
+			</span>
+		</div>
+	);
+}
 
 /**
- * The Flows card on the project page: scan, the project's flows and what to do with each.
+ * The Flows panel on the project page: the project's flows as a table, with the scan's progress and what to do with each flow.
  *
- * @param openFlows Flow ids shown expanded.
- * @param onToggle A flow was expanded or collapsed.
  * @param onEditFlow Open the flow editor; `null` for a new flow.
  */
-export function FlowsCard({
-	project,
-	openFlows,
-	onToggle,
-	onEditFlow,
-}: {
-	project: Project;
-	openFlows: ReadonlySet<string>;
-	onToggle: (flowId: string, open: boolean) => void;
-	onEditFlow: (flowId: string | null) => void;
-}) {
+export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlow: (flowId: string | null) => void }) {
 	const bridge = useBridge();
-	const client = useQueryClient();
-	const { id } = project;
-	const flows = useFlows(id);
-	const list = flows.data;
-	const scanEvent = useScan(id).data;
-	// A list that can't be loaded is reported where scan problems are.
-	const loadFailure: ScanEvent | null =
-		flows.isError && !list
-			? { projectId: id, state: 'failed', message: `Couldn't load the flows: ${errorText(flows.error)}` }
-			: null;
-	const scan = scanEvent ?? loadFailure;
-	const scanning = scan?.state === 'scanning' || scan?.state === 'checking';
+	const { list, scan, save } = useFlowScan(project);
+	const largest = list ? Math.max(0, ...list.flows.map((flow) => flow.screens.length)) : 0;
 
-	const setScan = (state: ScanEvent['state'], message: string) =>
-		client.setQueryData<ScanEvent>(keys.scan(id), { projectId: id, state, message });
-
-	async function startScan() {
-		setScan('scanning', 'Starting the scan…');
-		try {
-			await bridge.startScan(id);
-		} catch (error) {
-			setScan('failed', `Couldn't start the scan: ${errorText(error)}`);
-		}
-	}
-
-	async function save(edits: FlowEdit[]) {
-		try {
-			const result = await bridge.saveFlows(id, edits);
-
-			if (result.ok) client.setQueryData(keys.flows(id), result.list);
-			else setScan('failed', Object.values(result.errors)[0] ?? 'The scan failed.');
-		} catch (error) {
-			setScan('failed', `Couldn't save the flows: ${errorText(error)}`);
-		}
+	function remove(flow: Flow) {
+		if (!list || !confirm(`Delete ${flow.name}? A scan won't add it back.`)) return;
+		void save(toEdits(list.flows.filter((other) => other.id !== flow.id)));
 	}
 
 	return (
-		<Card>
-			<CardHead>
-				<h2>Flows</h2>
-				<Button variant="ghost" disabled={scanning || !project.appRepo} onClick={() => void startScan()}>
-					{list?.scannedAt ? 'Scan again' : 'Scan project'}
+		<section
+			aria-labelledby="flows-title"
+			className="grid gap-3 rounded-[14px] border border-line bg-panel px-5 pt-[18px] pb-2"
+		>
+			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+				<div className="flex items-baseline gap-2.5">
+					<h2 id="flows-title" className="m-0 text-[17px] font-medium">
+						Flows
+					</h2>
+					{list && <Summary list={list} />}
+				</div>
+				<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
+				<Button variant="secondary" size="small" onClick={() => onEditFlow(null)} disabled={!list}>
+					<Icon name="plus" size={12} />
+					Add flow
 				</Button>
-			</CardHead>
-			<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
+			</div>
 			{!list ? (
-				<p className="my-3.5 text-muted">Loading flows…</p>
+				<p className="m-0 pb-3 text-muted">Loading flows…</p>
+			) : !list.flows.length ? (
+				<p className="m-0 pb-3 text-muted">
+					No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
+				</p>
 			) : (
 				<>
-					{!list.flows.length && (
-						<p className="my-3.5 text-muted">
-							No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
-						</p>
-					)}
-					<div className="grid gap-1.5">
-						{list.flows.map((flow) => (
-							<FlowItem
-								key={flow.id}
-								flow={flow}
-								list={list}
-								open={openFlows.has(flow.id)}
-								onToggle={(open) => onToggle(flow.id, open)}
-								onSave={(edits) => void save(edits)}
-								onEdit={() => onEditFlow(flow.id)}
-							/>
-						))}
+					<div className="overflow-x-auto">
+						<div role="table" aria-label="Flows" className="min-w-[800px]">
+							<div
+								role="row"
+								className={`${flowColumns} px-2.5 py-2 text-[11px] leading-3.5 font-medium tracking-[0.6px] text-faint uppercase`}
+							>
+								{columnHeads.map((name) => (
+									<span key={name} role="columnheader">
+										{name}
+									</span>
+								))}
+								<span role="columnheader" className="sr-only">
+									Actions
+								</span>
+							</div>
+							{list.flows.map((flow) => (
+								<FlowItem
+									key={flow.id}
+									flow={flow}
+									max={largest}
+									onEdit={() => onEditFlow(flow.id)}
+									onDelete={() => remove(flow)}
+								/>
+							))}
+						</div>
 					</div>
-					<Button variant="ghost" onClick={() => onEditFlow(null)}>
-						Add flow
-					</Button>
+					<Legend />
 				</>
 			)}
-		</Card>
+		</section>
 	);
 }

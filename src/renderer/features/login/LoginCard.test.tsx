@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { SessionStatus } from '../../../shared/types.ts';
 import { keys, useProjects } from '../../lib/queries.ts';
@@ -28,19 +28,22 @@ describe('LoginCard', () => {
 			bridge: fakeBridge({ checkSession: vi.fn(() => new Promise<SessionStatus>(() => {})) }),
 		});
 
-		expect(screen.getByRole('heading', { level: 2, name: 'Login' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 2, name: 'Test environment' })).toBeInTheDocument();
+		expect(screen.getByText('https://alpha.example.com')).toBeInTheDocument();
 		expect(screen.getByText('Checking the saved login…')).toBeInTheDocument();
+		expect(screen.getByText('Checking…')).toBeInTheDocument();
 		expect(screen.queryByRole('button')).not.toBeInTheDocument();
 	});
 
 	test('waits for the designer while a login window is open', async () => {
 		const { bridge, user } = renderWithApp(<LoginCard project={project} />);
 
-		await screen.findByText('Not logged in');
+		await screen.findAllByText('Not logged in');
 		await act(async () => bridge.emitLogin({ projectId: 'alpha', state: 'waiting' }));
 
 		expect(await screen.findByText('Waiting for you to log in in the browser window')).toBeInTheDocument();
 		expect(screen.getByText('The window closes by itself once you reach the app.')).toBeInTheDocument();
+		expect(screen.getByText('Waiting')).toBeInTheDocument();
 
 		await user.click(screen.getByRole('button', { name: "I'm logged in" }));
 		expect(bridge.confirmLogin).toHaveBeenCalledTimes(1);
@@ -66,6 +69,7 @@ describe('LoginCard', () => {
 		});
 
 		expect(await screen.findByText('Logged in · saved 5 min ago')).toBeInTheDocument();
+		expect(screen.getByText('Logged in')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
 	});
@@ -89,7 +93,8 @@ describe('LoginCard', () => {
 	test('says only "Logged in" when no time is known', async () => {
 		renderWithApp(<LoginCard project={project} />, { bridge: bridgeWith({ state: 'logged-in' }) });
 
-		expect(await screen.findByText('Logged in')).toBeInTheDocument();
+		// The pill and the line both say it.
+		expect(await screen.findAllByText('Logged in')).toHaveLength(2);
 	});
 
 	test('offers to log in again when the session expired', async () => {
@@ -98,6 +103,7 @@ describe('LoginCard', () => {
 		});
 
 		expect(await screen.findByText('Session expired')).toBeInTheDocument();
+		expect(screen.getByText('Expired')).toBeInTheDocument();
 
 		await user.click(screen.getByRole('button', { name: 'Log in again' }));
 		expect(bridge.startLogin).toHaveBeenCalledWith('alpha');
@@ -116,7 +122,7 @@ describe('LoginCard', () => {
 	test('offers a new login after a timeout', async () => {
 		const { bridge } = renderWithApp(<LoginCard project={project} />);
 
-		await screen.findByText('Not logged in');
+		await screen.findAllByText('Not logged in');
 		await act(async () => bridge.emitLogin({ projectId: 'alpha', state: 'timed-out' }));
 
 		expect(await screen.findByText('Login timed out')).toBeInTheDocument();
@@ -144,9 +150,25 @@ describe('LoginCard', () => {
 			bridge: bridgeWith({ state: 'none', message: 'The login was cleared.' }),
 		});
 
-		expect(await screen.findByText('Not logged in')).toBeInTheDocument();
+		expect(await screen.findAllByText('Not logged in')).toHaveLength(2);
 		expect(screen.getByText('The login was cleared.')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument();
+	});
+
+	test.each<[SessionStatus, string, string]>([
+		[{ state: 'logged-in' }, 'text-ok-fg', 'Logged in'],
+		[{ state: 'expired' }, 'text-bad-fg', 'Expired'],
+		[{ state: 'none' }, 'text-neutral-fg', 'Not logged in'],
+		[{ state: 'busy' }, 'text-info-fg', 'Waiting'],
+		[{ state: 'unreachable' }, 'text-bad-fg', 'Unreachable'],
+		[{ state: 'error' }, 'text-bad-fg', 'Error'],
+	])('shows a %j login as a pill', async (status, tone, label) => {
+		renderWithApp(<LoginCard project={project} />, { bridge: bridgeWith(status) });
+
+		const pill = (await screen.findAllByText(label)).find((element) => element.classList.contains(tone));
+
+		expect(pill).toBeDefined();
+		expect(within(screen.getByRole('region', { name: 'Test environment' })).getAllByText(label)).toContain(pill);
 	});
 
 	test('shows why the login could not start', async () => {
@@ -170,7 +192,7 @@ describe('LoginCard', () => {
 
 		await user.click(await screen.findByRole('button', { name: 'Check again' }));
 
-		expect(await screen.findByText('Logged in')).toBeInTheDocument();
+		expect(await screen.findAllByText('Logged in')).toHaveLength(2);
 		expect(bridge.checkSession).toHaveBeenCalledTimes(2);
 	});
 
@@ -186,7 +208,7 @@ describe('LoginCard', () => {
 		await user.click(await screen.findByRole('button', { name: 'Log out' }));
 
 		expect(bridge.logout).toHaveBeenCalledWith('alpha');
-		expect(await screen.findByText('Not logged in')).toBeInTheDocument();
+		expect(await screen.findAllByText('Not logged in')).toHaveLength(2);
 		expect(client.getQueryData(keys.session('alpha'))).toEqual({ state: 'none' });
 		await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(2));
 	});

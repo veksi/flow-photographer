@@ -1,5 +1,4 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { FlowEditorPage } from '../features/flows/FlowEditorPage.tsx';
 import { FlowsCard } from '../features/flows/FlowsCard.tsx';
 import { ProjectForm } from '../features/projects/ProjectForm.tsx';
@@ -14,24 +13,9 @@ import { Sidebar } from './Sidebar.tsx';
 export function App() {
 	const client = useQueryClient();
 	const { view, setView, openStart, projects, notice } = useNavigation();
-	// Flow ids shown expanded, so they stay open while the designer is in the editor and back.
-	const [openFlows, setOpenFlows] = useState<Set<string>>(() => new Set());
 	const currentProject = view.kind === 'project' ? projects.find((project) => project.id === view.id) : undefined;
 	const flowProject = view.kind === 'flow' ? projects.find((project) => project.id === view.id) : undefined;
 	const editing = view.kind === 'form' && view.id ? projects.find((project) => project.id === view.id) : undefined;
-
-	function toggleFlow(flowId: string, open: boolean) {
-		setOpenFlows((current) => {
-			if (current.has(flowId) === open) return current;
-
-			const next = new Set(current);
-
-			if (open) next.add(flowId);
-			else next.delete(flowId);
-
-			return next;
-		});
-	}
 
 	return (
 		<div className="flex h-screen bg-page text-text">
@@ -54,8 +38,6 @@ export function App() {
 							flowsSlot={
 								<FlowsCard
 									project={currentProject}
-									openFlows={openFlows}
-									onToggle={toggleFlow}
 									onEditFlow={(flowId) => setView({ kind: 'flow', id: currentProject.id, flowId })}
 								/>
 							}

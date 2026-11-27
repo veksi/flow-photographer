@@ -4,71 +4,30 @@ import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import type { LoginStatus } from '../../lib/loginStatus.ts';
 import { keys } from '../../lib/queries.ts';
-import { errorText, timeAgo } from '../../lib/text.ts';
+import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
-import { Card } from '../../ui/Card.tsx';
+import { Pill } from '../../ui/Pill.tsx';
+import { describe, loginPill, type LineTone } from './describeLogin.ts';
 import { useLoginStatus } from './loginStatus.ts';
 
-type Tone = '' | 'ok' | 'bad';
+const toneClass: Record<LineTone, string> = { '': '', ok: 'text-ok', bad: 'text-bad' };
 
-type CardState = {
-	text: string;
-	tone?: Tone;
-	detail?: string;
-	buttons: ('confirm' | 'cancel' | 'check' | 'logOut' | 'logInAgain' | 'logIn')[];
-};
-
-const messageOf = (status: LoginStatus) => ('message' in status ? status.message : undefined);
-
-/** What the card says for a status: the line, its colour, an optional detail and which buttons go with it. */
-function describe(status: LoginStatus | undefined, project: Project): CardState {
-	const state = status?.state ?? 'checking';
-
-	if (!status || state === 'checking') return { text: 'Checking the saved login…', buttons: [] };
-	if (state === 'busy' || state === 'waiting') {
-		return {
-			text: 'Waiting for you to log in in the browser window',
-			detail: 'The window closes by itself once you reach the app.',
-			buttons: ['confirm', 'cancel'],
-		};
-	}
-	if (state === 'logged-in') {
-		const savedAt = ('savedAt' in status && status.savedAt) || project.session?.savedAt;
-
-		return {
-			text: savedAt ? `Logged in · saved ${timeAgo(savedAt)}` : 'Logged in',
-			tone: 'ok',
-			buttons: ['check', 'logOut'],
-		};
-	}
-	if (state === 'expired') return { text: 'Session expired', tone: 'bad', buttons: ['logInAgain'] };
-	if (state === 'unreachable') {
-		return { text: "Can't reach the address", tone: 'bad', detail: messageOf(status), buttons: ['check'] };
-	}
-	if (state === 'timed-out') return { text: 'Login timed out', buttons: ['logIn'] };
-	if (state === 'error') {
-		return { text: messageOf(status) || 'Something went wrong.', tone: 'bad', buttons: ['logIn', 'check'] };
-	}
-
-	return { text: 'Not logged in', detail: messageOf(status), buttons: ['logIn'] };
-}
-
-const toneClass: Record<Tone, string> = { '': '', ok: 'text-ok', bad: 'text-bad' };
-
-/** The Login card: whether the project's saved login works, and how to log in, check again or log out. */
+/** The environment card: the test address, whether the saved login works, and how to log in, check again or log out. */
 export function LoginCard({ project }: { project: Project }) {
 	const bridge = useBridge();
 	const client = useQueryClient();
 	const { id } = project;
-	const view = describe(useLoginStatus(id), project);
+	const status = useLoginStatus(id);
+	const view = describe(status, project);
+	const pill = loginPill(status);
 
 	async function logIn() {
 		try {
 			await bridge.startLogin(id);
 		} catch (error) {
-			const status: LoginStatus = { state: 'error', message: `Couldn't start the login: ${errorText(error)}` };
+			const failed: LoginStatus = { state: 'error', message: `Couldn't start the login: ${errorText(error)}` };
 
-			client.setQueryData(keys.session(id), status);
+			client.setQueryData(keys.session(id), failed);
 		}
 	}
 
@@ -106,17 +65,31 @@ export function LoginCard({ project }: { project: Project }) {
 	};
 
 	return (
-		<Card>
-			<h2>Login</h2>
-			<p className={`m-0 ${toneClass[view.tone ?? '']}`} aria-live="polite">
-				{view.text}
-			</p>
-			{view.detail && <p className="m-0 text-muted">{view.detail}</p>}
-			<div className="flex flex-wrap items-center gap-2">
-				{view.buttons.map((name) => (
-					<Fragment key={name}>{buttons[name]}</Fragment>
-				))}
-			</div>
-		</Card>
+		<div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3.5">
+			<section
+				aria-labelledby={`env-${id}`}
+				className="grid content-start gap-3.5 rounded-[14px] border border-env-1 bg-card-on px-[18px] py-4 shadow-[0_0_0_3px_color-mix(in_srgb,var(--c-env-1)_15%,transparent)]"
+			>
+				<div className="flex items-center justify-between gap-2">
+					<div className="flex items-center gap-2.5">
+						<span aria-hidden="true" className="size-2.5 rounded-[3px] bg-env-1" />
+						<h2 id={`env-${id}`} className="m-0 text-base font-medium">
+							Test environment
+						</h2>
+					</div>
+					<Pill tone={pill.tone}>{pill.label}</Pill>
+				</div>
+				<span className="text-muted wrap-anywhere">{project.testAddress}</span>
+				<p className={`m-0 ${toneClass[view.tone ?? '']}`} aria-live="polite">
+					{view.text}
+				</p>
+				{view.detail && <p className="m-0 text-muted">{view.detail}</p>}
+				<div className="flex flex-wrap items-center gap-2">
+					{view.buttons.map((name) => (
+						<Fragment key={name}>{buttons[name]}</Fragment>
+					))}
+				</div>
+			</section>
+		</div>
 	);
 }

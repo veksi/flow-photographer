@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import type { Project } from '../../../shared/types.ts';
 import { LoginCard } from '../login/LoginCard.tsx';
-import { ProjectSettings } from './ProjectSettings.tsx';
+import { ProjectHeader } from './ProjectHeader.tsx';
 
-/** A project: its settings, its login and (in `flowsSlot`) its flows. */
+/** A project: its header with the settings, its environment card and (in `flowsSlot`) its flows. */
 export function ProjectPage({
 	project,
 	onEdit,
@@ -15,7 +15,7 @@ export function ProjectPage({
 }) {
 	return (
 		<>
-			<ProjectSettings project={project} onEdit={onEdit} />
+			<ProjectHeader project={project} onEdit={onEdit} />
 			<LoginCard project={project} />
 			{flowsSlot}
 		</>
