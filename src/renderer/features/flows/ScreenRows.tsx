@@ -77,7 +77,7 @@ export function ScreenRows({
 						key={row.key}
 						className={`flex items-center gap-3 rounded-[10px] border-t border-row-line px-1.5 py-2 first:border-t-transparent ${invalid.has(row.key) ? 'bg-bad-bg/35' : ''}`}
 					>
-						<span aria-hidden="true" className="grid w-[18px] cursor-grab place-items-center text-faint">
+						<span aria-hidden="true" className="grid w-[18px] place-items-center text-faint">
 							<Icon name="drag" />
 						</span>
 						<span className="w-[26px] text-xs text-faint tabular-nums">{index + 1}</span>

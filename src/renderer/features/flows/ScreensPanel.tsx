@@ -37,13 +37,26 @@ export function ScreensPanel({
 	const titleId = useId();
 	const [text, setText] = useState('');
 	const [kind, setKind] = useState<KindFilter>('all');
-	const visible = filterScreens(rows, text, kind);
+	// Rows edited since the filter last changed stay visible, so a row doesn't vanish (and take the focus) as it is edited.
+	const [pinned, setPinned] = useState<ReadonlySet<string>>(new Set());
+	const matching = filterScreens(rows, text, kind);
+	const visible = new Set([...matching, ...[...pinned].filter((key) => rows.some((row) => row.key === key))]);
 	const { total, split } = screensSummary(rows, 0);
+
+	function filter(nextText: string, nextKind: KindFilter) {
+		setText(nextText);
+		setKind(nextKind);
+		setPinned(new Set());
+	}
+
+	function edit(key: string, change: Partial<Pick<ScreenRow, 'name' | 'kind'>>) {
+		setPinned((current) => new Set(current).add(key));
+		onChange(key, change);
+	}
 
 	// A new row would be hidden by a filter it doesn't match.
 	function add() {
-		setText('');
-		setKind('all');
+		filter('', 'all');
 		onAdd();
 	}
 
@@ -60,20 +73,26 @@ export function ScreensPanel({
 					<span className="text-muted">{`${total} · ${split}`}</span>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<label className="flex h-[34px] items-center gap-2 rounded-full border border-input-line bg-input px-3 text-muted">
+					<label className="flex h-[34px] items-center gap-2 rounded-full focus-within:outline-2 focus-within:outline-accent border border-input-line bg-input px-3 text-muted">
 						<Icon name="search" size={13} />
 						<input
 							type="search"
 							value={text}
 							placeholder="Filter screens"
 							aria-label="Filter screens"
-							onChange={(event) => setText(event.target.value)}
+							onChange={(event) => filter(event.target.value, kind)}
 							// Enter would submit the editor's form.
 							onKeyDown={(event) => event.key === 'Enter' && event.preventDefault()}
 							className="w-36 border-none bg-transparent text-[13px] text-text outline-none placeholder:text-muted"
 						/>
 					</label>
-					<Segmented label="Show" size="small" options={kindOptions} value={kind} onChange={setKind} />
+					<Segmented
+						label="Show"
+						size="small"
+						options={kindOptions}
+						value={kind}
+						onChange={(next) => filter(text, next)}
+					/>
 				</div>
 			</div>
 			<ScreenRows
@@ -81,7 +100,7 @@ export function ScreensPanel({
 				visible={visible}
 				invalid={invalid}
 				focusKey={focusKey}
-				onChange={onChange}
+				onChange={edit}
 				onMove={onMove}
 				onRemove={onRemove}
 			/>

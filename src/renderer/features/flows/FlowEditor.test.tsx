@@ -281,6 +281,45 @@ describe('FlowEditor', () => {
 		expect(screenNames()).toEqual(['Cart two', 'Cart one', 'Other']);
 	});
 
+	test('a row being edited stays visible, and keeps the focus, until the filter changes', async () => {
+		const state = { ...screenFixture('s2', 'Other'), kind: 'state' as const };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'Cart'), screenFixture('s3', 'Home'), state]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		// Switching a row's kind while "Pages" is shown.
+		await user.click(screen.getByRole('radio', { name: 'Pages' }));
+		expect(screenNames()).toEqual(['Cart', 'Home']);
+		await user.click(
+			within(screen.getAllByRole('radiogroup', { name: 'Page or state' })[0] as HTMLElement).getByRole('radio', {
+				name: 'State',
+			})
+		);
+		expect(screenNames()).toEqual(['Cart', 'Home']);
+		expect(
+			within(screen.getAllByRole('radiogroup', { name: 'Page or state' })[0] as HTMLElement).getByRole('radio', {
+				name: 'State',
+			})
+		).toHaveFocus();
+
+		// Changing the filter lets the row go.
+		await user.click(screen.getByRole('radio', { name: 'All' }));
+		await user.click(screen.getByRole('radio', { name: 'Pages' }));
+		expect(screenNames()).toEqual(['Home']);
+
+		// Renaming a row so it no longer matches the text.
+		await user.type(screen.getByLabelText('Filter screens'), 'home');
+		await user.clear(screen.getByLabelText('Screen name'));
+		await user.type(screen.getByLabelText('Screen name'), 'Zed');
+		expect(screenNames()).toEqual(['Zed']);
+		expect(screen.getByLabelText('Screen name')).toHaveFocus();
+	});
+
+	test('the filter box shows a focus ring on its label', () => {
+		renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
+
+		expect(screen.getByLabelText('Filter screens').closest('label')).toHaveClass('focus-within:outline-2');
+	});
+
 	test('an error on a row the filter hides still shows "Every screen needs a name."', async () => {
 		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), screenFixture('s2', '')]));
 		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
