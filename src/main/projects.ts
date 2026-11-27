@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Project, ProjectInput, SaveResult, Session } from '../shared/types.ts';
 import { hostKey } from './login-page.ts';
 
 /**
@@ -11,10 +12,7 @@ import { hostKey } from './login-page.ts';
  * `sessions/<project id>.json`, readable only by this user. Session contents are never logged.
  */
 
-/** @typedef {import('../shared/types.ts').Session} Session */
-/** @typedef {import('../shared/types.ts').Project} Project */
-/** @typedef {import('../shared/types.ts').ProjectInput} ProjectInput */
-/** @typedef {import('../shared/types.ts').SaveResult} SaveResult */
+export type ProjectStore = ReturnType<typeof createProjectStore>;
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxNameLength = 80;
@@ -22,11 +20,10 @@ const maxNameLength = 80;
 /**
  * A project name made safe as one folder name: no slashes, colons or control characters, no
  * leading dots, at most 80 characters.
- *
- * @param {string} name
  */
-export function safeFolderName(name) {
+export function safeFolderName(name: string): string {
 	const safe = name
+		// oxlint-disable-next-line no-control-regex -- control characters are exactly what a folder name must not keep
 		.replace(/[/\\:\u0000-\u001f]/g, '-')
 		.trim()
 		.replace(/^\.+/, '')
@@ -38,15 +35,12 @@ export function safeFolderName(name) {
 
 /**
  * Enough of a project to show and use it; anything else in the list is left out.
- *
- * @param {unknown} entry
- * @returns {entry is Project}
  */
-function isProject(entry) {
+function isProject(entry: unknown): entry is Project {
 	if (typeof entry !== 'object' || entry === null) return false;
 
-	const project = /** @type {Record<string, unknown>} */ (entry);
-	const session = /** @type {Record<string, unknown> | null | undefined} */ (project.session);
+	const project = entry as Record<string, unknown>;
+	const session = project.session as Record<string, unknown> | null | undefined;
 
 	return (
 		typeof project.id === 'string' &&
@@ -59,11 +53,10 @@ function isProject(entry) {
 	);
 }
 
-/** @param {string | null | undefined} value */
-const optional = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const optional = (value: string | null | undefined) =>
+	typeof value === 'string' && value.trim() ? value.trim() : null;
 
-/** @param {string} folder */
-async function isFolder(folder) {
+async function isFolder(folder: string): Promise<boolean> {
 	if (!path.isAbsolute(folder)) return false;
 
 	try {
@@ -73,8 +66,7 @@ async function isFolder(folder) {
 	}
 }
 
-/** @param {string} url */
-function isFigmaPage(url) {
+function isFigmaPage(url: string): boolean {
 	try {
 		const parsed = new URL(url);
 
@@ -88,8 +80,7 @@ function isFigmaPage(url) {
 	}
 }
 
-/** @param {string} url */
-function hasCredentials(url) {
+function hasCredentials(url: string): boolean {
 	try {
 		const parsed = new URL(url);
 
@@ -101,12 +92,8 @@ function hasCredentials(url) {
 
 /**
  * Writes through a temporary file in the same folder, so a crash never leaves half a file.
- *
- * @param {string} file
- * @param {string} text
- * @param {number} [mode]
  */
-export async function writeAtomic(file, text, mode = 0o644) {
+export async function writeAtomic(file: string, text: string, mode = 0o644): Promise<void> {
 	const temp = `${file}.${randomUUID()}.tmp`;
 
 	await writeFile(temp, text, { mode });
@@ -114,21 +101,13 @@ export async function writeAtomic(file, text, mode = 0o644) {
 	await rename(temp, file);
 }
 
-/**
- * @param {{ dataDir: string, picturesDir: string }} folders
- */
-export function createProjectStore({ dataDir, picturesDir }) {
+export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; picturesDir: string }) {
 	const projectsFile = path.join(dataDir, 'projects.json');
 	const sessionsDir = path.join(dataDir, 'sessions');
 	/** Changes run one at a time, so two quick saves can't overwrite each other. */
 	let queue = Promise.resolve();
 
-	/**
-	 * @template T
-	 * @param {() => Promise<T>} change
-	 * @returns {Promise<T>}
-	 */
-	function exclusive(change) {
+	function exclusive<T>(change: () => Promise<T>): Promise<T> {
 		const result = queue.then(change, change);
 
 		queue = result.then(
@@ -142,13 +121,11 @@ export function createProjectStore({ dataDir, picturesDir }) {
 	/**
 	 * What went wrong with the last damaged project list, kept until the window asks for the list,
 	 * so it shows even when a save was the first to notice.
-	 *
-	 * @type {string | null}
 	 */
-	let damagedNotice = null;
+	let damagedNotice: string | null = null;
 
-	/** @param {string} text The file as it was. */
-	async function keepDamagedCopy(text) {
+	/** @param text The file as it was. */
+	async function keepDamagedCopy(text: string): Promise<string> {
 		const backup = path.join(dataDir, `projects.damaged-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
 
 		await writeFile(backup, text);
@@ -160,24 +137,21 @@ export function createProjectStore({ dataDir, picturesDir }) {
 	 * Reads the project list. A missing file is an empty list. A damaged one is copied aside and
 	 * replaced by what could be read. A file that can't be read at all (no permission, a folder)
 	 * throws, so nothing ever writes over it.
-	 *
-	 * @returns {Promise<Project[]>}
 	 */
-	async function readProjects() {
-		let text;
+	async function readProjects(): Promise<Project[]> {
+		let text: string;
 
 		try {
 			text = await readFile(projectsFile, 'utf8');
 		} catch (error) {
-			if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return [];
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
 
 			throw new Error(
-				`Couldn't read the project list (${/** @type {NodeJS.ErrnoException} */ (error).code ?? 'unknown error'}). Check ${projectsFile}.`
+				`Couldn't read the project list (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). Check ${projectsFile}.`
 			);
 		}
 
-		/** @type {unknown} */
-		let parsed;
+		let parsed: unknown;
 
 		try {
 			parsed = JSON.parse(text);
@@ -212,8 +186,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		return projects;
 	}
 
-	/** @returns {Promise<{ projects: Project[], notice: string | null }>} */
-	async function listProjects() {
+	async function listProjects(): Promise<{ projects: Project[]; notice: string | null }> {
 		try {
 			const projects = await exclusive(readProjects);
 			const notice = damagedNotice;
@@ -226,29 +199,22 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		}
 	}
 
-	/** @param {Project[]} projects */
-	async function writeAll(projects) {
+	async function writeAll(projects: Project[]): Promise<void> {
 		await mkdir(dataDir, { recursive: true });
 		await writeAtomic(projectsFile, `${JSON.stringify(projects, null, '\t')}\n`);
 	}
 
-	/** @param {string} id */
-	function sessionPath(id) {
+	function sessionPath(id: string): string {
 		if (!uuidPattern.test(id)) throw new Error('Not a project id.');
 
 		return path.join(sessionsDir, `${id}.json`);
 	}
 
-	/** @param {string} id */
-	async function deleteSessionFile(id) {
+	async function deleteSessionFile(id: string): Promise<void> {
 		await rm(sessionPath(id), { force: true });
 	}
 
-	/**
-	 * @param {string} id
-	 * @param {(project: Project) => Project} change
-	 */
-	async function update(id, change) {
+	async function update(id: string, change: (project: Project) => Project): Promise<Project> {
 		const projects = await readProjects();
 		const index = projects.findIndex((project) => project.id === id);
 		const current = projects[index];
@@ -263,14 +229,12 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		return updated;
 	}
 
-	/**
-	 * @param {ProjectInput} input
-	 * @param {Project[]} projects
-	 * @param {Project | undefined} existing
-	 */
-	async function validate(input, projects, existing) {
-		/** @type {Record<string, string>} */
-		const errors = {};
+	async function validate(
+		input: ProjectInput,
+		projects: Project[],
+		existing: Project | undefined
+	): Promise<Record<string, string>> {
+		const errors: Record<string, string> = {};
 		const name = typeof input.name === 'string' ? input.name.trim() : '';
 
 		if (input.id !== undefined && !existing) errors.id = 'This project no longer exists.';
@@ -291,7 +255,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		if (figmaPage && !isFigmaPage(figmaPage)) {
 			errors.figmaPage = 'Paste a Figma design link, starting with https://www.figma.com/design/.';
 		}
-		for (const field of /** @type {const} */ (['appRepo', 'e2eRepo', 'screenshotFolder'])) {
+		for (const field of ['appRepo', 'e2eRepo', 'screenshotFolder'] as const) {
 			const folder = optional(input[field]);
 
 			// The default screenshot folder is only created with the first screenshot.
@@ -308,17 +272,12 @@ export function createProjectStore({ dataDir, picturesDir }) {
 
 		list: listProjects,
 
-		/** @param {string} id */
-		async get(id) {
+		async get(id: string): Promise<Project | null> {
 			return (await exclusive(readProjects)).find((project) => project.id === id) ?? null;
 		},
 
-		/**
-		 * @param {ProjectInput} input
-		 * @returns {Promise<SaveResult>}
-		 */
-		save(input) {
-			return exclusive(async () => {
+		save(input: ProjectInput): Promise<SaveResult> {
+			return exclusive<SaveResult>(async () => {
 				const projects = await readProjects();
 				const existing = input.id === undefined ? undefined : projects.find((p) => p.id === input.id);
 				const errors = await validate(input, projects, existing);
@@ -328,8 +287,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 				const name = input.name.trim();
 				const testAddress = input.testAddress.trim();
 				const hostChanged = existing && hostKey(existing.testAddress) !== hostKey(testAddress);
-				/** @type {Project} */
-				const project = {
+				const project: Project = {
 					id: existing?.id ?? randomUUID(),
 					name,
 					testAddress,
@@ -352,8 +310,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 			});
 		},
 
-		/** @param {string} id */
-		remove(id) {
+		remove(id: string): Promise<void> {
 			return exclusive(async () => {
 				const projects = await readProjects();
 
@@ -362,12 +319,8 @@ export function createProjectStore({ dataDir, picturesDir }) {
 			});
 		},
 
-		/**
-		 * @param {string} id
-		 * @param {object} state Playwright's storageState.
-		 * @param {string} origin
-		 */
-		writeSession(id, state, origin) {
+		/** @param state Playwright's storageState. */
+		writeSession(id: string, state: object, origin: string): Promise<Project> {
 			return exclusive(async () => {
 				const file = sessionPath(id);
 
@@ -383,12 +336,9 @@ export function createProjectStore({ dataDir, picturesDir }) {
 		 * Saves the state a session check got back, but only while the session it checked is still
 		 * the current one: a logout, an address change or a delete during the check wins.
 		 *
-		 * @param {string} id
-		 * @param {object} state
-		 * @param {Session} checked
-		 * @returns {Promise<Project | null>} null when the session changed meanwhile.
+		 * @returns null when the session changed meanwhile.
 		 */
-		refreshSession(id, state, checked) {
+		refreshSession(id: string, state: object, checked: Session): Promise<Project | null> {
 			return exclusive(async () => {
 				const current = (await readProjects()).find((project) => project.id === id)?.session;
 
@@ -402,8 +352,7 @@ export function createProjectStore({ dataDir, picturesDir }) {
 			});
 		},
 
-		/** @param {string} id */
-		clearSession(id) {
+		clearSession(id: string): Promise<Project> {
 			return exclusive(async () => {
 				await deleteSessionFile(id);
 

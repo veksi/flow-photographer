@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { LoginEvent, SessionStatus } from '../shared/types.ts';
 import { isBrowserInstalled, launchChromium } from './browser.ts';
 import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.ts';
+import type { PageSample } from './login-page.ts';
+import type { ProjectStore } from './projects.ts';
 
 /**
  * Logging in by hand, and checking saved sessions.
@@ -10,21 +14,15 @@ import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from '.
  * checks only open a page and look at it. Session contents are never logged.
  */
 
-/** @typedef {import('playwright-core').Browser} Browser */
-/** @typedef {import('playwright-core').BrowserContext} BrowserContext */
-/** @typedef {import('./login-page.ts').PageSample} PageSample */
-/** @typedef {ReturnType<typeof import('./projects.js').createProjectStore>} ProjectStore */
+type Launch = (headless: boolean) => Promise<Browser>;
 
-/** @typedef {import('../shared/types.ts').LoginEvent} LoginEvent */
-/** @typedef {import('../shared/types.ts').SessionStatus} SessionStatus */
+type FinishHow = 'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout';
 
-/** @typedef {(headless: boolean) => Promise<Browser>} Launch */
-
-/**
- * @typedef {object} ActiveLogin The open login window.
- * @property {string} projectId
- * @property {(how: 'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout') => Promise<void>} finish
- */
+/** The open login window. */
+interface ActiveLogin {
+	projectId: string;
+	finish: (how: FinishHow) => Promise<void>;
+}
 
 const viewport = { width: 1440, height: 900 };
 const pollMs = 500;
@@ -32,20 +30,19 @@ const loginTimeoutMs = 10 * 60_000;
 const loadTimeoutMs = 10_000;
 const settleTimeoutMs = 5000;
 
-/** @param {unknown} error */
-const firstLine = (error) => (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
+const firstLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
 
 /**
  * Opens a URL headless, with a saved session or a clean browser, and says whether it landed on a
  * login page. Never types or clicks.
- *
- * @param {{ url: string, testAddress: string, storageStatePath: string | null }} options
- * @param {Launch} [launch]
- * @returns {Promise<{ ok: true, loginPage: boolean, url: string, origin: string, state: object } | { ok: false, message: string }>}
  */
-export async function probeAddress({ url, testAddress, storageStatePath }, launch = launchChromium) {
-	/** @type {Browser | undefined} */
-	let browser;
+export async function probeAddress(
+	{ url, testAddress, storageStatePath }: { url: string; testAddress: string; storageStatePath: string | null },
+	launch: Launch = launchChromium
+): Promise<
+	{ ok: true; loginPage: boolean; url: string; origin: string; state: object } | { ok: false; message: string }
+> {
+	let browser: Browser | undefined;
 
 	try {
 		browser = await launch(true);
@@ -80,17 +77,20 @@ export async function probeAddress({ url, testAddress, storageStatePath }, launc
 
 /**
  * One login window at a time, across all projects.
- *
- * @param {{ store: ProjectStore, emit: (event: LoginEvent) => void, launch?: Launch }} options
  */
-export function createLoginManager({ store, emit, launch = launchChromium }) {
-	/** @type {ActiveLogin | null} */
-	let active = null;
-	/** @type {Map<string, Promise<SessionStatus>>} */
-	const checks = new Map();
+export function createLoginManager({
+	store,
+	emit,
+	launch = launchChromium,
+}: {
+	store: ProjectStore;
+	emit: (event: LoginEvent) => void;
+	launch?: Launch;
+}) {
+	let active: ActiveLogin | null = null;
+	const checks = new Map<string, Promise<SessionStatus>>();
 
-	/** @param {string} projectId */
-	async function start(projectId) {
+	async function start(projectId: string): Promise<void> {
 		if (active) {
 			emit({ projectId, state: 'error', message: 'A login window is already open. Finish or cancel it first.' });
 
@@ -98,13 +98,11 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		}
 
 		// Claimed before the first await, so a double click can't open a second window.
-		/** @type {ActiveLogin} */
-		const claim = { projectId, finish: async () => undefined };
+		const claim: ActiveLogin = { projectId, finish: async () => undefined };
 
 		active = claim;
 
-		/** @param {string} message */
-		const refuse = (message) => {
+		const refuse = (message: string) => {
 			active = null;
 			emit({ projectId, state: 'error', message });
 		};
@@ -113,8 +111,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		if (!project) return refuse('This project no longer exists.');
 		if (!(await isBrowserInstalled())) return refuse('Install the browser for logging in first (see Setup).');
 
-		/** @type {Browser} */
-		let browser;
+		let browser: Browser;
 
 		try {
 			browser = await launch(false);
@@ -122,10 +119,8 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
 		}
 
-		/** @type {BrowserContext} */
-		let context;
-		/** @type {import('playwright-core').Page} */
-		let page;
+		let context: BrowserContext;
+		let page: Page;
 
 		try {
 			context = await browser.newContext({ viewport });
@@ -141,27 +136,21 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		const watcher = createLoginWatcher(testAddress);
 		/**
 		 * The last page seen, and the session while on the app (it can't be read after the window closes).
-		 *
-		 * @type {{ sample: PageSample | null, state: object | null }}
 		 */
-		const latest = { sample: null, state: null };
+		const latest: { sample: PageSample | null; state: object | null } = { sample: null, state: null };
 		let finished = false;
 		let looking = false;
-		/** @type {NodeJS.Timeout | undefined} */
-		let poll;
-		/** @type {NodeJS.Timeout | undefined} */
-		let timeout;
+		let poll: NodeJS.Timeout | undefined;
+		let timeout: NodeJS.Timeout | undefined;
 
 		const currentPage = () => context.pages().at(-1);
 
-		/** @param {object} state @param {string} origin */
-		async function save(state, origin) {
+		async function save(state: object, origin: string): Promise<void> {
 			await store.writeSession(projectId, state, origin);
 			emit({ projectId, state: 'logged-in' });
 		}
 
-		/** @param {'detected' | 'confirmed' | 'closed' | 'cancelled' | 'timeout'} how */
-		async function finish(how) {
+		async function finish(how: FinishHow): Promise<void> {
 			if (finished) return;
 			finished = true;
 			clearInterval(poll);
@@ -185,7 +174,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			}
 		}
 
-		async function look() {
+		async function look(): Promise<void> {
 			const page = currentPage();
 
 			if (looking || finished || !page) return;
@@ -193,8 +182,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 
 			try {
 				const fields = await page.evaluate(probeLoginFields);
-				/** @type {PageSample} */
-				const sample = { url: page.url(), ...fields };
+				const sample: PageSample = { url: page.url(), ...fields };
 
 				if (!isLoginPage(sample, testAddress) && isSameHost(sample.url, testAddress)) {
 					latest.state = await context.storageState({ indexedDB: true });
@@ -211,7 +199,7 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		claim.finish = finish;
 		browser.on('disconnected', () => void finish('closed'));
 		// On macOS the browser can outlive its last window, so a closed window ends the login too.
-		const endWhenLastPageCloses = (/** @type {import('playwright-core').Page} */ opened) =>
+		const endWhenLastPageCloses = (opened: Page) =>
 			opened.on('close', () => {
 				if (!context.pages().length) void finish('closed');
 			});
@@ -226,11 +214,9 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 		await page.goto(testAddress).catch(() => undefined);
 	}
 
-	/** @param {string} projectId */
-	async function runCheck(projectId) {
-		/** @type {SessionStatus} */
-		const none = { state: 'none' };
-		if (active?.projectId === projectId) return /** @type {SessionStatus} */ ({ state: 'busy' });
+	async function runCheck(projectId: string): Promise<SessionStatus> {
+		const none: SessionStatus = { state: 'none' };
+		if (active?.projectId === projectId) return { state: 'busy' };
 
 		const project = await store.get(projectId);
 
@@ -244,12 +230,9 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			await store.clearSession(projectId);
 
 			// Never show the parse error: it quotes the file, which holds live cookies.
-			return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT'
+			return (error as NodeJS.ErrnoException).code === 'ENOENT'
 				? none
-				: /** @type {SessionStatus} */ ({
-						state: 'none',
-						message: "The saved login couldn't be read, so it was removed. Log in again.",
-					});
+				: { state: 'none', message: "The saved login couldn't be read, so it was removed. Log in again." };
 		}
 
 		const result = await probeAddress(
@@ -257,15 +240,15 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			launch
 		);
 
-		if (!result.ok) return /** @type {SessionStatus} */ ({ state: 'unreachable', message: result.message });
-		if (result.loginPage) return /** @type {SessionStatus} */ ({ state: 'expired', savedAt: project.session.savedAt });
+		if (!result.ok) return { state: 'unreachable', message: result.message };
+		if (result.loginPage) return { state: 'expired', savedAt: project.session.savedAt };
 
 		// Apps may refresh cookies on load; keep the newest ones, unless the session changed meanwhile.
 		const updated = await store.refreshSession(projectId, result.state, project.session);
 
 		if (!updated) return runCheck(projectId);
 
-		return /** @type {SessionStatus} */ ({ state: 'logged-in', savedAt: updated.session?.savedAt });
+		return { state: 'logged-in', savedAt: updated.session?.savedAt };
 	}
 
 	return {
@@ -283,17 +266,13 @@ export function createLoginManager({ store, emit, launch = launchChromium }) {
 			return active?.projectId ?? null;
 		},
 
-		/**
-		 * @param {string} projectId
-		 * @returns {Promise<SessionStatus>}
-		 */
-		check(projectId) {
+		check(projectId: string): Promise<SessionStatus> {
 			const running = checks.get(projectId);
 
 			if (running) return running;
 
 			const check = runCheck(projectId)
-				.catch((error) => /** @type {SessionStatus} */ ({ state: 'error', message: firstLine(error) }))
+				.catch((error): SessionStatus => ({ state: 'error', message: firstLine(error) }))
 				.finally(() => checks.delete(projectId));
 
 			checks.set(projectId, check);

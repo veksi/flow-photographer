@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createProjectStore, safeFolderName } from './projects.js';
+import type { SaveResult } from '../shared/types.ts';
+import { createProjectStore, safeFolderName } from './projects.ts';
 
 async function setup() {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));
@@ -16,8 +17,7 @@ async function setup() {
 	return { root, dataDir, picturesDir, store: createProjectStore({ dataDir, picturesDir }) };
 }
 
-/** @param {Awaited<ReturnType<ReturnType<typeof createProjectStore>['save']>>} result */
-function saved(result) {
+function saved(result: SaveResult) {
 	assert.ok(result.ok, JSON.stringify(!result.ok && result.errors));
 
 	return result.project;

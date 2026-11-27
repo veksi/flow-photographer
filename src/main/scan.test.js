@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createFlowStore } from './flows.js';
-import { createProjectStore } from './projects.js';
+import { createProjectStore } from './projects.ts';
 import { accessFromProbe, createScanManager, scanArgs } from './scan.js';
 
 /** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */

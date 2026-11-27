@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { uuidPattern, writeAtomic } from './projects.js';
+import { uuidPattern, writeAtomic } from './projects.ts';
 
 /**
  * The flows of a project and the screens in each, as the designer will pick them for screenshots.

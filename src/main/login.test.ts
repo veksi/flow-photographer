@@ -3,18 +3,17 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Browser } from 'playwright-core';
+import type { LoginEvent } from '../shared/types.ts';
 import { isBrowserInstalled, launchChromium } from './browser.ts';
 import { probeLoginFields } from './login-page.ts';
-import { createLoginManager, probeAddress } from './login.js';
-import { createProjectStore } from './projects.js';
-import { startLoginSite } from './testing/login-site.js';
-
-/** @typedef {import('../shared/types.ts').LoginEvent} LoginEvent */
-/** @typedef {import('playwright-core').Browser} Browser */
+import { createLoginManager, probeAddress } from './login.ts';
+import { createProjectStore } from './projects.ts';
+import { startLoginSite } from './testing/login-site.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
-/** @type {Awaited<ReturnType<typeof startLoginSite>>} */
-let site;
+let site: Awaited<ReturnType<typeof startLoginSite>>;
 
 before(async () => {
 	site = await startLoginSite();
@@ -31,7 +30,7 @@ const loggedInState = () => ({
 			expires: -1,
 			httpOnly: true,
 			secure: false,
-			sameSite: /** @type {const} */ ('Lax'),
+			sameSite: 'Lax' as const,
 		},
 	],
 	origins: [],
@@ -41,11 +40,8 @@ async function tempDir() {
 	return mkdtemp(path.join(tmpdir(), 'flow-login-'));
 }
 
-/**
- * @param {import('node:test').TestContext} t
- * @param {(browser: Browser) => Promise<void>} [tamper] Changes each launched browser, to simulate failures.
- */
-async function setup(t, tamper) {
+/** @param tamper Changes each launched browser, to simulate failures. */
+async function setup(t: TestContext, tamper?: (browser: Browser) => Promise<void>) {
 	const root = await tempDir();
 	const dataDir = path.join(root, 'data');
 
@@ -56,10 +52,8 @@ async function setup(t, tamper) {
 
 	assert.ok(result.ok);
 
-	/** @type {LoginEvent[]} */
-	const events = [];
-	/** @type {Browser[]} */
-	const browsers = [];
+	const events: LoginEvent[] = [];
+	const browsers: Browser[] = [];
 	const manager = createLoginManager({
 		store,
 		emit: (event) => events.push(event),
@@ -79,12 +73,7 @@ async function setup(t, tamper) {
 	return { store, project: result.project, events, browsers, manager };
 }
 
-/**
- * @param {LoginEvent[]} events
- * @param {LoginEvent['state']} state
- * @param {number} [timeoutMs]
- */
-async function waitFor(events, state, timeoutMs = 4000) {
+async function waitFor(events: LoginEvent[], state: LoginEvent['state'], timeoutMs = 4000) {
 	const start = Date.now();
 
 	while (Date.now() - start < timeoutMs) {

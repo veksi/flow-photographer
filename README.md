@@ -57,7 +57,7 @@ pnpm typecheck      # JSDoc types, checked by TypeScript
 pnpm format         # Prettier
 FLOW_SNAPSHOT=/tmp/window.png pnpm start   # save a picture of the window, print its text, quit
 FLOW_USER_DATA=$(mktemp -d) pnpm start     # start with no projects, in a throwaway folder
-node scripts/login-test-site.js            # a local site with a login form, for trying the login window
+node scripts/login-test-site.ts            # a local site with a login form, for trying the login window
 ```
 
 - `src/main/`: the Electron main process. Everything that runs commands or touches the Mac lives here.

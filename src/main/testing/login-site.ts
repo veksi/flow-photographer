@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
  * - `/app` is the app page (no inputs); without the cookie it goes to `/login`.
  */
 
-const page = (/** @type {string} */ title, /** @type {string} */ body) =>
+const page = (title: string, body: string) =>
 	`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
 
 const loginForm = page(
@@ -24,15 +24,14 @@ const loginForm = page(
 
 const appPage = page('App', '<h1>App</h1><p>You are logged in.</p>');
 
-/** @returns {Promise<{ url: string, close: () => Promise<void> }>} */
-export function startLoginSite() {
+export function startLoginSite(): Promise<{ url: string; close: () => Promise<void> }> {
 	const server = createServer((request, response) => {
 		const loggedIn = /(?:^|;\s*)sid=test(?:;|$)/.test(request.headers.cookie ?? '');
-		const redirect = (/** @type {string} */ location, /** @type {Record<string, string>} */ headers = {}) => {
+		const redirect = (location: string, headers: Record<string, string> = {}) => {
 			response.writeHead(302, { Location: location, ...headers });
 			response.end();
 		};
-		const html = (/** @type {string} */ body) => {
+		const html = (body: string) => {
 			response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 			response.end(body);
 		};

@@ -1,5 +1,5 @@
 import { parseScanResult } from './flows.js';
-import { probeAddress } from './login.js';
+import { probeAddress } from './login.ts';
 import { run } from './run.ts';
 
 /**
@@ -15,7 +15,7 @@ import { run } from './run.ts';
 /** @typedef {import('../shared/types.ts').Access} Access */
 /** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */
 /** @typedef {import('./run.ts').RunResult} RunResult */
-/** @typedef {ReturnType<typeof import('./projects.js').createProjectStore>} ProjectStore */
+/** @typedef {ReturnType<typeof import('./projects.ts').createProjectStore>} ProjectStore */
 /** @typedef {ReturnType<typeof import('./flows.js').createFlowStore>} FlowStore */
 /** @typedef {Awaited<ReturnType<typeof probeAddress>>} ProbeResult */
 
