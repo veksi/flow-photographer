@@ -1,46 +1,190 @@
 @import 'tailwindcss';
 
-/* The window's colours: light by default, the dark set when the Mac is in dark mode. */
-@theme {
-	--color-bg: #f6f6f8;
-	--color-surface: #ffffff;
-	--color-line: #e3e3e8;
-	--color-text: #1d1d22;
-	--color-muted: #6b6b76;
-	--color-accent: #4b3fd8;
-	--color-accent-text: #ffffff;
-	--color-ok: #1f7a3d;
-	--color-bad: #b42318;
-	--radius-card: 10px;
-	--font-sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+/* Studio palette, from the design canvas. `lib/theme.ts` sets `data-theme` on <html>. */
+:root,
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--c-page: #0c0e13;
+	--c-side: #0c0e13;
+	--c-panel: #12161e;
+	--c-card: #11151c;
+	--c-card-on: #161b25;
+	--c-line: #1c212b;
+	--c-row-line: #1a1f29;
+	--c-input: #151922;
+	--c-input-line: #1f2530;
+	--c-btn-line: #2a3140;
+	--c-seg: #0c0e13;
+	--c-seg-on: #232a37;
+	--c-seg-shadow: none;
+	--c-text: #eef1f6;
+	--c-soft: #c7cedb;
+	--c-muted: #8a94a6;
+	--c-faint: #6f7a8d;
+	--c-track: #1d232e;
+	--c-red-tint: #2a1316;
+	--c-red-ink: #ff8a8a;
+	--c-warn-bg: #1d1810;
+	--c-warn-line: #4a3a20;
+	--c-warn-chip: #3a2d17;
+	--c-warn-ink: #eacaa0;
+	--c-warn-btn: #eacaa0;
+	--c-warn-btn-ink: #1d1810;
+	--c-page-bar: #8ea2ec;
+	--c-state-bar: #eacaa0;
+	--c-avatar-bg: #1a1f29;
+	--c-avatar-line: #232a37;
+	--c-dashed: #3a4252;
+	--c-ok-fg: #7be0a5;
+	--c-ok-bg: #123222;
+	--c-ok-dot: #4cc27a;
+	--c-info-fg: #a9b8f0;
+	--c-info-bg: #1b2235;
+	--c-info-dot: #8ea2ec;
+	--c-warn-fg: #eacaa0;
+	--c-warn-pill-bg: #2a2214;
+	--c-warn-dot: #d9a866;
+	--c-bad-fg: #ff9b9b;
+	--c-bad-bg: #3a1518;
+	--c-bad-dot: #ff6b6b;
+	--c-neutral-fg: #aab3c3;
+	--c-neutral-bg: #20262f;
+	--c-neutral-dot: #6f7a8d;
+	--c-out-fg: #c9c6b8;
+	--c-out-bg: #24231d;
+	--c-out-dot: #b1afa3;
+	--c-env-1: #8ea2ec;
+	--c-accent: #d82828;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--color-bg: #17171b;
-		--color-surface: #212127;
-		--color-line: #34343c;
-		--color-text: #ececf1;
-		--color-muted: #9b9ba6;
-		--color-accent: #8b82ff;
-		--color-accent-text: #15151a;
-		--color-ok: #4cc27a;
-		--color-bad: #ff7a6b;
-	}
+:root[data-theme='light'] {
+	color-scheme: light;
+	--c-page: #f4f6fa;
+	--c-side: #ffffff;
+	--c-panel: #ffffff;
+	--c-card: #ffffff;
+	--c-card-on: #ffffff;
+	--c-line: #e3e7ee;
+	--c-row-line: #edf0f5;
+	--c-input: #f4f6fa;
+	--c-input-line: #e3e7ee;
+	--c-btn-line: #cfd5df;
+	--c-seg: #eef1f6;
+	--c-seg-on: #ffffff;
+	--c-seg-shadow: 0 1px 2px rgba(15, 19, 32, 0.12);
+	--c-text: #0f1320;
+	--c-soft: #3b4354;
+	--c-muted: #5b6475;
+	--c-faint: #6b7486;
+	--c-track: #eef1f6;
+	--c-red-tint: #fde8e8;
+	--c-red-ink: #b01f1f;
+	--c-warn-bg: #fdf6ea;
+	--c-warn-line: #ecd3a6;
+	--c-warn-chip: #f8e6c4;
+	--c-warn-ink: #6b4e22;
+	--c-warn-btn: #6b4e22;
+	--c-warn-btn-ink: #ffffff;
+	--c-page-bar: #4f63b8;
+	--c-state-bar: #c9923f;
+	--c-avatar-bg: #f4f6fa;
+	--c-avatar-line: #e3e7ee;
+	--c-dashed: #c4cad5;
+	--c-ok-fg: #1d6b43;
+	--c-ok-bg: #e5f4ec;
+	--c-ok-dot: #2f8f5b;
+	--c-info-fg: #33489a;
+	--c-info-bg: #e9edfb;
+	--c-info-dot: #4f63b8;
+	--c-warn-fg: #7a5418;
+	--c-warn-pill-bg: #fbf0dc;
+	--c-warn-dot: #c9923f;
+	--c-bad-fg: #a11b1b;
+	--c-bad-bg: #fde8e8;
+	--c-bad-dot: #d82828;
+	--c-neutral-fg: #4b5466;
+	--c-neutral-bg: #eef1f6;
+	--c-neutral-dot: #8a94a6;
+	--c-out-fg: #4d4b40;
+	--c-out-bg: #f1f0ea;
+	--c-out-dot: #8a8778;
+	--c-env-1: #4f63b8;
+	--c-accent: #d82828;
+}
+
+/* Each token as a Tailwind colour: `bg-page`, `text-muted`, `border-line`, `bg-ok-bg`, ... */
+@theme inline {
+	--color-page: var(--c-page);
+	--color-side: var(--c-side);
+	--color-panel: var(--c-panel);
+	--color-card: var(--c-card);
+	--color-card-on: var(--c-card-on);
+	--color-line: var(--c-line);
+	--color-row-line: var(--c-row-line);
+	--color-input: var(--c-input);
+	--color-input-line: var(--c-input-line);
+	--color-btn-line: var(--c-btn-line);
+	--color-seg: var(--c-seg);
+	--color-seg-on: var(--c-seg-on);
+	--color-text: var(--c-text);
+	--color-soft: var(--c-soft);
+	--color-muted: var(--c-muted);
+	--color-faint: var(--c-faint);
+	--color-track: var(--c-track);
+	--color-red-tint: var(--c-red-tint);
+	--color-red-ink: var(--c-red-ink);
+	--color-warn-bg: var(--c-warn-bg);
+	--color-warn-line: var(--c-warn-line);
+	--color-warn-chip: var(--c-warn-chip);
+	--color-warn-ink: var(--c-warn-ink);
+	--color-warn-btn: var(--c-warn-btn);
+	--color-warn-btn-ink: var(--c-warn-btn-ink);
+	--color-page-bar: var(--c-page-bar);
+	--color-state-bar: var(--c-state-bar);
+	--color-avatar-bg: var(--c-avatar-bg);
+	--color-avatar-line: var(--c-avatar-line);
+	--color-dash-line: var(--c-dashed);
+	--color-ok-fg: var(--c-ok-fg);
+	--color-ok-bg: var(--c-ok-bg);
+	--color-ok-dot: var(--c-ok-dot);
+	--color-info-fg: var(--c-info-fg);
+	--color-info-bg: var(--c-info-bg);
+	--color-info-dot: var(--c-info-dot);
+	--color-warn-fg: var(--c-warn-fg);
+	--color-warn-pill-bg: var(--c-warn-pill-bg);
+	--color-warn-dot: var(--c-warn-dot);
+	--color-bad-fg: var(--c-bad-fg);
+	--color-bad-bg: var(--c-bad-bg);
+	--color-bad-dot: var(--c-bad-dot);
+	--color-neutral-fg: var(--c-neutral-fg);
+	--color-neutral-bg: var(--c-neutral-bg);
+	--color-neutral-dot: var(--c-neutral-dot);
+	--color-out-fg: var(--c-out-fg);
+	--color-out-bg: var(--c-out-bg);
+	--color-out-dot: var(--c-out-dot);
+	--color-env-1: var(--c-env-1);
+	--color-accent: var(--c-accent);
+	--shadow-seg: var(--c-seg-shadow);
+
+	/* Names the features still use, until the later redesign tasks move them to the tokens above. */
+	--color-bg: var(--c-page);
+	--color-surface: var(--c-card);
+	--color-accent-text: #ffffff;
+	--color-ok: var(--c-ok-fg);
+	--color-bad: var(--c-bad-fg);
+
+	--font-sans: 'Inter Variable', Helvetica, Arial, sans-serif;
 }
 
 @layer base {
-	:root {
-		color-scheme: light dark;
-	}
-
 	/* The 14px base is on the body, not the root, so Tailwind's rem spacing stays at its usual sizes. */
 	body {
+		margin: 0;
 		font-family: var(--font-sans);
 		font-size: 14px;
-		line-height: 1.45;
-		background: var(--color-bg);
-		color: var(--color-text);
+		line-height: 21px;
+		background: var(--c-page);
+		color: var(--c-text);
 	}
 
 	h1,

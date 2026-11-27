@@ -16,12 +16,12 @@ export function Field({
 }) {
 	return (
 		<div className="grid gap-1">
-			<label htmlFor={htmlFor} className="font-semibold">
+			<label htmlFor={htmlFor} className="text-[13px] font-medium">
 				{label}
 			</label>
 			{children}
-			{hint && <p className="m-0 text-muted">{hint}</p>}
-			{error && <p className="m-0 text-bad">{error}</p>}
+			{hint && <p className="m-0 text-xs text-muted">{hint}</p>}
+			{error && <p className="m-0 text-xs text-bad-fg">{error}</p>}
 		</div>
 	);
 }

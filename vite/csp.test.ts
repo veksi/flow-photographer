@@ -44,7 +44,7 @@ const directives = (csp: string) => new Map(csp.split('; ').map((part) => [part.
 test('the built CSP is the exact policy of the spec', () => {
 	assert.equal(
 		strictCsp,
-		"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+		"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 	);
 });
 
