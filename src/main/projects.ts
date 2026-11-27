@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
-import type { Project, ProjectInput, ProjectList, SaveResult, Session } from '../shared/types.ts';
+import { stacks as knownStacks } from '../shared/types.ts';
+import type { Project, ProjectInput, ProjectList, SaveResult, Session, Stack } from '../shared/types.ts';
 import { maxNameLength, safeFolderName } from '../shared/folders.ts';
 import { hostKey } from './address.ts';
+import { detectStacks } from './stack.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
 /**
@@ -39,6 +41,13 @@ function isProject(entry: unknown): entry is Project {
 		typeof project.createdAt === 'string' &&
 		(session == null || (typeof session.savedAt === 'string' && typeof session.origin === 'string'))
 	);
+}
+
+/** The known stacks in a stored value; null when it is no list, so the project reads as not checked. */
+function storedStacks(value: unknown): Stack[] | null {
+	if (!Array.isArray(value)) return null;
+
+	return value.filter((item): item is Stack => knownStacks.includes(item));
 }
 
 const optional = (value: string | null | undefined) =>
@@ -81,7 +90,15 @@ function hasCredentials(url: string): boolean {
 /** Whether two session records are the same saved login. */
 const sameSession = (a: Session, b: Session) => a.savedAt === b.savedAt && a.origin === b.origin;
 
-export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; picturesDir: string }) {
+export function createProjectStore({
+	dataDir,
+	picturesDir,
+	detect = detectStacks,
+}: {
+	dataDir: string;
+	picturesDir: string;
+	detect?: (appRepo: string) => Promise<Stack[]>;
+}) {
 	const projectsFile = path.join(dataDir, 'projects.json');
 	const sessionsDir = path.join(dataDir, 'sessions');
 	/** Where a new project's screenshot folder is made, unless the designer chooses one. */
@@ -142,8 +159,9 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 			return [];
 		}
 
-		const projects = parsed.filter(isProject);
-		const dropped = parsed.length - projects.length;
+		const entries = parsed.filter(isProject);
+		const dropped = parsed.length - entries.length;
+		const projects = entries.map((project) => ({ ...project, stacks: storedStacks(project.stacks) }));
 
 		if (dropped) {
 			const backup = damagedPath(projectsFile);
@@ -198,6 +216,15 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 		await writeAll(projects);
 
 		return updated;
+	}
+
+	/** Detection never fails a save: when it throws, the repo counts as having no known stack. */
+	async function detectOrNone(appRepo: string): Promise<Stack[]> {
+		try {
+			return await detect(appRepo);
+		} catch {
+			return [];
+		}
 	}
 
 	async function validate(
@@ -259,12 +286,13 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 
 				const name = input.name.trim();
 				const testAddress = input.testAddress.trim();
+				const appRepo = optional(input.appRepo);
 				const hostChanged = existing && hostKey(existing.testAddress) !== hostKey(testAddress);
 				const project: Project = {
 					id: existing?.id ?? randomUUID(),
 					name,
 					testAddress,
-					appRepo: optional(input.appRepo),
+					appRepo,
 					e2eRepo: optional(input.e2eRepo),
 					figmaPage: optional(input.figmaPage),
 					screenshotFolder:
@@ -274,6 +302,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 					createdAt: existing?.createdAt ?? new Date().toISOString(),
 					// Another site's cookies must never be sent to the new address.
 					session: hostChanged ? null : (existing?.session ?? null),
+					stacks: appRepo ? (appRepo === existing?.appRepo ? existing.stacks : await detectOrNone(appRepo)) : null,
 				};
 
 				if (hostChanged) await deleteSessionFile(project.id);
@@ -281,6 +310,11 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 
 				return { ok: true, project };
 			});
+		},
+
+		/** Keeps what a scan found about the app repo's stack. */
+		setStacks(id: string, stacks: Stack[]): Promise<Project> {
+			return exclusive(() => update(id, (project) => ({ ...project, stacks })));
 		},
 
 		remove(id: string): Promise<void> {

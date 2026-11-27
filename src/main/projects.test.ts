@@ -3,11 +3,11 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { SaveResult } from '../shared/types.ts';
+import type { SaveResult, Stack } from '../shared/types.ts';
 import { safeFolderName } from '../shared/folders.ts';
 import { createProjectStore } from './projects.ts';
 
-async function setup() {
+async function setup(detect: (appRepo: string) => Promise<Stack[]> = async () => []) {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));
 	const dataDir = path.join(root, 'data');
 	const picturesDir = path.join(root, 'Pictures');
@@ -15,7 +15,7 @@ async function setup() {
 	await mkdir(dataDir);
 	await mkdir(picturesDir);
 
-	return { root, dataDir, picturesDir, store: createProjectStore({ dataDir, picturesDir }) };
+	return { root, dataDir, picturesDir, store: createProjectStore({ dataDir, picturesDir, detect }) };
 }
 
 function saved(result: SaveResult) {
@@ -371,4 +371,92 @@ test('a damaged project list that cannot be backed up is reported and never over
 	assert.match(String(notice), /couldn't be backed up/i);
 	await assert.rejects(store.save({ name: 'Shop', testAddress: 'https://example.com' }), /couldn't be backed up/i);
 	assert.equal(await readFile(file, 'utf8'), '{not json');
+});
+
+test('saving a project with an app repo detects its stack, and again only when the repo changes', async () => {
+	const calls: string[] = [];
+	const { root, store } = await setup(async (repo) => (calls.push(repo), repo.endsWith('one') ? ['next'] : ['vue']));
+	const one = path.join(root, 'one');
+	const two = path.join(root, 'two');
+
+	await mkdir(one);
+	await mkdir(two);
+
+	const first = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com', appRepo: one }));
+
+	assert.deepEqual(first.stacks, ['next']);
+	assert.deepEqual(
+		saved(await store.save({ id: first.id, name: 'Shop 2', testAddress: 'https://example.com', appRepo: one })).stacks,
+		['next']
+	);
+	assert.deepEqual(calls, [one]);
+	assert.deepEqual(
+		saved(await store.save({ id: first.id, name: 'Shop 2', testAddress: 'https://example.com', appRepo: two })).stacks,
+		['vue']
+	);
+	assert.deepEqual(
+		saved(await store.save({ id: first.id, name: 'Shop 2', testAddress: 'https://example.com', appRepo: null })).stacks,
+		null
+	);
+	assert.deepEqual(calls, [one, two]);
+});
+
+test('a project saved without an app repo has no stacks yet', async () => {
+	const calls: string[] = [];
+	const { store } = await setup(async (repo) => (calls.push(repo), ['vue']));
+	const project = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	assert.equal(project.stacks, null);
+	assert.deepEqual(calls, []);
+});
+
+test('projects saved before stacks existed read as not checked', async () => {
+	const { store, dataDir } = await setup();
+	const base = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const { stacks: _stacks, ...old } = base;
+	const entry = (id: string, name: string, extra: object) => ({ ...old, id, name, ...extra });
+
+	await writeFile(
+		path.join(dataDir, 'projects.json'),
+		JSON.stringify([
+			old,
+			entry('00000000-0000-4000-8000-000000000001', 'Mixed', { stacks: ['vue', 'cobol', 7] }),
+			entry('00000000-0000-4000-8000-000000000002', 'Text', { stacks: 'vue' }),
+		])
+	);
+
+	const { projects, notice } = await store.list();
+
+	assert.deepEqual(
+		projects.map((p) => p.stacks),
+		[null, ['vue'], null]
+	);
+	assert.equal(notice, null);
+	assert.equal((await readdir(dataDir)).filter((name) => name.startsWith('projects.damaged-')).length, 0);
+});
+
+test('setStacks changes only the stacks', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const before = await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	const after = await store.setStacks(shop.id, ['angular']);
+
+	assert.deepEqual(after, { ...before, stacks: ['angular'] });
+	assert.ok(after.session);
+	assert.deepEqual((await store.get(shop.id))?.stacks, ['angular']);
+	await assert.rejects(store.setStacks('00000000-0000-4000-8000-000000000000', ['vue']), /No such project/);
+});
+
+test('a detection that throws still saves the project', async () => {
+	const { root, store } = await setup(async () => {
+		throw new Error('boom');
+	});
+	const repo = path.join(root, 'app');
+
+	await mkdir(repo);
+
+	assert.deepEqual(
+		saved(await store.save({ name: 'Shop', testAddress: 'https://example.com', appRepo: repo })).stacks,
+		[]
+	);
 });

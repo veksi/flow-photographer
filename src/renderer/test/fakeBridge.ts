@@ -14,6 +14,7 @@ export function projectFixture(overrides: Partial<Project> = {}): Project {
 		screenshotFolder: '/tmp/alpha',
 		createdAt: '2026-11-01T10:00:00.000Z',
 		session: null,
+		stacks: null,
 		...overrides,
 	};
 }

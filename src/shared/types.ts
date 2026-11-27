@@ -81,6 +81,8 @@ export interface Project {
 	/** ISO time. */
 	createdAt: string;
 	session: Session | null;
+	/** The stacks found in the app repo; null until it has been checked. */
+	stacks: Stack[] | null;
 }
 
 /** The saved projects, newest first, and a notice when the list file had damaged entries. */
