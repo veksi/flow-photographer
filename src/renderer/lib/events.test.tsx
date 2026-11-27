@@ -96,4 +96,18 @@ describe('pushed events', () => {
 		expect(vi.mocked(bridge.getFlows).mock.calls.filter(([id]) => id === 'alpha')).toHaveLength(1);
 		expect(client.getQueryData(keys.scan('beta'))).toEqual(event);
 	});
+
+	test.each(['scanning', 'done'] as const)(
+		'a %s scan event reloads the projects, so the new stack shows',
+		async (state) => {
+			const bridge = fakeBridge();
+
+			renderWithApp(<Probe id="alpha" />, { bridge });
+			await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(1));
+
+			await act(async () => bridge.emitScan({ projectId: 'alpha', state }));
+
+			await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(2));
+		}
+	);
 });

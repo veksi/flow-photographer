@@ -3,6 +3,7 @@ import type { Project } from '../../shared/types.ts';
 import { useLoginStatus } from '../features/login/useLoginStatus.ts';
 import { StatusDot } from '../features/login/StatusDot.tsx';
 import { folderName } from '../lib/text.ts';
+import { stackLabels } from '../features/projects/stackLabels.ts';
 import { NavButton } from './NavButton.tsx';
 
 /** A project in the sidebar, with the dot for its saved login. The dot only shows what is already known: the sidebar never starts a check. */
@@ -17,6 +18,9 @@ export function ProjectNavItem({
 }) {
 	const status = useLoginStatus(project.id, false);
 	const metaId = useId();
+	const stack = project.stacks?.map((name) => stackLabels[name]).join(', ');
+	const repo = project.appRepo ? folderName(project.appRepo) : 'No app repo';
+	const meta = project.appRepo && stack ? `${stack} · ${repo}` : repo;
 	const tile = current ? 'border-transparent bg-red-tint text-red-ink' : 'border-avatar-line bg-avatar-bg text-soft';
 
 	return (
@@ -38,7 +42,7 @@ export function ProjectNavItem({
 				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="truncate font-medium">{project.name}</span>
 					<span id={metaId} className="truncate text-xs leading-4 text-muted">
-						{project.appRepo ? folderName(project.appRepo) : 'No app repo'}
+						{meta}
 					</span>
 				</span>
 				<StatusDot status={status} />

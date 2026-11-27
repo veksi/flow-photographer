@@ -1,6 +1,7 @@
 import type { Project } from '../../../shared/types.ts';
 import { ScanButton } from '../flows/ScanButton.tsx';
 import { Button } from '../../ui/Button.tsx';
+import { stackLabels, stackText } from './stackLabels.ts';
 
 const notSet = (value: string | null) => value ?? 'Not set';
 
@@ -10,6 +11,7 @@ export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: (
 		? `${project.screenshotFolder} (used without a Figma page)`
 		: project.screenshotFolder;
 	const settings = [
+		['Stack', stackText(project)],
 		['E2E repo', notSet(project.e2eRepo)],
 		['Figma page', notSet(project.figmaPage)],
 		['Screenshot folder', folder],
@@ -20,6 +22,14 @@ export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: (
 			<div className="flex flex-wrap items-center justify-between gap-5">
 				<div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
 					<h1 className="m-0 text-[30px] leading-[34px] font-bold tracking-[-0.3px]">{project.name}</h1>
+					{project.stacks?.map((stack) => (
+						<span
+							key={stack}
+							className="inline-flex h-[26px] items-center rounded-full bg-red-tint px-2.5 text-xs font-medium text-red-ink"
+						>
+							{stackLabels[stack]}
+						</span>
+					))}
 					<span className="text-muted wrap-anywhere">{project.appRepo ?? 'No app repo'}</span>
 				</div>
 				<div className="flex items-center gap-3">

@@ -26,6 +26,8 @@ async function onLoginEvent(client: QueryClient, bridge: FlowBridge, event: Logi
 
 function onScanEvent(client: QueryClient, event: ScanEvent) {
 	client.setQueryData(keys.scan(event.projectId), event);
+	// The scan saves the stack it found before it says `scanning`, so the projects are read again.
+	if (event.state === 'scanning' || event.state === 'done') void client.invalidateQueries({ queryKey: keys.projects });
 	if (event.state === 'checking' || event.state === 'done') {
 		void client.invalidateQueries({ queryKey: keys.flows(event.projectId) });
 	}

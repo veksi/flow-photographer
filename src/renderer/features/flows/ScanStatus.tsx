@@ -14,7 +14,7 @@ export function ScanStatus({
 	scan: ScanEvent | null;
 	onCancel: () => void;
 }) {
-	if (scan?.state === 'scanning' || scan?.state === 'checking') {
+	if (scan?.state === 'detecting' || scan?.state === 'scanning' || scan?.state === 'checking') {
 		return (
 			<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
 				<p className="m-0 text-[13px] text-muted" aria-live="polite">

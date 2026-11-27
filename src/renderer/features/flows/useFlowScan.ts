@@ -13,7 +13,7 @@ export function useFlowScan(project: Project) {
 	const list: FlowList | undefined = flows.data;
 	const loadError = flows.isError && !list ? `Couldn't load the flows: ${errorText(flows.error)}` : null;
 	const scan = useScan(id).data ?? null;
-	const scanning = scan?.state === 'scanning' || scan?.state === 'checking';
+	const scanning = scan?.state === 'detecting' || scan?.state === 'scanning' || scan?.state === 'checking';
 
 	const setScan = (state: ScanEvent['state'], message: string) =>
 		client.setQueryData<ScanEvent>(keys.scan(id), { projectId: id, state, message });

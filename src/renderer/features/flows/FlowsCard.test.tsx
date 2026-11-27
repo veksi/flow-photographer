@@ -58,11 +58,24 @@ describe('FlowsCard', () => {
 		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'scanning', message: 'Reading the routes…' }));
 
 		expect(await screen.findByText('Reading the routes…')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Scan again' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
 
 		await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
 		expect(bridge.cancelScan).toHaveBeenCalledTimes(1);
+	});
+
+	test('treats the stack check as a running scan: shows its message with Cancel and disables the button', async () => {
+		const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+		});
+
+		await screen.findByText('Flow a');
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'detecting', message: 'Checking the stack…' }));
+
+		expect(await screen.findByText('Checking the stack…')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
 	});
 
 	test('keeps a running scan for the whole session, even after the project was left for a while', async () => {
@@ -321,11 +334,18 @@ describe('FlowsCard', () => {
 		expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
 	});
 
-	test('the scan button reads "Scan again" once the project was scanned', async () => {
-		renderWithApp(<Harness project={withRepo} />, {
+	test('the scan button reads "Refresh" once the project was scanned, and "Scan project" before', async () => {
+		const { unmount } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
 		});
 
-		expect(await screen.findByRole('button', { name: 'Scan again' })).toBeEnabled();
+		expect(await screen.findByRole('button', { name: 'Refresh' })).toBeEnabled();
+		unmount();
+
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => ({ scannedAt: null, dismissed: [], flows: [] })) }),
+		});
+
+		expect(await screen.findByRole('button', { name: 'Scan project' })).toBeEnabled();
 	});
 });

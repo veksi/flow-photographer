@@ -34,6 +34,16 @@ describe('Sidebar', () => {
 		expect(screen.getByText('No app repo')).toBeInTheDocument();
 	});
 
+	test('puts the detected stack before the app repo folder in the description', () => {
+		const angular = projectFixture({ id: 'alpha', name: 'Alpha', appRepo: '/tmp/alpha-app', stacks: ['angular'] });
+		const unchecked = projectFixture({ id: 'beta', name: 'Beta', appRepo: '/tmp/alpha-app', stacks: null });
+
+		renderSidebar({ kind: 'project', id: 'alpha' }, [angular, unchecked]);
+
+		expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAccessibleDescription('Angular · alpha-app');
+		expect(screen.getByRole('button', { name: 'Beta' })).toHaveAccessibleDescription('alpha-app');
+	});
+
 	test('marks the current project', () => {
 		renderSidebar();
 

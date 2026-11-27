@@ -28,6 +28,8 @@ You log in yourself: **Log in** opens a browser window at the test address. Log 
 
 The app saves the login session so later steps can use it, and checks it each time you open the project. When it has expired, log in again.
 
+The app works out the stack from the app repo and checks it again on each Refresh.
+
 Projects are kept in `~/Library/Application Support/Flow Photographer/projects.json`, and sessions in the `sessions` folder next to it, readable only by you.
 
 Not supported yet:
