@@ -12,7 +12,8 @@ import { run } from './run.ts';
  *
  * Claude runs headless (`claude -p`) on the designer's own Claude login, with read-only tools, in
  * the app repo. It may never read `.env` files or keys: the settings deny them, and the prompt says
- * so too. The app never sends Claude a password, a session or a cookie.
+ * so too. The repo's own Claude settings and hooks are not loaded. The app never sends Claude a
+ * password, a session or a cookie.
  */
 
 export type ScanManager = ReturnType<typeof createScanManager>;
@@ -102,6 +103,10 @@ export function scanArgs(list: FlowList): string[] {
 		'dontAsk',
 		'--settings',
 		JSON.stringify({ permissions: { deny } }),
+		// Only the designer's own settings. A scanned repo can carry hooks in `.claude/settings.json`,
+		// which run commands when Claude starts there: a read-only scan must not run them.
+		'--setting-sources',
+		'user',
 		'--strict-mcp-config',
 		'--no-session-persistence',
 	];

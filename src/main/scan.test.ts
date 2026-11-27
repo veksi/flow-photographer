@@ -40,6 +40,8 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 	assert.equal(after('--tools'), 'Read,Grep,Glob');
 	assert.equal(after('--permission-mode'), 'dontAsk');
 	assert.equal(after('--output-format'), 'json');
+	// Only the designer's own settings: hooks and settings in the scanned repo must not run.
+	assert.equal(after('--setting-sources'), 'user');
 	assert.ok(args.includes('--strict-mcp-config'));
 	assert.ok(args.includes('--no-session-persistence'));
 
@@ -161,9 +163,14 @@ test('a failed Claude run is reported and saves nothing', async () => {
 test('one scan at a time, and cancel stops it', async () => {
 	let finish: (value: RunResult) => void = () => undefined;
 	let seenSignal: AbortSignal | undefined;
+	let reachedClaude: () => void = () => undefined;
+	const claudeStarted = new Promise<true>((resolve) => {
+		reachedClaude = () => resolve(true);
+	});
 	const { project, events, manager } = await setup({
 		runClaude: (_args, options) => {
 			seenSignal = options.signal;
+			reachedClaude();
 
 			return new Promise((resolve) => {
 				finish = resolve;
@@ -177,7 +184,8 @@ test('one scan at a time, and cancel stops it', async () => {
 	await manager.start(project.id);
 	assert.match(String(events.find((e) => e.state === 'failed')?.message), /already running/);
 	assert.equal(manager.runningProjectId(), project.id);
-	while (!seenSignal) await new Promise((resolve) => setTimeout(resolve, 10));
+	// A scan that ends without reaching Claude fails the test here, instead of hanging it.
+	assert.equal(await Promise.race([claudeStarted, first.then(() => false)]), true, 'the scan never reached Claude');
 	manager.cancel();
 	await first;
 	assert.equal(seenSignal?.aborted, true);
