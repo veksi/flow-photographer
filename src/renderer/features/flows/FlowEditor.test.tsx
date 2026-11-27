@@ -64,9 +64,9 @@ describe('FlowEditor', () => {
 				access: 'logged-out',
 				state: 'active',
 				screens: [
+					{ id: 's1', name: 'A', kind: 'page', deleted: true },
 					{ name: 'C', kind: 'page', deleted: false },
 					{ id: 's2', name: 'B2', kind: 'page', deleted: false },
-					{ id: 's1', name: 'A', kind: 'page', deleted: true },
 				],
 			},
 		]);
@@ -86,7 +86,7 @@ describe('FlowEditor', () => {
 		]);
 	});
 
-	test('screens deleted earlier are not shown and not sent', async () => {
+	test('screens deleted earlier are not in the rows, and are sent back as deleted', async () => {
 		const gone = { ...screenFixture('s2', 'Gone'), deleted: true };
 		const list = listOf(flowFixture('a', [screenFixture('s1', 'Here'), gone]));
 		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
@@ -94,9 +94,33 @@ describe('FlowEditor', () => {
 		expect(screenNames()).toEqual(['Here']);
 		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
-		const [, edits] = vi.mocked(bridge.saveFlows).mock.calls[0] ?? [];
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({
+				screens: [
+					{ id: 's1', name: 'Here', kind: 'page', deleted: false },
+					{ id: 's2', name: 'Gone', kind: 'page', deleted: true },
+				],
+			}),
+		]);
+	});
 
-		expect(edits?.[0]?.screens.map((s) => s.id)).toEqual(['s1']);
+	test('the editor sends only its own flow', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]), flowFixture('b', [screenFixture('s2', 'B')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledTimes(1);
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			{
+				id: 'a',
+				name: 'Flow a',
+				start: '/a',
+				access: 'logged-out',
+				state: 'active',
+				screens: [{ id: 's1', name: 'A', kind: 'page', deleted: false }],
+			},
+		]);
 	});
 
 	test('disables Move up on the first row and Move down on the last', () => {
@@ -109,7 +133,7 @@ describe('FlowEditor', () => {
 		expect(screen.getAllByRole('button', { name: 'Move down' })[0]).toBeEnabled();
 	});
 
-	test('adds a new flow after the others, with the kind of each screen', async () => {
+	test('a new flow is sent alone, active, with the kind of each screen', async () => {
 		const other = flowFixture('a', []);
 		const saved = listOf(other);
 		const { bridge, user } = renderWithApp(
@@ -133,7 +157,6 @@ describe('FlowEditor', () => {
 		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', state: 'active', screens: [] },
 			{
 				name: 'Checkout',
 				start: '/cart',
@@ -503,6 +526,142 @@ describe('FlowEditor', () => {
 		expect(await screen.findByText("Couldn't delete the flow: Disk full")).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Delete flow' })).toBeEnabled();
 		vi.unstubAllGlobals();
+	});
+
+	test('the filter offers Deleted · N only when the flow has deleted screens', async () => {
+		const gone = { ...screenFixture('s1', 'Gone'), deleted: true };
+		const list = listOf(flowFixture('a', [gone, screenFixture('s2', 'B'), screenFixture('s3', 'C')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getByRole('radio', { name: 'Deleted · 1' })).toBeInTheDocument();
+		await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[0] as HTMLElement);
+		expect(screen.getByRole('radio', { name: 'Deleted · 2' })).toBeInTheDocument();
+	});
+
+	test('a flow with no deleted screens has no Deleted choice', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.queryByRole('radio', { name: /^Deleted/ })).not.toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Remove screen' }));
+		expect(screen.getByRole('radio', { name: 'Deleted · 1' })).toBeInTheDocument();
+	});
+
+	test('a screen added by hand and removed does not count as deleted', async () => {
+		const { user } = renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
+
+		await user.click(screen.getByRole('button', { name: 'Add screen' }));
+		await user.click(screen.getByRole('button', { name: 'Remove screen' }));
+		expect(screen.queryByRole('radio', { name: /^Deleted/ })).not.toBeInTheDocument();
+	});
+
+	test('Deleted lists the deleted screens with Restore, and a restored screen goes back to its place', async () => {
+		const gone = { ...screenFixture('s2', 'y'), deleted: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'x'), gone, screenFixture('s3', 'z')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 1' }));
+
+		const rows = screen.getAllByRole('listitem');
+
+		expect(rows).toHaveLength(1);
+		expect(within(rows[0] as HTMLElement).getByText('y')).toBeInTheDocument();
+		expect(within(rows[0] as HTMLElement).getByRole('button', { name: 'Restore' })).toBeInTheDocument();
+		expect(screen.queryByLabelText('Screen name')).not.toBeInTheDocument();
+		expect(screen.queryByRole('radiogroup', { name: 'Page or state' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Move up' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Move down' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Remove screen' })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Restore' }));
+
+		// The last deleted screen is back, so the filter returns to All.
+		expect(screen.getByRole('radio', { name: 'All' })).toBeChecked();
+		expect(screen.queryByRole('radio', { name: /^Deleted/ })).not.toBeInTheDocument();
+		expect(screenNames()).toEqual(['x', 'y', 'z']);
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({
+				screens: [
+					{ id: 's1', name: 'x', kind: 'page', deleted: false },
+					{ id: 's2', name: 'y', kind: 'page', deleted: false },
+					{ id: 's3', name: 'z', kind: 'page', deleted: false },
+				],
+			}),
+		]);
+	});
+
+	test('restoring one of several deleted screens stays under Deleted', async () => {
+		const one = { ...screenFixture('s1', 'one'), deleted: true };
+		const two = { ...screenFixture('s2', 'two'), deleted: true };
+		const list = listOf(flowFixture('a', [one, two, screenFixture('s3', 'live')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 2' }));
+		await user.click(screen.getAllByRole('button', { name: 'Restore' })[0] as HTMLElement);
+
+		expect(screen.getByRole('radio', { name: 'Deleted · 1' })).toBeChecked();
+		expect(screen.getAllByRole('listitem')).toHaveLength(1);
+		expect(screen.getByText('two')).toBeInTheDocument();
+	});
+
+	test('numbers count only the screens that are not deleted', () => {
+		const gone = { ...screenFixture('s2', 'y'), deleted: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'x'), gone, screenFixture('s3', 'z')]));
+
+		renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		const rows = screen.getAllByRole('listitem');
+
+		expect(rows).toHaveLength(2);
+		expect(within(rows[0] as HTMLElement).getByText('1')).toBeInTheDocument();
+		expect(within(rows[1] as HTMLElement).getByText('2')).toBeInTheDocument();
+		expect(screen.getByText('2 screens · 2 pages · 0 states')).toBeInTheDocument();
+	});
+
+	test('Add screen and Move up and Move down are not offered under Deleted', async () => {
+		const gone = { ...screenFixture('s2', 'y'), deleted: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'x'), gone]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getByRole('button', { name: 'Add screen' })).toBeInTheDocument();
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 1' }));
+		expect(screen.queryByRole('button', { name: 'Add screen' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Move up' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Move down' })).not.toBeInTheDocument();
+	});
+
+	test('Showing X of N under Deleted compares with the deleted screens only', async () => {
+		const one = { ...screenFixture('s1', 'one'), deleted: true };
+		const two = { ...screenFixture('s2', 'two'), deleted: true };
+		const list = listOf(flowFixture('a', [one, two, screenFixture('s3', 'live')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 2' }));
+		expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument();
+		await user.type(screen.getByLabelText('Filter screens'), 'one');
+		expect(screen.getByText('Showing 1 of 2')).toBeInTheDocument();
+	});
+
+	test('a row edited and then removed does not stay in the list while the filter is unchanged', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), screenFixture('s2', 'B')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.type(screen.getAllByLabelText('Screen name')[0] as HTMLElement, '!');
+		await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[0] as HTMLElement);
+
+		expect(screenNames()).toEqual(['B']);
+	});
+
+	test('a deleted screen is not marked "Not found in last scan"', async () => {
+		const lost = { ...screenFixture('s1', 'Gone'), missing: true, deleted: true };
+		const list = listOf(flowFixture('a', [lost]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 1' }));
+		expect(screen.queryByText('Not found in last scan')).not.toBeInTheDocument();
 	});
 
 	test('keeps the typed values when an event arrives', async () => {

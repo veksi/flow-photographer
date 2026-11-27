@@ -1,3 +1,4 @@
+import { Button } from '../../ui/Button.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import type { ScreenKind } from '../../../shared/types.ts';
 import { Pill } from '../../ui/Pill.tsx';
@@ -10,6 +11,8 @@ export interface ScreenRow {
 	id?: string;
 	name: string;
 	kind: ScreenKind;
+	/** Taken out of the flow: shown only under Deleted, with a Restore button. */
+	deleted: boolean;
 	/** The last scan did not find this screen. */
 	missing?: boolean;
 }
@@ -20,7 +23,7 @@ const kindOptions: { value: ScreenKind; label: string }[] = [
 ];
 
 /**
- * The editor's screens in order: the number, a name, page or state, and move up, move down and remove. Only the rows in `visible` are shown, but they keep their number and move among the visible rows.
+ * The editor's screens in order: the number, a name, page or state, and move up, move down and remove. Only the rows in `visible` are shown, but they keep their number and move among the visible rows. The number counts only the rows that are not deleted. A deleted row has its name as text and a Restore button instead.
  */
 export function ScreenRows({
 	rows,
@@ -30,6 +33,7 @@ export function ScreenRows({
 	onChange,
 	onMove,
 	onRemove,
+	onRestore,
 }: {
 	rows: ScreenRow[];
 	/** Keys of the rows to show. */
@@ -42,7 +46,12 @@ export function ScreenRows({
 	/** Puts the row at index `from` at index `to` of the whole list. */
 	onMove: (from: number, to: number) => void;
 	onRemove: (key: string) => void;
+	onRestore: (key: string) => void;
 }) {
+	const numbers = rows.reduce<number[]>(
+		(all, row, index) => [...all, (all[index - 1] ?? 0) + (row.deleted ? 0 : 1)],
+		[]
+	);
 	const shown = rows.flatMap((row, index) => (visible.has(row.key) ? [index] : []));
 
 	return (
@@ -54,12 +63,31 @@ export function ScreenRows({
 
 				if (!row) return null;
 
+				if (row.deleted) {
+					return (
+						<li
+							key={row.key}
+							className="flex items-center gap-3 rounded-[10px] border-t border-row-line px-1.5 py-2 first:border-t-transparent"
+						>
+							<span className="w-[26px]" />
+							<span
+								aria-hidden="true"
+								className={`size-2 flex-none opacity-50 ${row.kind === 'state' ? 'rounded-[2px] bg-state-bar' : 'rounded-full bg-page-bar'}`}
+							/>
+							<span className="min-w-0 flex-1 truncate px-2.5 text-muted">{row.name}</span>
+							<Button variant="secondary" size="small" onClick={() => onRestore(row.key)}>
+								Restore
+							</Button>
+						</li>
+					);
+				}
+
 				return (
 					<li
 						key={row.key}
 						className={`flex items-center gap-3 rounded-[10px] border-t border-row-line px-1.5 py-2 first:border-t-transparent ${invalid.has(row.key) ? 'bg-bad-bg/35' : ''}`}
 					>
-						<span className="w-[26px] text-xs text-faint tabular-nums">{index + 1}</span>
+						<span className="w-[26px] text-xs text-faint tabular-nums">{numbers[index]}</span>
 						<span
 							aria-hidden="true"
 							className={`size-2 flex-none ${row.kind === 'state' ? 'rounded-[2px] bg-state-bar' : 'rounded-full bg-page-bar'}`}

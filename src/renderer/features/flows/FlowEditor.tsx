@@ -6,7 +6,6 @@ import { EditorBar } from './EditorBar.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
 import { FlowDetails } from './FlowDetails.tsx';
 import { FlowSidePanel } from './FlowSidePanel.tsx';
-import { mergeEdit } from './mergeEdit.ts';
 import { ScreensPanel } from './ScreensPanel.tsx';
 import { toEdits } from './toEdits.ts';
 import { useScreenRows } from './useScreenRows.ts';
@@ -14,8 +13,8 @@ import { useSetFlowState } from './useSetFlowState.ts';
 
 /**
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
- * types lives here, so the page must not remount it when the flow list reloads. `list` is read when saving, so a reload
- * in between is not overwritten.
+ * types lives here, so the page must not remount it when the flow list reloads. The flow is read from `list` once, when the
+ * editor opens, and a save sends only this flow, so the rest of the list is left as it is.
  */
 export function FlowEditor({
 	project,
@@ -36,7 +35,7 @@ export function FlowEditor({
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
 	const [access, setAccess] = useState<Access>(draft?.access ?? 'unknown');
-	const { rows, removed, focusKey, addRow, move, change, remove } = useScreenRows(
+	const { rows, focusKey, addRow, move, change, remove, restore } = useScreenRows(
 		draft?.screens ?? [],
 		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
 	);
@@ -48,10 +47,10 @@ export function FlowEditor({
 	const busy = saving || deleting;
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
-	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind])]);
+	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
 	const [opened] = useState(form);
 
-	/** Saves the whole list with this flow in it, then hands over the saved list; or shows what was refused. */
+	/** Saves this flow alone, then hands over the saved list; or shows what was refused. */
 	async function save(event: FormEvent) {
 		event.preventDefault();
 
@@ -61,12 +60,13 @@ export function FlowEditor({
 			start: start.trim(),
 			access,
 			state: existing?.state ?? 'active',
-			screens: [
-				...rows.map((row) => ({ ...(row.id && { id: row.id }), name: row.name, kind: row.kind, deleted: false })),
-				...removed,
-			],
+			screens: rows.map((row) => ({
+				...(row.id && { id: row.id }),
+				name: row.name,
+				kind: row.kind,
+				deleted: row.deleted,
+			})),
 		};
-		const { edits, index } = mergeEdit(toEdits(list.flows), existing?.id, edited);
 
 		setSaving(true);
 		setErrors({});
@@ -74,12 +74,12 @@ export function FlowEditor({
 		setFormError('');
 
 		try {
-			const result = await bridge.saveFlows(project.id, edits);
+			const result = await bridge.saveFlows(project.id, [edited]);
 
 			if (result.ok) return onSaved(result.list);
 
-			// Errors are keyed by position in the whole list; show this flow's.
-			const shown = editErrors(result.errors, index, rows.length);
+			// Only this flow was sent, so its errors are keyed by position 0.
+			const shown = editErrors(result.errors, 0, rows.length);
 
 			setErrors(shown.fields);
 			setInvalid(new Set([...shown.badRows].map((row) => rows[row]?.key).filter((key) => key !== undefined)));
@@ -120,6 +120,7 @@ export function FlowEditor({
 						onChange={change}
 						onMove={move}
 						onRemove={remove}
+						onRestore={restore}
 					/>
 				</div>
 				<FlowSidePanel

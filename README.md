@@ -46,6 +46,8 @@ Each project has a list of flows, such as "Create an offer", and each flow lists
 
 Scanning again keeps your edits and your order. New flows go at the end, and flows it no longer finds are marked "Not found in last scan" instead of deleted. Flows you delete stay deleted.
 
+Flows you ignore or delete, and screens you delete, are hidden, and you can bring them back. Screens deleted before this version may come back once on the next Refresh.
+
 Each flow shows whether it starts logged in or logged out. Claude decides this from the route guards. When it can't tell, the app opens the start page without a login to check. You can change it on the flow.
 
 Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.

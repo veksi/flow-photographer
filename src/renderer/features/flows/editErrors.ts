@@ -10,8 +10,8 @@ export interface EditErrors {
 }
 
 /**
- * Turns the errors of a refused save, keyed by position in the whole list (`1.name`, `1.screens.0.name`), into what this
- * flow's editor shows: the field errors, the screens to mark, and one line under the form.
+ * Turns the errors of a refused save, keyed by the flow's position in what was sent (`0.name`, `0.screens.0.name`), into
+ * what this flow's editor shows: the field errors, the screens to mark, and one line under the form.
  */
 export function editErrors(errors: Record<string, string>, index: number, rowCount: number): EditErrors {
 	const prefix = `${index}.`;

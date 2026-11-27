@@ -13,8 +13,8 @@ const kindOptions: { value: KindFilter; label: string }[] = [
 ];
 
 /**
- * The editor's Screens panel: a count, a filter (by name and by page or state), the rows, and "Add screen". The filter
- * only hides rows; the editor still saves them all.
+ * The editor's Screens panel: a count, a filter (by name, and by page, state or deleted), the rows, and "Add screen". The
+ * filter only hides rows; the editor still saves them all. "Deleted · N" is offered only while the flow has deleted screens.
  */
 export function ScreensPanel({
 	rows,
@@ -25,6 +25,7 @@ export function ScreensPanel({
 	onChange,
 	onMove,
 	onRemove,
+	onRestore,
 }: {
 	rows: ScreenRow[];
 	invalid: ReadonlySet<string>;
@@ -34,15 +35,26 @@ export function ScreensPanel({
 	onChange: (key: string, change: Partial<Pick<ScreenRow, 'name' | 'kind'>>) => void;
 	onMove: (from: number, to: number) => void;
 	onRemove: (key: string) => void;
+	onRestore: (key: string) => void;
 }) {
 	const titleId = useId();
 	const [text, setText] = useState('');
 	const [kind, setKind] = useState<KindFilter>('all');
 	// Rows edited since the filter last changed stay visible, so a row doesn't vanish (and take the focus) as it is edited.
 	const [pinned, setPinned] = useState<ReadonlySet<string>>(new Set());
+	const deleting = kind === 'deleted';
+	const deletedCount = rows.filter((row) => row.deleted).length;
+	// The rows of the current view: the deleted ones under Deleted, the others anywhere else.
+	const inView = rows.filter((row) => row.deleted === deleting);
 	const matching = filterScreens(rows, text, kind);
-	const visible = new Set([...matching, ...[...pinned].filter((key) => rows.some((row) => row.key === key))]);
-	const { total, split } = screensSummary(rows, 0);
+	const visible = new Set([...matching, ...[...pinned].filter((key) => inView.some((row) => row.key === key))]);
+	const { total, split } = screensSummary(
+		rows.filter((row) => !row.deleted),
+		0
+	);
+	const options = deletedCount
+		? [...kindOptions, { value: 'deleted' as const, label: `Deleted · ${deletedCount}` }]
+		: kindOptions;
 
 	function filter(nextText: string, nextKind: KindFilter) {
 		setText(nextText);
@@ -53,6 +65,12 @@ export function ScreensPanel({
 	function edit(key: string, change: Partial<Pick<ScreenRow, 'name' | 'kind'>>) {
 		setPinned((current) => new Set(current).add(key));
 		onChange(key, change);
+	}
+
+	// The last deleted screen is back, so there is nothing left to show under Deleted.
+	function restore(key: string) {
+		if (deleting && deletedCount === 1) filter(text, 'all');
+		onRestore(key);
 	}
 
 	// A new row would be hidden by a filter it doesn't match.
@@ -84,13 +102,7 @@ export function ScreensPanel({
 							className="w-36 border-none bg-transparent text-[13px] text-text outline-none placeholder:text-muted"
 						/>
 					</label>
-					<Segmented
-						label="Show"
-						size="small"
-						options={kindOptions}
-						value={kind}
-						onChange={(next) => filter(text, next)}
-					/>
+					<Segmented label="Show" size="small" options={options} value={kind} onChange={(next) => filter(text, next)} />
 				</div>
 			</div>
 			<ScreenRows
@@ -101,23 +113,26 @@ export function ScreensPanel({
 				onChange={edit}
 				onMove={onMove}
 				onRemove={onRemove}
+				onRestore={restore}
 			/>
 			{formError && (
 				<p role="alert" className="m-0 px-1.5 text-[13px] text-bad-fg">
 					{formError}
 				</p>
 			)}
-			{rows.length === 0 && <p className="m-0 px-1.5 text-muted">No screens yet.</p>}
-			<button
-				type="button"
-				onClick={add}
-				className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-btn-line bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-			>
-				<Icon name="plus" />
-				Add screen
-			</button>
-			{visible.size < rows.length && (
-				<span className="px-1.5 text-[13px] text-muted">{`Showing ${visible.size} of ${rows.length}`}</span>
+			{inView.length === 0 && !deleting && <p className="m-0 px-1.5 text-muted">No screens yet.</p>}
+			{!deleting && (
+				<button
+					type="button"
+					onClick={add}
+					className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-btn-line bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				>
+					<Icon name="plus" />
+					Add screen
+				</button>
+			)}
+			{visible.size < inView.length && (
+				<span className="px-1.5 text-[13px] text-muted">{`Showing ${visible.size} of ${inView.length}`}</span>
 			)}
 		</Card>
 	);
