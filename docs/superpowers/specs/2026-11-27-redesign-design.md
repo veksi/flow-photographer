@@ -62,7 +62,7 @@ New parts:
 
 - `Pill`: status and login pills, with tones ok, info, warn, bad and neutral.
 - `Segmented`: a pill switch, used for the theme, the login setting, Page/State and the screen filter.
-- `Icon`: the inline line icons the canvas uses, at a 1.3–1.4 stroke (search, edit, more, trash, eye-off, plus, chevrons, folder, close, check, drag handle).
+- `Icon`: the inline line icons the canvas uses, at a 1.3–1.4 stroke (search, edit, trash, plus, chevrons, folder, close, check, camera). Icons for features that aren't built yet come with those features.
 
 ### Screens
 
@@ -90,11 +90,11 @@ New parts:
 - **Flow editor:**
   - **Top bar:** the breadcrumb, an unsaved-changes dot, then Cancel and Save flow.
   - **Details panel:** name, start path, and the login setting as a three-way switch.
-  - **Screens panel:** the count line, a filter box and All/Pages/States, then one row per screen with a drag handle, the number, a kind dot, the name, a Page/State switch, ↑ ↓ and delete.
+  - **Screens panel:** the count line, a filter box and All/Pages/States, then one row per screen with the number, a kind dot, the name, a Page/State switch, ↑ ↓ and delete.
   - **Add screen** button.
   - **Side panel:** "Found by" (scan or added by you), and Delete.
   - **Filtering is view-only:** saving always sends every screen.
-  - **Drag-and-drop:** the handle is drawn, but reordering stays with ↑ ↓ for now.
+  - **Drag-and-drop:** not built. Reordering is with ↑ ↓, and the drag handle comes with drag-and-drop. (The first build drew the handle; a review removed it, because it promised something the app doesn't do.)
 - **Project form:**
   - the canvas's three panels: Basics, Code and design, Screenshots;
   - folder fields with Choose… and a clear button;

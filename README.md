@@ -70,8 +70,8 @@ With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `
 
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
-- `src/shared/`: types only. The bridge contract and the values both sides use.
-- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (one set per theme, set by `data-theme` on `<html>`), and the font is Inter.
+- `src/shared/`: what both sides use. The bridge contract, the types, and a few values and rules that must be the same in the window and the main process (the form's fields, how a folder name is made from a project name).
+- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (each holds its light and its dark value, and `data-theme` on `<html>` picks one), and the font is Inter.
 - `scripts/`: small TypeScript scripts, run with node.
 
 The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the sidebar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.
