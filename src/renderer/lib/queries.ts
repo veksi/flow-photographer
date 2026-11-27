@@ -1,4 +1,5 @@
 import { QueryClient, skipToken, useQuery } from '@tanstack/react-query';
+import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from '../features/login/loginStatus.ts';
 import type { ScanEvent } from '../../shared/types.ts';
 import { useBridge } from './bridge.tsx';
@@ -33,7 +34,8 @@ export function useAppInfo() {
 export function useSetupCheck() {
 	const bridge = useBridge();
 
-	return useQuery({ queryKey: keys.setup, queryFn: () => bridge.checkSetup() });
+	// Every time the setup page is opened the Mac is checked again, as it always was.
+	return useQuery({ queryKey: keys.setup, queryFn: () => bridge.checkSetup(), refetchOnMount: 'always' });
 }
 
 export function useUpdateStatus() {
@@ -52,24 +54,20 @@ export function useProjects() {
 	return useQuery({ queryKey: keys.projects, queryFn: () => bridge.listProjects() });
 }
 
-/**
- * A project's saved-login status. The check never fails the query: an error becomes a status the page can show.
- * `enabled: false` reads what is cached without checking (the sidebar's dots).
- */
+/** Checks a project's saved login. It never fails: an error becomes a status the page can show. */
+export async function checkSession(bridge: FlowBridge, id: string): Promise<LoginStatus> {
+	try {
+		return await bridge.checkSession(id);
+	} catch (error) {
+		return { state: 'error', message: `The check failed: ${errorText(error)}` };
+	}
+}
+
+/** A project's saved-login status. `enabled: false` reads what is cached without checking (the sidebar's dots). */
 export function useSession(id: string, enabled = true) {
 	const bridge = useBridge();
 
-	return useQuery({
-		queryKey: keys.session(id),
-		enabled,
-		queryFn: async (): Promise<LoginStatus> => {
-			try {
-				return await bridge.checkSession(id);
-			} catch (error) {
-				return { state: 'error', message: `The check failed: ${errorText(error)}` };
-			}
-		},
-	});
+	return useQuery({ queryKey: keys.session(id), enabled, queryFn: () => checkSession(bridge, id) });
 }
 
 export function useFlows(id: string) {

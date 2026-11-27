@@ -53,6 +53,17 @@ describe('App', () => {
 		expect(screen.getByRole('button', { name: 'Setup' })).toHaveAttribute('aria-current', 'page');
 	});
 
+	test('checks the Mac again each time Setup is opened', async () => {
+		const { bridge, user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		expect(bridge.checkSetup).toHaveBeenCalledTimes(1);
+
+		await user.click(screen.getByRole('button', { name: 'Setup' }));
+
+		await waitFor(() => expect(bridge.checkSetup).toHaveBeenCalledTimes(2));
+	});
+
 	test('opens another project from the sidebar', async () => {
 		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 

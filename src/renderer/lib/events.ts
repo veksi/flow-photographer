@@ -2,9 +2,9 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginEvent, ScanEvent } from '../../shared/types.ts';
 import type { LoginStatus } from '../features/login/loginStatus.ts';
-import { keys } from './queries.ts';
+import { checkSession, keys } from './queries.ts';
 
-async function onLoginEvent(client: QueryClient, event: LoginEvent) {
+async function onLoginEvent(client: QueryClient, bridge: FlowBridge, event: LoginEvent) {
 	const { projectId, state, message } = event;
 
 	if (state === 'waiting' || state === 'timed-out' || state === 'error') {
@@ -14,9 +14,14 @@ async function onLoginEvent(client: QueryClient, event: LoginEvent) {
 
 		return;
 	}
-	// Logged in, or the window closed without a login: check what the saved session says now.
+	// Logged in, or the window closed without a login: check what the saved session says now, whichever page is open.
+	// (`refetchQueries` would skip a project only the sidebar watches.)
 	void client.invalidateQueries({ queryKey: keys.projects });
-	void client.refetchQueries({ queryKey: keys.session(projectId) });
+	void client.fetchQuery({
+		queryKey: keys.session(projectId),
+		queryFn: () => checkSession(bridge, projectId),
+		staleTime: 0,
+	});
 }
 
 function onScanEvent(client: QueryClient, event: ScanEvent) {
@@ -28,7 +33,7 @@ function onScanEvent(client: QueryClient, event: ScanEvent) {
 
 /** Pushed events (`login:state`, `scan:state`) go into the query cache here and nowhere else. Returns how to stop. */
 export function subscribeToEvents(client: QueryClient, bridge: FlowBridge): () => void {
-	const stopLogin = bridge.onLoginState((event) => void onLoginEvent(client, event));
+	const stopLogin = bridge.onLoginState((event) => void onLoginEvent(client, bridge, event));
 	const stopScan = bridge.onScanState((event) => onScanEvent(client, event));
 
 	return () => {

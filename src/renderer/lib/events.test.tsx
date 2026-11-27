@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { SessionStatus } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
+import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
 import { keys, useFlows, useProjects, useSession } from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
@@ -42,6 +43,23 @@ describe('pushed events', () => {
 
 		await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(bridge.checkSession).toHaveBeenCalledTimes(2));
+	});
+
+	test('a login finishing for a project that is not open still checks its session', async () => {
+		const bridge = fakeBridge({ checkSession: vi.fn(async () => ({ state: 'logged-in' as const })) });
+		// Only the sidebar is mounted for the project: its observer is disabled, so it never checks on its own.
+		const { client } = renderWithApp(
+			<ul>
+				<ProjectNavItem project={projectFixture()} current={false} onOpen={() => {}} />
+			</ul>,
+			{ bridge }
+		);
+
+		act(() => void client.setQueryData(keys.session('alpha'), { state: 'waiting' }));
+		await act(async () => bridge.emitLogin({ projectId: 'alpha', state: 'logged-in' }));
+
+		await waitFor(() => expect(bridge.checkSession).toHaveBeenCalledWith('alpha'));
+		await waitFor(() => expect(client.getQueryData(keys.session('alpha'))).toEqual({ state: 'logged-in' }));
 	});
 
 	test('a login error is kept as the session status with its message', async () => {
