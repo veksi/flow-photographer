@@ -6,8 +6,8 @@ import { toEdits } from './toEdits.ts';
 
 const chipBase = 'rounded-full border px-2 py-px text-xs';
 
-function MissingChip() {
-	return <span className={`${chipBase} border-bad text-bad`}>Not found in last scan</span>;
+function MissingChip({ className = '' }: { className?: string }) {
+	return <span className={`${chipBase} border-bad text-bad ${className}`}>Not found in last scan</span>;
 }
 
 /** One flow in the list: a summary line that expands to its access, its screens and its actions. */
@@ -71,17 +71,12 @@ export function FlowItem({
 							<li key={screen.id}>
 								<span>{screen.name}</span>
 								<span className="ml-2 text-muted">{screen.kind === 'state' ? 'state' : 'page'}</span>
-								{screen.missing && (
-									<>
-										{' '}
-										<MissingChip />
-									</>
-								)}
+								{screen.missing && <MissingChip className="ml-2" />}
 							</li>
 						))}
 					</ol>
 				) : (
-					<p className="m-0 text-muted">No screens yet.</p>
+					<p className="my-3.5 text-muted">No screens yet.</p>
 				)}
 				<div className="flex flex-wrap items-center gap-2">
 					<Button variant="ghost" onClick={onEdit}>

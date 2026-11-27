@@ -1,13 +1,36 @@
 import type { Plugin } from 'vite';
 
-/** The policy the built window ships with. Only the app's own files: no remote scripts, styles or frames. */
-export const strictCsp =
-	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+/** The directives of the policy the built window ships with, in order. */
+const strictDirectives = {
+	'default-src': "'none'",
+	'script-src': "'self'",
+	'style-src': "'self'",
+	'img-src': "'self' data:",
+	'connect-src': "'none'",
+	'base-uri': "'none'",
+	'form-action': "'none'",
+};
 
-/** The dev server injects its own inline scripts and talks to the page over a websocket. */
-const devCsp = strictCsp
-	.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
-	.replace("connect-src 'none'", 'connect-src ws://localhost:*');
+type Directives = Record<string, string>;
+
+const serialize = (directives: Directives) =>
+	Object.entries(directives)
+		.map(([name, value]) => `${name} ${value}`)
+		.join('; ');
+
+/** The policy the built window ships with. Only the app's own files: no remote scripts, styles or frames. */
+export const strictCsp = serialize(strictDirectives);
+
+/**
+ * What the dev server needs on top of the strict policy: its own inline scripts and styles (CSS
+ * is injected through `<style>` elements) and a websocket to the page.
+ */
+export const devCsp = serialize({
+	...strictDirectives,
+	'script-src': "'self' 'unsafe-inline'",
+	'style-src': "'self' 'unsafe-inline'",
+	'connect-src': 'ws://localhost:*',
+});
 
 const cspMeta = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi;
 

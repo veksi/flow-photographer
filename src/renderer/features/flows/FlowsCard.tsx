@@ -73,11 +73,11 @@ export function FlowsCard({
 			</CardHead>
 			<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
 			{!list ? (
-				<p className="m-0 text-muted">Loading flows…</p>
+				<p className="my-3.5 text-muted">Loading flows…</p>
 			) : (
 				<>
 					{!list.flows.length && (
-						<p className="m-0 text-muted">
+						<p className="my-3.5 text-muted">
 							No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
 						</p>
 					)}

@@ -33,7 +33,7 @@ export function Sidebar({
 					/>
 				))}
 			</ul>
-			{projects.length === 0 && <p className="m-0 text-muted">No projects yet.</p>}
+			{projects.length === 0 && <p className="my-3.5 text-muted">No projects yet.</p>}
 			<Button variant="ghost" onClick={onAddProject}>
 				Add project
 			</Button>

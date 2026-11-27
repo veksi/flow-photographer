@@ -17,7 +17,7 @@ export function ScanStatus({
 	if (scan?.state === 'scanning' || scan?.state === 'checking') {
 		return (
 			<div className="flex flex-wrap items-center gap-2">
-				<p className="m-0 text-muted" aria-live="polite">
+				<p className="my-3.5 text-muted" aria-live="polite">
 					{scan.message ?? 'Scanning…'}
 				</p>
 				<Button variant="link" onClick={onCancel}>
@@ -41,7 +41,7 @@ export function ScanStatus({
 	if (!text) return null;
 
 	return (
-		<p className={`m-0 ${failed ? 'text-bad' : 'text-muted'}`} aria-live="polite">
+		<p className={failed ? 'm-0 text-bad' : 'my-3.5 text-muted'} aria-live="polite">
 			{text}
 		</p>
 	);

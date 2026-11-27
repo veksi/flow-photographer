@@ -11,8 +11,6 @@
 		"erasableSyntaxOnly": true,
 		"verbatimModuleSyntax": true,
 		"allowImportingTsExtensions": true,
-		"allowJs": true,
-		"checkJs": true,
 		"skipLibCheck": true
 	},
 	"include": ["src/main", "src/shared", "scripts", "vite", "vite*.config.ts"]

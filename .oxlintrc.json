@@ -7,5 +7,5 @@
 		"react/jsx-key": "error",
 		"react/no-danger": "error"
 	},
-	"ignorePatterns": ["dist", "src/renderer-old"]
+	"ignorePatterns": ["dist"]
 }

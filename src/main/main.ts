@@ -5,6 +5,7 @@ import { channels } from '../shared/bridge.ts';
 import type { ProjectInput, ScannedFlow } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
+import { devUrl } from './dev-url.ts';
 import { createFlowStore } from './flows.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
@@ -78,7 +79,7 @@ function flowEdits(edits: unknown): ScannedFlow[] {
  * Mac goes through the few functions in `src/preload/preload.ts` (built to `dist/preload.cjs`),
  * handled here.
  */
-function createWindow() {
+function createWindow(dev: string | null) {
 	const window = new BrowserWindow({
 		width: 1200,
 		height: 800,
@@ -95,6 +96,7 @@ function createWindow() {
 	});
 
 	window.once('ready-to-show', () => window.show());
+
 	if (process.env.FLOW_SNAPSHOT) window.webContents.once('did-finish-load', () => void snapshotAndQuit(window));
 	// Links open in the default browser, and only https ones; the window never leaves the app.
 	window.webContents.setWindowOpenHandler(({ url }) => {
@@ -102,8 +104,13 @@ function createWindow() {
 
 		return { action: 'deny' };
 	});
-	window.webContents.on('will-navigate', (event) => event.preventDefault());
-	void window.loadFile(path.join(import.meta.dirname, '..', 'renderer-old', 'index.html'));
+	// The window never leaves the app. In dev, Vite reloads the page with a navigation to its own address.
+	window.webContents.on('will-navigate', (event, url) => {
+		if (!dev || new URL(url).origin !== new URL(dev).origin) event.preventDefault();
+	});
+	// Dev: the Vite dev server (`pnpm dev`). Otherwise the built window, which the build check made sure is current.
+	if (dev) void window.loadURL(dev);
+	else void window.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));
 }
 
 /**
@@ -192,7 +199,7 @@ app.on('window-all-closed', () => {
 	if (process.platform !== 'darwin') app.quit();
 });
 app.on('activate', () => {
-	if (windowsAllowed && BrowserWindow.getAllWindows().length === 0) createWindow();
+	if (windowsAllowed && BrowserWindow.getAllWindows().length === 0) createWindow(devUrl());
 });
 
 /** The small window that shows "Updating the app…" while the build runs, or why it failed. */
@@ -242,7 +249,9 @@ async function launch() {
 	await loadShellPath();
 
 	// In dev (`FLOW_DEV_URL`) the window comes from the Vite dev server, so there is nothing to build.
-	if (!process.env.FLOW_DEV_URL) {
+	const dev = devUrl();
+
+	if (!dev) {
 		const built = await ensureBuilt({
 			appRoot,
 			head,
@@ -256,7 +265,7 @@ async function launch() {
 
 	windowsAllowed = true;
 	registerProjectHandlers();
-	createWindow();
+	createWindow(dev);
 	if (buildWindow && !buildWindow.isDestroyed()) buildWindow.close();
 }
 
