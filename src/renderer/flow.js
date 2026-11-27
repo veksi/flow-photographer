@@ -9,6 +9,11 @@
 /** @typedef {import('../main/projects.js').SaveResult} SaveResult */
 /** @typedef {import('../main/login.js').LoginEvent} LoginEvent */
 /** @typedef {import('../main/login.js').SessionStatus} SessionStatus */
+/** @typedef {import('../main/flows.js').FlowList} FlowList */
+/** @typedef {import('../main/flows.js').Flow} Flow */
+/** @typedef {import('../main/flows.js').ScannedFlow} FlowEdit */
+/** @typedef {import('../main/flows.js').Access} Access */
+/** @typedef {import('../main/scan.js').ScanEvent} ScanEvent */
 
 /**
  * @type {{
@@ -27,6 +32,11 @@
  *   checkSession: (id: string) => Promise<SessionStatus>,
  *   installBrowser: () => Promise<{ ok: boolean, message?: string }>,
  *   onLoginState: (callback: (event: LoginEvent) => void) => void,
+ *   getFlows: (id: string) => Promise<FlowList>,
+ *   saveFlows: (id: string, edits: FlowEdit[]) => Promise<{ ok: true, list: FlowList } | { ok: false, errors: Record<string, string> }>,
+ *   startScan: (id: string) => Promise<void>,
+ *   cancelScan: () => Promise<void>,
+ *   onScanState: (callback: (event: ScanEvent) => void) => void,
  * }}
  */
 // @ts-expect-error Added by the preload script.

@@ -2,8 +2,10 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { installBrowser } from './browser.js';
+import { createFlowStore } from './flows.js';
 import { createLoginManager } from './login.js';
 import { createProjectStore } from './projects.js';
+import { createScanManager } from './scan.js';
 import { checkSetup } from './setup-check.js';
 import { loadShellPath } from './shell-path.js';
 import { applyUpdate, checkForUpdate, gitInfo } from './updater.js';
@@ -56,9 +58,29 @@ function projectInput(input) {
 	};
 }
 
-/** @param {import('./login.js').LoginEvent} event */
-function sendLoginState(event) {
-	for (const window of BrowserWindow.getAllWindows()) window.webContents.send('login:state', event);
+/**
+ * @param {string} channel
+ * @param {unknown} event
+ */
+function sendToWindows(channel, event) {
+	for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, event);
+}
+
+const maxEditsLength = 200_000;
+
+/**
+ * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
+ *
+ * @param {unknown} edits
+ * @returns {import('./flows.js').ScannedFlow[]}
+ */
+function flowEdits(edits) {
+	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {
+		throw new Error('Not a list of flows.');
+	}
+	if (JSON.stringify(edits).length > maxEditsLength) throw new Error('The list of flows is too long.');
+
+	return edits;
 }
 
 /**
@@ -118,13 +140,17 @@ async function snapshotAndQuit(window) {
  */
 function registerProjectHandlers() {
 	const store = createProjectStore({ dataDir: app.getPath('userData'), picturesDir: app.getPath('pictures') });
-	const login = createLoginManager({ store, emit: sendLoginState });
+	const login = createLoginManager({ store, emit: (event) => sendToWindows('login:state', event) });
+	const flows = createFlowStore({ dataDir: app.getPath('userData') });
+	const scan = createScanManager({ projects: store, flows, emit: (event) => sendToWindows('scan:state', event) });
 
 	ipcMain.handle('projects:list', () => store.list());
 	ipcMain.handle('projects:save', (_event, input) => store.save(projectInput(input)));
 	ipcMain.handle('projects:delete', async (_event, id) => {
 		if (login.activeProjectId() === projectId(id)) await login.cancel();
+		if (scan.runningProjectId() === projectId(id)) scan.cancel();
 		await store.remove(projectId(id));
+		await flows.remove(projectId(id));
 	});
 	ipcMain.handle('dialog:pick-folder', async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
@@ -139,6 +165,11 @@ function registerProjectHandlers() {
 	ipcMain.handle('login:cancel', () => login.cancel());
 	ipcMain.handle('login:logout', (_event, id) => store.clearSession(projectId(id)));
 	ipcMain.handle('session:check', (_event, id) => login.check(projectId(id)));
+	ipcMain.handle('flows:get', (_event, id) => flows.get(projectId(id)));
+	ipcMain.handle('flows:save', (_event, id, edits) => flows.saveEdits(projectId(id), flowEdits(edits)));
+	// Not awaited: the scan reports its progress through scan:state events.
+	ipcMain.handle('scan:start', (_event, id) => void scan.start(projectId(id)));
+	ipcMain.handle('scan:cancel', () => scan.cancel());
 	ipcMain.handle('browser:install', async () => {
 		const result = await installBrowser();
 

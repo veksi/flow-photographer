@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('flow', {
 	logout: (/** @type {string} */ id) => ipcRenderer.invoke('login:logout', id),
 	checkSession: (/** @type {string} */ id) => ipcRenderer.invoke('session:check', id),
 	installBrowser: () => ipcRenderer.invoke('browser:install'),
+	getFlows: (/** @type {string} */ id) => ipcRenderer.invoke('flows:get', id),
+	saveFlows: (/** @type {string} */ id, /** @type {unknown} */ edits) => ipcRenderer.invoke('flows:save', id, edits),
+	startScan: (/** @type {string} */ id) => ipcRenderer.invoke('scan:start', id),
+	cancelScan: () => ipcRenderer.invoke('scan:cancel'),
+	onScanState: (/** @type {(state: unknown) => void} */ callback) => {
+		ipcRenderer.on('scan:state', (_event, state) => callback(state));
+	},
 	onLoginState: (/** @type {(state: unknown) => void} */ callback) => {
 		ipcRenderer.on('login:state', (_event, state) => callback(state));
 	},

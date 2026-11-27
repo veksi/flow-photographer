@@ -4,12 +4,16 @@
  */
 import { button, byId, el } from './dom.js';
 import { flow } from './flow.js';
+import { flowsCard, showFlowEditor } from './flows-view.js';
 import { dotClass, showProject, showProjectForm } from './projects-view.js';
 import { showSetup } from './setup-view.js';
 
 /** @typedef {import('./flow.js').Project} Project */
 /** @typedef {import('./flow.js').UpdateStatus} UpdateStatus */
 /** @typedef {import('./projects-view.js').LoginStatus} LoginStatus */
+/** @typedef {import('./flow.js').FlowList} FlowList */
+/** @typedef {import('./flow.js').FlowEdit} FlowEdit */
+/** @typedef {import('./flow.js').ScanEvent} ScanEvent */
 
 /** How often to look for a newer version while the app is open. */
 const updateCheckMs = 30 * 60 * 1000;
@@ -19,7 +23,18 @@ const state = {
 	projects: [],
 	/** @type {Map<string, LoginStatus>} */
 	statuses: new Map(),
-	/** @type {{ kind: 'setup' } | { kind: 'project', id: string } | { kind: 'form', id: string | null }} */
+	/** @type {Map<string, FlowList>} */
+	flowLists: new Map(),
+	/** @type {Map<string, ScanEvent>} */
+	scans: new Map(),
+	/** Flow ids shown expanded, so a re-render keeps them open. */
+	openFlows: new Set(),
+	/**
+	 * @type {{ kind: 'setup' }
+	 *   | { kind: 'project', id: string }
+	 *   | { kind: 'form', id: string | null }
+	 *   | { kind: 'flow', id: string, flowId: string | null }}
+	 */
 	view: { kind: 'setup' },
 };
 
@@ -44,7 +59,7 @@ function renderSidebar() {
 		...state.projects.map((project) => {
 			const item = el('li');
 			const link = button(project.name, () => openProject(project.id), 'nav');
-			const selected = (state.view.kind === 'project' || state.view.kind === 'form') && state.view.id === project.id;
+			const selected = state.view.kind !== 'setup' && state.view.id === project.id;
 
 			link.prepend(el('span', dotClass(state.statuses.get(project.id))));
 			if (selected) link.setAttribute('aria-current', 'page');
@@ -78,8 +93,76 @@ function render() {
 			},
 			check: () => void checkSession(id),
 		});
+		view.append(
+			flowsCard(project, state.flowLists.get(id), state.scans.get(id), state.openFlows, {
+				scan: () => void startScan(id),
+				cancelScan: () => void flow.cancelScan(),
+				editFlow: (flowId) => openFlowEditor(id, flowId),
+				save: (edits) => saveFlows(id, edits),
+				toggle: (flowId, open) => (open ? state.openFlows.add(flowId) : state.openFlows.delete(flowId)),
+			})
+		);
 	}
-	// The form is built once by openForm: rebuilding it here would wipe what the designer is typing.
+	// Forms are built once, by openForm and openFlowEditor: rebuilding them here would wipe what the
+	// designer is typing.
+}
+
+/** @param {string} id */
+async function loadFlows(id) {
+	try {
+		state.flowLists.set(id, await flow.getFlows(id));
+	} catch (error) {
+		state.scans.set(id, { projectId: id, state: 'failed', message: `Couldn't load the flows: ${errorText(error)}` });
+	}
+	render();
+}
+
+/** @param {string} id */
+async function startScan(id) {
+	state.scans.set(id, { projectId: id, state: 'scanning', message: 'Starting the scan…' });
+	render();
+	try {
+		await flow.startScan(id);
+	} catch (error) {
+		state.scans.set(id, { projectId: id, state: 'failed', message: `Couldn't start the scan: ${errorText(error)}` });
+		render();
+	}
+}
+
+/**
+ * @param {string} id
+ * @param {FlowEdit[]} edits
+ */
+async function saveFlows(id, edits) {
+	try {
+		const result = await flow.saveFlows(id, edits);
+
+		if (result.ok) state.flowLists.set(id, result.list);
+		else state.scans.set(id, { projectId: id, state: 'failed', message: Object.values(result.errors)[0] });
+	} catch (error) {
+		state.scans.set(id, { projectId: id, state: 'failed', message: `Couldn't save the flows: ${errorText(error)}` });
+	}
+	render();
+}
+
+/**
+ * @param {string} id
+ * @param {string | null} flowId
+ */
+function openFlowEditor(id, flowId) {
+	const project = projectById(id);
+	const list = state.flowLists.get(id);
+
+	if (!project || !list) return;
+	state.view = { kind: 'flow', id, flowId };
+	renderSidebar();
+	showFlowEditor(view, project, list, flowId, {
+		saved: (saved) => {
+			state.flowLists.set(id, saved);
+			openProject(id);
+		},
+		cancel: () => openProject(id),
+	});
 }
 
 /** @param {string} id */
@@ -118,6 +201,7 @@ async function startLogin(id) {
 /** @param {string} id */
 function openProject(id) {
 	state.view = { kind: 'project', id };
+	if (!state.flowLists.has(id)) void loadFlows(id);
 	if (!state.statuses.has(id)) void checkSession(id);
 	else render();
 }
@@ -135,7 +219,11 @@ function openForm(id) {
 		},
 		cancel: () => (id ? openProject(id) : void openSetup()),
 		deleted: async () => {
-			if (id) state.statuses.delete(id);
+			if (id) {
+				state.statuses.delete(id);
+				state.flowLists.delete(id);
+				state.scans.delete(id);
+			}
 			await loadProjects();
 			await openStart();
 		},
@@ -157,6 +245,15 @@ async function openStart() {
 	// Only if the designer hasn't gone elsewhere while the check ran.
 	if (newest && items.every((item) => item.ok) && state.view.kind === 'setup') openProject(newest.id);
 }
+
+flow.onScanState(async (event) => {
+	state.scans.set(event.projectId, event);
+	if (event.state === 'done' || event.state === 'checking') {
+		state.flowLists.set(event.projectId, await flow.getFlows(event.projectId));
+	}
+	if (state.view.kind === 'project') render();
+	else renderSidebar();
+});
 
 flow.onLoginState(async (event) => {
 	const { projectId } = event;
