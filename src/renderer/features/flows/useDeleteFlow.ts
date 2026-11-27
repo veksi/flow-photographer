@@ -5,7 +5,7 @@ import { errorText } from '../../lib/text.ts';
 import { toEdits } from './toEdits.ts';
 
 /**
- * Deleting a flow of a project: asks first, then saves the flow list without it. `onDeleted` gets the saved list;
+ * Deleting a flow of a project: asks first, then saves the flow list with the flow marked deleted. `onDeleted` gets the saved list;
  * `onFailed` gets why the flow is still there. `deleting` is true while the save runs.
  */
 export function useDeleteFlow(
@@ -21,7 +21,10 @@ export function useDeleteFlow(
 		setDeleting(true);
 
 		try {
-			const result = await bridge.saveFlows(projectId, toEdits(flows.filter((other) => other.id !== flow.id)));
+			const result = await bridge.saveFlows(
+				projectId,
+				toEdits(flows.map((other) => (other.id === flow.id ? { ...other, state: 'deleted' as const } : other)))
+			);
 
 			setDeleting(false);
 			if (result.ok) onDeleted(result.list);

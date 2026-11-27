@@ -7,6 +7,12 @@ export function toEdits(flows: Flow[]): FlowEdit[] {
 		name: flow.name,
 		start: flow.start,
 		access: flow.access,
-		screens: flow.screens.map((screen) => ({ id: screen.id, name: screen.name, kind: screen.kind })),
+		state: flow.state,
+		screens: flow.screens.map((screen) => ({
+			id: screen.id,
+			name: screen.name,
+			kind: screen.kind,
+			deleted: screen.deleted,
+		})),
 	}));
 }

@@ -6,7 +6,7 @@ const screens = (pages: number, states: number): Screen[] =>
 	[
 		...Array.from({ length: pages }, (_, index) => ({ id: `p${index}`, kind: 'page' as const })),
 		...Array.from({ length: states }, (_, index) => ({ id: `s${index}`, kind: 'state' as const })),
-	].map(({ id, kind }) => ({ id, name: id, kind, origin: 'scan', edited: false, missing: false }));
+	].map(({ id, kind }) => ({ id, name: id, kind, origin: 'scan', edited: false, missing: false, deleted: false }));
 
 describe('screensSummary', () => {
 	test('an empty flow has zero screens, no split and empty bars, not NaN', () => {

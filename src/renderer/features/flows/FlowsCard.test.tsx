@@ -17,7 +17,12 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	origin: 'scan',
 	edited: false,
 	missing: false,
-	screens: [{ id: `${id}-home`, name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false }],
+	state: 'active',
+	hiddenAt: null,
+	addedAt: null,
+	screens: [
+		{ id: `${id}-home`, name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
+	],
 	...overrides,
 });
 
@@ -159,9 +164,9 @@ describe('FlowsCard', () => {
 	test('shows the columns, the summary, a row for each flow and the legend', async () => {
 		const first = flowFixture('a', {
 			screens: [
-				{ id: 'p', name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false },
-				{ id: 'q', name: 'Cart', kind: 'page', origin: 'scan', edited: false, missing: false },
-				{ id: 's', name: 'Error', kind: 'state', origin: 'scan', edited: false, missing: false },
+				{ id: 'p', name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
+				{ id: 'q', name: 'Cart', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
+				{ id: 's', name: 'Error', kind: 'state', origin: 'scan', edited: false, missing: false, deleted: false },
 			],
 		});
 		const second = flowFixture('b', { access: 'logged-in' });
@@ -220,9 +225,12 @@ describe('FlowsCard', () => {
 		expect(screen.queryByText('Loading flows…')).not.toBeInTheDocument();
 	});
 
-	test('Delete flow asks first and then saves the list without it', async () => {
+	test('Delete flow asks first and then saves the whole list with the flow marked deleted', async () => {
 		const confirm = vi.fn(() => true);
-		const saved = listOf(flowFixture('b'));
+		const saved = listOf(
+			flowFixture('a', { state: 'deleted', hiddenAt: '2026-11-28T10:00:00.000Z' }),
+			flowFixture('b')
+		);
 		const { bridge, client, user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
 				getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))),
@@ -237,14 +245,40 @@ describe('FlowsCard', () => {
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
 			{
+				id: 'a',
+				name: 'Flow a',
+				start: '/a',
+				access: 'logged-out',
+				state: 'deleted',
+				screens: [{ id: 'a-home', name: 'Home', kind: 'page', deleted: false }],
+			},
+			{
 				id: 'b',
 				name: 'Flow b',
 				start: '/b',
 				access: 'logged-out',
-				screens: [{ id: 'b-home', name: 'Home', kind: 'page' }],
+				state: 'active',
+				screens: [{ id: 'b-home', name: 'Home', kind: 'page', deleted: false }],
 			},
 		]);
 		await waitFor(() => expect(client.getQueryData(keys.flows('alpha'))).toEqual(saved));
+	});
+
+	test('a deleted or ignored flow is not listed', async () => {
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () =>
+					listOf(flowFixture('a'), flowFixture('b', { state: 'ignored' }), flowFixture('c', { state: 'deleted' }))
+				),
+			}),
+		});
+
+		await screen.findByText('Flow a');
+
+		expect(screen.queryByText('Flow b')).not.toBeInTheDocument();
+		expect(screen.queryByText('Flow c')).not.toBeInTheDocument();
+		expect(screen.getAllByRole('row')).toHaveLength(2);
+		expect(screen.getByText('1 active · 1 screen')).toBeInTheDocument();
 	});
 
 	test('does not delete when the designer says no', async () => {

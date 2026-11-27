@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { FlowList, ScannedFlow } from '../shared/types.ts';
-import { createFlowStore, mergeScan, parseScanResult, slug } from './flows.ts';
+import type { Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
+import { slug } from './flow-ids.ts';
+import type { FlowStore } from './flows.ts';
+import { createFlowStore, mergeScan, parseScanResult } from './flows.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
@@ -31,6 +33,27 @@ const firstScan: ScannedFlow[] = [
 	},
 ];
 
+const freshStore = async () => createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
+
+/** Applies one scan of flows named `Flow <id>` and returns the stored list. */
+const scanned = async (store: FlowStore, ids: string[]): Promise<FlowList> =>
+	store.applyScan(
+		projectId,
+		ids.map((id) => ({ id, name: `Flow ${id}`, start: `/${id}`, access: 'unknown' as const, screens: [] })),
+		now
+	);
+
+/** A flow as the editor sends it, with `change` applied. */
+const edit = (flow: Flow, change: Partial<FlowEdit> = {}): FlowEdit => ({
+	id: flow.id,
+	name: flow.name,
+	start: flow.start,
+	access: flow.access,
+	state: flow.state,
+	screens: flow.screens.map(({ id, name, kind, deleted }) => ({ id, name, kind, deleted })),
+	...change,
+});
+
 test('slug makes short kebab-case ids', () => {
 	assert.equal(slug('Create an Offer!'), 'create-an-offer');
 	assert.equal(slug('  Čestitka  2 '), 'cestitka-2');
@@ -53,6 +76,8 @@ test('a first scan adds every flow and screen', () => {
 	assert.equal(login.origin, 'scan');
 	assert.equal(login.accessFrom, 'scan');
 	assert.equal(login.missing, false);
+	assert.deepEqual([login.state, login.hiddenAt, login.addedAt], ['active', null, null]);
+	assert.equal(login.screens[0]?.deleted, false);
 	assert.deepEqual(
 		login.screens.map((s) => [s.id, s.kind, s.origin]),
 		[
@@ -121,6 +146,9 @@ test('flows missing from a rescan are kept and marked; designer flows are never 
 				origin: 'designer',
 				edited: true,
 				missing: false,
+				state: 'active',
+				hiddenAt: null,
+				addedAt: null,
 				screens: [],
 			},
 		],
@@ -191,38 +219,35 @@ test('parseScanResult caps sizes and trims text', () => {
 	assert.equal(result.flows[0]?.name, 'Flow 0');
 });
 
-test('the store saves, edits, dismisses and removes a project list', async () => {
+test('the store saves, edits and removes a project list', async () => {
 	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
 	const store = createFlowStore({ dataDir });
 
 	assert.deepEqual(await store.get(projectId), empty);
 
-	const scanned = await store.applyScan(projectId, firstScan, now);
+	const stored = await store.applyScan(projectId, firstScan, now);
 
-	assert.equal(scanned.flows.length, 2);
+	assert.equal(stored.flows.length, 2);
 
-	const [login, offer] = scanned.flows;
+	const [login, offer] = stored.flows;
 
 	assert.ok(login && offer);
 
-	// The designer renames a screen, adds one, sets the access and deletes the offer flow.
+	// The designer renames a screen, adds one and sets the access. The offer flow is left out of the save.
 	const result = await store.saveEdits(projectId, [
-		{
-			id: login.id,
-			name: login.name,
-			start: '/login',
+		edit(login, {
 			access: 'logged-in',
 			screens: [
-				{ id: 'form', name: 'Login form, empty', kind: 'page' },
-				{ name: 'Locked account', kind: 'state' },
+				{ id: 'form', name: 'Login form, empty', kind: 'page', deleted: false },
+				{ name: 'Locked account', kind: 'state', deleted: false },
 			],
-		},
-		{ name: 'Own flow', start: '/own', access: 'logged-in', screens: [] },
+		}),
+		{ name: 'Own flow', start: '/own', access: 'logged-in', state: 'active', screens: [] },
 	]);
 
 	assert.ok(result.ok, JSON.stringify(!result.ok && result.errors));
 
-	const [login2, own] = result.list.flows;
+	const [login2, offer2, own] = result.list.flows;
 
 	assert.equal(login2?.accessFrom, 'designer', 'access changed in the editor counts as the designer’s');
 	assert.equal(login2?.edited, false, 'name and start unchanged');
@@ -231,28 +256,257 @@ test('the store saves, edits, dismisses and removes a project list', async () =>
 		login2?.screens.map((s) => [s.id, s.origin]),
 		[
 			['form', 'scan'],
+			['error', 'scan'],
 			['locked-account', 'designer'],
 		]
 	);
+	assert.deepEqual(offer2, offer, 'left out, so unchanged');
 	assert.equal(own?.id, 'own-flow');
 	assert.equal(own?.origin, 'designer');
-	assert.deepEqual(result.list.dismissed, ['create-offer']);
+	assert.deepEqual([own?.state, own?.hiddenAt, own?.addedAt], ['active', null, null]);
+	assert.deepEqual(result.list.dismissed, []);
 
 	const file = path.join(dataDir, 'flows', `${projectId}.json`);
 
-	assert.ok(JSON.parse(await readFile(file, 'utf8')).flows.length === 2);
+	assert.ok(JSON.parse(await readFile(file, 'utf8')).flows.length === 3);
 	await store.remove(projectId);
 	await assert.rejects(stat(file));
 });
 
-test('saveEdits refuses bad input', async () => {
-	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
+test('a save that leaves flows out keeps them, in their place', async () => {
+	const store = await freshStore();
+	const { flows } = await scanned(store, ['a', 'b', 'c', 'd']);
+	const [a, , c] = flows;
+
+	assert.ok(a && c);
+
+	const result = await store.saveEdits(projectId, [edit(c, { name: 'C!' }), edit(a)]);
+
+	assert.ok(result.ok);
+	assert.deepEqual(
+		result.list.flows.map((f) => [f.id, f.name]),
+		[
+			['c', 'C!'],
+			['d', 'Flow d'],
+			['a', 'Flow a'],
+			['b', 'Flow b'],
+		]
+	);
+	assert.deepEqual(result.list.dismissed, []);
+});
+
+test('flows left out at the start stay at the start, together', async () => {
+	const store = await freshStore();
+	const { flows } = await scanned(store, ['a', 'b', 'c', 'd']);
+	const [, , c, d] = flows;
+
+	assert.ok(c && d);
+
+	const result = await store.saveEdits(projectId, [edit(d), edit(c)]);
+
+	assert.ok(result.ok);
+	assert.deepEqual(
+		result.list.flows.map((f) => f.id),
+		['a', 'b', 'd', 'c']
+	);
+});
+
+test('deleting or ignoring a flow keeps it, with its state and the time', async () => {
+	const store = await freshStore();
+	const { flows } = await scanned(store, ['a', 'b']);
+	const [a] = flows;
+
+	assert.ok(a);
+
+	const ids = (list: FlowList) => list.flows.map((f) => f.id);
+	const shape = (list: FlowList) => [list.flows[0]?.state, list.flows[0]?.hiddenAt];
+	const t1 = '2026-11-28T10:00:00.000Z';
+	const t2 = '2026-11-29T10:00:00.000Z';
+	const deleted = await store.saveEdits(projectId, [edit(a, { state: 'deleted' })], t1);
+
+	assert.ok(deleted.ok);
+	assert.deepEqual(shape(deleted.list), ['deleted', t1]);
+	assert.deepEqual(ids(deleted.list), ['a', 'b']);
+	assert.deepEqual(deleted.list.dismissed, []);
+
+	const ignored = await store.saveEdits(projectId, [edit(a, { state: 'ignored' })], t2);
+
+	assert.ok(ignored.ok);
+	assert.deepEqual(shape(ignored.list), ['ignored', t2]);
+
+	const again = await store.saveEdits(projectId, [edit(a, { state: 'ignored' })], '2026-12-01T10:00:00.000Z');
+
+	assert.ok(again.ok);
+	assert.deepEqual(shape(again.list), ['ignored', t2], 'saving an ignored flow again keeps the time');
+
+	const active = await store.saveEdits(projectId, [edit(a, { state: 'active' })], t2);
+
+	assert.ok(active.ok);
+	assert.deepEqual(shape(active.list), ['active', null]);
+	assert.deepEqual(ids(active.list), ['a', 'b']);
+});
+
+test('a screen left out of its flow is kept; a screen sent as deleted is marked', async () => {
+	const store = await freshStore();
+
+	await store.applyScan(
+		projectId,
+		[
+			{
+				id: 'f',
+				name: 'F',
+				start: '/f',
+				access: 'unknown',
+				screens: ['x', 'y', 'z'].map((id) => ({ id, name: id.toUpperCase(), kind: 'page' as const })),
+			},
+		],
+		now
+	);
+
+	const [flow] = (await store.get(projectId)).flows;
+
+	assert.ok(flow);
+
+	const [x, , z] = edit(flow).screens;
+
+	assert.ok(x && z);
+
+	const result = await store.saveEdits(projectId, [edit(flow, { screens: [z, { ...x, deleted: true }] })]);
+
+	assert.ok(result.ok);
+	assert.deepEqual(
+		result.list.flows[0]?.screens.map((s) => [s.id, s.deleted]),
+		[
+			['z', false],
+			['x', true],
+			['y', false],
+		]
+	);
+});
+
+test('a new screen never takes the id of a deleted one', async () => {
+	const store = await freshStore();
+
+	await store.applyScan(
+		projectId,
+		[{ id: 'f', name: 'F', start: '/f', access: 'unknown', screens: [{ id: 'form', name: 'Form', kind: 'page' }] }],
+		now
+	);
+
+	const [flow] = (await store.get(projectId)).flows;
+
+	assert.ok(flow);
+
+	const [form] = edit(flow).screens;
+
+	assert.ok(form);
+
 	const result = await store.saveEdits(projectId, [
-		{ name: ' ', start: 'no-slash', access: 'logged-in', screens: [{ name: '', kind: 'page' }] },
+		edit(flow, {
+			screens: [
+				{ ...form, deleted: true },
+				{ name: 'Form', kind: 'page', deleted: false },
+			],
+		}),
+	]);
+
+	assert.ok(result.ok);
+	assert.deepEqual(
+		result.list.flows[0]?.screens.map((s) => [s.id, s.deleted]),
+		[
+			['form', true],
+			['form-2', false],
+		]
+	);
+});
+
+test('files from before states existed read as active', async () => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	const old = {
+		id: 'a',
+		name: 'Flow a',
+		start: '/a',
+		access: 'unknown',
+		accessFrom: 'scan',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		screens: [{ id: 's', name: 'S', kind: 'page', origin: 'scan', edited: false, missing: false }],
+	};
+
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(
+		path.join(dataDir, 'flows', `${projectId}.json`),
+		JSON.stringify({ scannedAt: null, dismissed: ['gone'], flows: [old] })
+	);
+
+	const list = await store.get(projectId);
+	const flow = list.flows[0];
+
+	assert.deepEqual(
+		[flow?.state, flow?.hiddenAt, flow?.addedAt, flow?.screens[0]?.deleted],
+		['active', null, null, false]
+	);
+	assert.deepEqual(list.dismissed, ['gone']);
+});
+
+test('saveEdits refuses bad input', async () => {
+	const store = await freshStore();
+	const result = await store.saveEdits(projectId, [
+		{
+			name: ' ',
+			start: 'no-slash',
+			access: 'logged-in',
+			state: 'active',
+			screens: [{ name: '', kind: 'page', deleted: false }],
+		},
 	]);
 
 	assert.equal(result.ok, false);
 	assert.deepEqual(Object.keys(!result.ok ? result.errors : {}).sort(), ['0.name', '0.screens.0.name', '0.start']);
+});
+
+test('saveEdits refuses a state or deleted flag it does not know', async () => {
+	const store = await freshStore();
+	const flow = { name: 'A', start: '/a', access: 'unknown' as const, state: 'active' as const };
+	const result = await store.saveEdits(projectId, [
+		{ ...flow, state: 'archived', screens: [{ name: 'S', kind: 'page', deleted: 'yes' }] },
+	] as unknown as FlowEdit[]);
+
+	assert.equal(result.ok, false);
+	assert.deepEqual(Object.keys(!result.ok ? result.errors : {}).sort(), ['0.screens.0.deleted', '0.state']);
+});
+
+test('a save that would grow the list past 500 flows is refused', async () => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	let list = empty;
+
+	for (let round = 0; round < 13; round++) {
+		list = mergeScan(
+			list,
+			Array.from({ length: 40 }, (_, i) => ({
+				id: `r${round}-${i}`,
+				name: `Flow ${round}.${i}`,
+				start: '/x',
+				access: 'unknown' as const,
+				screens: [],
+			})),
+			now
+		);
+	}
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(path.join(dataDir, 'flows', `${projectId}.json`), JSON.stringify(list));
+	assert.equal((await store.get(projectId)).flows.length, 500);
+
+	const before = await readFile(path.join(dataDir, 'flows', `${projectId}.json`), 'utf8');
+	const result = await store.saveEdits(projectId, [
+		{ name: 'One more', start: '/more', access: 'unknown', state: 'active', screens: [] },
+	]);
+
+	assert.deepEqual(result, { ok: false, errors: { list: 'The list is full: it holds at most 500 flows.' } });
+	assert.equal(await readFile(path.join(dataDir, 'flows', `${projectId}.json`), 'utf8'), before);
 });
 
 test('a damaged flows file starts empty and is kept aside', async () => {
@@ -322,9 +576,15 @@ test('a list grown by several scans can still be saved, and stops growing at 500
 
 	assert.equal(grown.flows.length, 120);
 
-	const unchanged = grown.flows.map(({ id, name, start, access, screens }) => ({ id, name, start, access, screens }));
-
-	assert.equal((await store.saveEdits(projectId, unchanged)).ok, true);
+	assert.equal(
+		(
+			await store.saveEdits(
+				projectId,
+				grown.flows.map((flow) => edit(flow))
+			)
+		).ok,
+		true
+	);
 
 	let list = empty;
 
@@ -337,13 +597,19 @@ test('saveEdits refuses the same flow or screen twice', async () => {
 
 	await store.applyScan(projectId, firstScan, now);
 
-	const login = { id: 'log-in', name: 'Log in', start: '/login', access: 'logged-out' as const };
+	const login = {
+		id: 'log-in',
+		name: 'Log in',
+		start: '/login',
+		access: 'logged-out' as const,
+		state: 'active' as const,
+	};
 	const result = await store.saveEdits(projectId, [
 		{
 			...login,
 			screens: [
-				{ id: 'form', name: 'Login form', kind: 'page' },
-				{ id: 'form', name: 'Login form again', kind: 'page' },
+				{ id: 'form', name: 'Login form', kind: 'page', deleted: false },
+				{ id: 'form', name: 'Login form again', kind: 'page', deleted: false },
 			],
 		},
 		{ ...login, screens: [] },
@@ -355,23 +621,18 @@ test('saveEdits refuses the same flow or screen twice', async () => {
 
 test("the app's own access check fills in flows, but never over the designer's choice", async () => {
 	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
-	const scanned: ScannedFlow[] = [
+	const suggested: ScannedFlow[] = [
 		{ id: 'offers', name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
 		{ id: 'about', name: 'About', start: '/about', access: 'unknown', screens: [] },
 		{ id: 'help', name: 'Help', start: '/help', access: 'unknown', screens: [] },
 	];
 
-	await store.applyScan(projectId, scanned, now);
+	const { flows } = await store.applyScan(projectId, suggested, now);
+	const [offers, about, help] = flows;
+
+	assert.ok(offers && about && help);
 	// The designer decides About themselves, while the check is still running.
-	assert.ok(
-		(
-			await store.saveEdits(projectId, [
-				scanned[0],
-				{ ...scanned[1], access: 'logged-out' },
-				scanned[2],
-			] as ScannedFlow[])
-		).ok
-	);
+	assert.ok((await store.saveEdits(projectId, [edit(offers), edit(about, { access: 'logged-out' }), edit(help)])).ok);
 
 	const list = await store.setCheckedAccess(projectId, { offers: 'logged-in', about: 'logged-in', gone: 'logged-in' });
 	const byId = Object.fromEntries(list.flows.map((flow) => [flow.id, [flow.access, flow.accessFrom]]));

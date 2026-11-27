@@ -12,6 +12,7 @@ const screenFixture = (id: string, name: string): Flow['screens'][number] => ({
 	origin: 'scan',
 	edited: false,
 	missing: false,
+	deleted: false,
 });
 
 const flowFixture = (id: string, screens: Flow['screens']): Flow => ({
@@ -23,6 +24,9 @@ const flowFixture = (id: string, screens: Flow['screens']): Flow => ({
 	origin: 'scan',
 	edited: false,
 	missing: false,
+	state: 'active',
+	hiddenAt: null,
+	addedAt: null,
 	screens,
 });
 
@@ -58,12 +62,41 @@ describe('FlowEditor', () => {
 				name: 'Flow a',
 				start: '/a',
 				access: 'logged-out',
+				state: 'active',
 				screens: [
-					{ name: 'C', kind: 'page' },
-					{ id: 's2', name: 'B2', kind: 'page' },
+					{ name: 'C', kind: 'page', deleted: false },
+					{ id: 's2', name: 'B2', kind: 'page', deleted: false },
+					{ id: 's1', name: 'A', kind: 'page', deleted: true },
 				],
 			},
 		]);
+	});
+
+	test('a screen added by hand and then removed is not sent', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('button', { name: 'Add screen' }));
+		await user.type(screen.getAllByLabelText('Screen name')[1] as HTMLElement, 'Extra');
+		await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[1] as HTMLElement);
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({ screens: [{ id: 's1', name: 'A', kind: 'page', deleted: false }] }),
+		]);
+	});
+
+	test('screens deleted earlier are not shown and not sent', async () => {
+		const gone = { ...screenFixture('s2', 'Gone'), deleted: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'Here'), gone]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screenNames()).toEqual(['Here']);
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		const [, edits] = vi.mocked(bridge.saveFlows).mock.calls[0] ?? [];
+
+		expect(edits?.[0]?.screens.map((s) => s.id)).toEqual(['s1']);
 	});
 
 	test('disables Move up on the first row and Move down on the last', () => {
@@ -100,8 +133,14 @@ describe('FlowEditor', () => {
 		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', screens: [] },
-			{ name: 'Checkout', start: '/cart', access: 'logged-in', screens: [{ name: 'Cart', kind: 'state' }] },
+			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', state: 'active', screens: [] },
+			{
+				name: 'Checkout',
+				start: '/cart',
+				access: 'logged-in',
+				state: 'active',
+				screens: [{ name: 'Cart', kind: 'state', deleted: false }],
+			},
 		]);
 	});
 
@@ -253,9 +292,9 @@ describe('FlowEditor', () => {
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
 			expect.objectContaining({
 				screens: [
-					{ id: 's1', name: 'Offer list', kind: 'page' },
-					{ id: 's2', name: 'Empty list', kind: 'state' },
-					{ id: 's3', name: 'Vehicle', kind: 'page' },
+					{ id: 's1', name: 'Offer list', kind: 'page', deleted: false },
+					{ id: 's2', name: 'Empty list', kind: 'state', deleted: false },
+					{ id: 's3', name: 'Vehicle', kind: 'page', deleted: false },
 				],
 			}),
 		]);
@@ -391,7 +430,7 @@ describe('FlowEditor', () => {
 		expect(screen.getByText('Scan, renamed by you')).toBeInTheDocument();
 	});
 
-	test('Delete flow asks first, then saves the list without this flow and hands it to onSaved', async () => {
+	test('Delete flow asks first, then saves the list with this flow marked deleted and hands it to onSaved', async () => {
 		const confirm = vi.fn(() => true);
 		const saved = listOf(flowFixture('b', []));
 		const { onSaved } = handlers();
@@ -411,7 +450,8 @@ describe('FlowEditor', () => {
 
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{ id: 'b', name: 'Flow b', start: '/b', access: 'logged-out', screens: [] },
+			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', state: 'deleted', screens: [] },
+			{ id: 'b', name: 'Flow b', start: '/b', access: 'logged-out', state: 'active', screens: [] },
 		]);
 		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 		vi.unstubAllGlobals();

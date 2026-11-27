@@ -1,7 +1,17 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { accessValues, screenKinds } from '../shared/types.ts';
-import type { Access, Flow, FlowList, SaveFlowsResult, ScannedFlow, ScannedScreen, Screen } from '../shared/types.ts';
+import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
+import type {
+	Access,
+	Flow,
+	FlowEdit,
+	FlowList,
+	SaveFlowsResult,
+	ScannedFlow,
+	ScannedScreen,
+	Screen,
+} from '../shared/types.ts';
+import { slug, uniqueId } from './flow-ids.ts';
 import { uuidPattern } from './projects.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
@@ -12,6 +22,9 @@ import { createQueue, damagedPath, writeAtomic } from './storage.ts';
  * because screenshots, Figma frames and recipes are filed under `<flow id>:<screen id>`. A rescan
  * therefore merges into the list: it keeps the designer's edits and order, adds what is new, and
  * marks what it no longer finds instead of deleting it.
+ *
+ * Nothing is thrown away. A deleted or ignored flow and a deleted screen stay in the list with their
+ * state, and a save changes only what it sends: whatever it leaves out stays as it is, in its place.
  *
  * Stored per project in `<userData>/flows/<project id>.json`.
  */
@@ -27,36 +40,6 @@ const maxStoredScreens = 100;
 const maxName = 120;
 
 const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [] });
-
-/**
- * A short kebab-case id from a name: lowercase ASCII letters and digits, at most 48 characters.
- */
-export function slug(name: string): string {
-	const id = name
-		.normalize('NFKD')
-		.replace(/[̀-ͯ]/g, '')
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '')
-		.slice(0, 48)
-		.replace(/-+$/, '');
-
-	return id || 'item';
-}
-
-/**
- * `wanted` when free, otherwise `wanted-2`, `wanted-3`, …
- *
- * `taken` is updated with the id returned.
- */
-function uniqueId(wanted: string, taken: Set<string>): string {
-	let id = wanted;
-
-	for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`;
-	taken.add(id);
-
-	return id;
-}
 
 /**
  * Merges one list of items into another by id: existing items keep their place (and their fields
@@ -117,6 +100,9 @@ export function mergeScan(list: FlowList, scanned: ScannedFlow[], now: string): 
 				origin: old?.origin ?? 'scan',
 				edited: old?.edited ?? false,
 				missing: false,
+				state: old?.state ?? 'active',
+				hiddenAt: old?.hiddenAt ?? null,
+				addedAt: old?.addedAt ?? null,
 				screens: mergeById<Screen, ScannedScreen>(
 					old?.screens ?? [],
 					item.screens,
@@ -129,6 +115,7 @@ export function mergeScan(list: FlowList, scanned: ScannedFlow[], now: string): 
 						origin: oldScreen?.origin ?? 'scan',
 						edited: oldScreen?.edited ?? false,
 						missing: false,
+						deleted: oldScreen?.deleted ?? false,
 					})
 				),
 			};
@@ -188,13 +175,15 @@ export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[
 }
 
 /**
- * Checks what the editor sends. Errors are keyed by position: `0.name`, `2.screens.1.name`.
+ * Checks what the editor sends against the stored list. Errors are keyed by position: `0.name`,
+ * `2.screens.1.name`.
  */
-function validateEdits(edits: ScannedFlow[]): Record<string, string> {
+function validateEdits(edits: FlowEdit[], list: FlowList): Record<string, string> {
 	const errors: Record<string, string> = {};
 
 	if (!Array.isArray(edits) || edits.length > maxStoredFlows) return { list: 'Not a list of flows.' };
 
+	const byId = new Map(list.flows.map((flow) => [flow.id, flow]));
 	const flowIds = new Set<string>();
 
 	edits.forEach((flow, i) => {
@@ -203,6 +192,7 @@ function validateEdits(edits: ScannedFlow[]): Record<string, string> {
 		if (!text(flow?.name)) errors[`${i}.name`] = 'Enter a name.';
 		if (!text(flow?.start).startsWith('/')) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
 		if (!accessValues.includes(flow?.access)) errors[`${i}.access`] = 'Choose whether it needs a login.';
+		if (!flowStates.includes(flow?.state)) errors[`${i}.state`] = 'Choose active, ignored or deleted.';
 		if (!Array.isArray(flow?.screens) || flow.screens.length > maxStoredScreens) {
 			errors[`${i}.screens`] = 'Not a list of screens.';
 
@@ -216,28 +206,76 @@ function validateEdits(edits: ScannedFlow[]): Record<string, string> {
 			if (screen?.id) screenIds.add(screen.id);
 			if (!text(screen?.name)) errors[`${i}.screens.${j}.name`] = 'Enter a name.';
 			if (!screenKinds.includes(screen?.kind)) errors[`${i}.screens.${j}.kind`] = 'Choose page or state.';
+			if (typeof screen?.deleted !== 'boolean') errors[`${i}.screens.${j}.deleted`] = 'Choose whether it is deleted.';
 		});
+
+		// Screens left out are kept, so they count too.
+		const kept = flow.id ? (byId.get(flow.id)?.screens.filter((screen) => !screenIds.has(screen.id)).length ?? 0) : 0;
+
+		if (flow.screens.length + kept > maxStoredScreens) {
+			errors[`${i}.screens`] = `The flow is full: it holds at most ${maxStoredScreens} screens.`;
+		}
 	});
+
+	// Flows left out are kept, so they count too.
+	const kept = list.flows.filter((flow) => !flowIds.has(flow.id)).length;
+
+	if (!Object.keys(errors).length && edits.length + kept > maxStoredFlows) {
+		errors.list = `The list is full: it holds at most ${maxStoredFlows} flows.`;
+	}
 
 	return errors;
 }
 
 /**
- * Applies the editor's list: changed names mark items as edited, a changed access becomes the
- * designer's, new items get ids, and deleted scanned flows are remembered as dismissed.
+ * The items sent, in the order sent, then each stored item that was not sent: right after the item
+ * that precedes it in the stored order, or first when it was the first.
  */
-function applyEdits(list: FlowList, edits: ScannedFlow[]): FlowList {
+function keepUnsent<T extends { id: string }>(stored: T[], sent: T[]): T[] {
+	const result = [...sent];
+	const sentIds = new Set(sent.map((item) => item.id));
+
+	stored.forEach((item, i) => {
+		const before = stored[i - 1];
+
+		if (sentIds.has(item.id)) return;
+		result.splice(before ? result.findIndex((other) => other.id === before.id) + 1 : 0, 0, item);
+	});
+
+	return result;
+}
+
+/**
+ * Applies the editor's flows to the list. A save changes only what it sends: changed names mark
+ * items as edited, a changed access becomes the designer's, new items get ids, and the state and
+ * deleted flags are taken as sent. Flows and screens left out are kept, in their place. `now` is
+ * the ISO time a flow leaves `active`.
+ */
+function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 	const byId = new Map(list.flows.map((flow) => [flow.id, flow]));
-	const taken = new Set([
-		...list.dismissed,
-		...edits.flatMap((flow) => (flow.id && byId.has(flow.id) ? [flow.id] : [])),
-	]);
-	const flows = edits.map((edit): Flow => {
+	const taken = new Set([...list.dismissed, ...byId.keys()]);
+	const sent = edits.map((edit): Flow => {
 		const old = edit.id ? byId.get(edit.id) : undefined;
 		const name = text(edit.name);
 		const start = text(edit.start);
 		const screenById = new Map((old?.screens ?? []).map((screen) => [screen.id, screen]));
-		const screenTaken = new Set(edit.screens.flatMap((s) => (s.id && screenById.has(s.id) ? [s.id] : [])));
+		const screenTaken = new Set(screenById.keys());
+		const screens = edit.screens.map((screenEdit): Screen => {
+			const oldScreen = screenEdit.id ? screenById.get(screenEdit.id) : undefined;
+			const screenName = text(screenEdit.name);
+
+			return {
+				id: oldScreen?.id ?? uniqueId(slug(screenName), screenTaken),
+				name: screenName,
+				kind: screenEdit.kind,
+				origin: oldScreen?.origin ?? 'designer',
+				edited: oldScreen
+					? oldScreen.edited || oldScreen.name !== screenName || oldScreen.kind !== screenEdit.kind
+					: true,
+				missing: oldScreen?.missing ?? false,
+				deleted: screenEdit.deleted,
+			};
+		});
 
 		return {
 			id: old?.id ?? uniqueId(slug(name), taken),
@@ -248,30 +286,31 @@ function applyEdits(list: FlowList, edits: ScannedFlow[]): FlowList {
 			origin: old?.origin ?? 'designer',
 			edited: old ? old.edited || old.name !== name || old.start !== start : true,
 			missing: old?.missing ?? false,
-			screens: edit.screens.map((screenEdit) => {
-				const oldScreen = screenEdit.id ? screenById.get(screenEdit.id) : undefined;
-				const screenName = text(screenEdit.name);
-
-				return {
-					id: oldScreen?.id ?? uniqueId(slug(screenName), screenTaken),
-					name: screenName,
-					kind: screenEdit.kind,
-					origin: oldScreen?.origin ?? 'designer',
-					edited: oldScreen
-						? oldScreen.edited || oldScreen.name !== screenName || oldScreen.kind !== screenEdit.kind
-						: true,
-					missing: oldScreen?.missing ?? false,
-				};
-			}),
+			state: edit.state,
+			hiddenAt: edit.state === 'active' ? null : old?.state === edit.state && old.hiddenAt ? old.hiddenAt : now,
+			addedAt: old?.addedAt ?? null,
+			screens: keepUnsent(old?.screens ?? [], screens),
 		};
 	});
-	const kept = new Set(flows.map((flow) => flow.id));
-	const dismissed = [
-		...list.dismissed,
-		...list.flows.filter((flow) => flow.origin === 'scan' && !kept.has(flow.id)).map((flow) => flow.id),
-	];
 
-	return { ...list, dismissed, flows };
+	return { ...list, flows: keepUnsent(list.flows, sent) };
+}
+
+/**
+ * A stored list with the fields lists had before states existed filled in: flows are active, and
+ * screens are not deleted.
+ */
+function withDefaults(list: FlowList): FlowList {
+	return {
+		...list,
+		flows: list.flows.map((flow) => ({
+			...flow,
+			state: flowStates.includes(flow.state) ? flow.state : 'active',
+			hiddenAt: flow.hiddenAt ?? null,
+			addedAt: flow.addedAt ?? null,
+			screens: flow.screens.map((screen) => ({ ...screen, deleted: screen.deleted === true })),
+		})),
+	};
 }
 
 export function createFlowStore({ dataDir }: { dataDir: string }) {
@@ -296,7 +335,7 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		try {
 			const list = JSON.parse(content);
 
-			if (Array.isArray(list?.flows) && Array.isArray(list?.dismissed)) return list;
+			if (Array.isArray(list?.flows) && Array.isArray(list?.dismissed)) return withDefaults(list);
 		} catch {
 			// Damaged: kept aside below.
 		}
@@ -318,13 +357,14 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		applyScan: (projectId: string, scanned: ScannedFlow[], now: string) =>
 			exclusive(async () => write(projectId, mergeScan(await read(projectId), scanned, now))),
 
-		saveEdits: (projectId: string, edits: ScannedFlow[]) =>
+		saveEdits: (projectId: string, edits: FlowEdit[], now: string = new Date().toISOString()) =>
 			exclusive(async (): Promise<SaveFlowsResult> => {
-				const errors = validateEdits(edits);
+				const list = await read(projectId);
+				const errors = validateEdits(edits, list);
 
 				if (Object.keys(errors).length) return { ok: false, errors };
 
-				return { ok: true, list: await write(projectId, applyEdits(await read(projectId), edits)) };
+				return { ok: true, list: await write(projectId, applyEdits(list, edits, now)) };
 			}),
 
 		/**

@@ -33,7 +33,12 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 					origin: 'scan',
 					edited: false,
 					missing: false,
-					screens: [{ id: 'form', name: 'Form', kind: 'page', origin: 'scan', edited: false, missing: false }],
+					state: 'active',
+					hiddenAt: null,
+					addedAt: null,
+					screens: [
+						{ id: 'form', name: 'Form', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
+					],
 				},
 			],
 		},

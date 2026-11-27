@@ -11,6 +11,10 @@ export type ScreenKind = (typeof screenKinds)[number];
 export const stacks = ['next', 'nuxt', 'react', 'angular', 'vue'] as const;
 export type Stack = (typeof stacks)[number];
 
+/** What a flow is to the designer: in the list, left out of it for now, or deleted. Neither of the last two is thrown away. */
+export const flowStates = ['active', 'ignored', 'deleted'] as const;
+export type FlowState = (typeof flowStates)[number];
+
 export interface Screen {
 	/** Unique within its flow. */
 	id: string;
@@ -21,6 +25,8 @@ export interface Screen {
 	edited: boolean;
 	/** The last scan no longer found it. */
 	missing: boolean;
+	/** The designer deleted it. It stays in the list, so a scan doesn't add it back. */
+	deleted: boolean;
 }
 
 export interface Flow {
@@ -36,17 +42,22 @@ export interface Flow {
 	origin: 'scan' | 'designer';
 	edited: boolean;
 	missing: boolean;
+	state: FlowState;
+	/** ISO time the flow left `active`; null while it is active. */
+	hiddenAt: string | null;
+	/** ISO time of the scan that added the flow; null when the designer added it or it is older than this field. */
+	addedAt: string | null;
 	screens: Screen[];
 }
 
 export interface FlowList {
 	scannedAt: string | null;
-	/** Ids of scanned flows the designer deleted; rescans don't add them back. */
+	/** Ids of flows deleted before deleted flows stayed in the list; rescans don't add them back. */
 	dismissed: string[];
 	flows: Flow[];
 }
 
-/** What a scan suggests, and what the editor sends. `id` is missing for new items. */
+/** What a scan suggests. `id` is missing for new items. */
 export interface ScannedScreen {
 	id?: string;
 	name: string;
@@ -61,7 +72,23 @@ export interface ScannedFlow {
 	screens: ScannedScreen[];
 }
 
-export type FlowEdit = ScannedFlow;
+/** What the editor sends for a screen. `id` is missing for a new one. A screen left out of a save is kept as it is. */
+export interface ScreenEdit {
+	id?: string;
+	name: string;
+	kind: ScreenKind;
+	deleted: boolean;
+}
+
+/** What the editor sends for a flow. `id` is missing for a new one. A flow left out of a save is kept as it is. */
+export interface FlowEdit {
+	id?: string;
+	name: string;
+	start: string;
+	access: Access;
+	state: FlowState;
+	screens: ScreenEdit[];
+}
 
 export interface Session {
 	/** ISO time. */

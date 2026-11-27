@@ -1,5 +1,5 @@
 import { projectFields } from '../shared/types.ts';
-import type { ProjectInput, ScannedFlow } from '../shared/types.ts';
+import type { FlowEdit, ProjectInput } from '../shared/types.ts';
 import { uuidPattern } from './projects.ts';
 
 /**
@@ -46,7 +46,7 @@ export function projectInput(input: unknown): ProjectInput {
 /**
  * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
  */
-export function flowEdits(edits: unknown): ScannedFlow[] {
+export function flowEdits(edits: unknown): FlowEdit[] {
 	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {
 		throw new Error('Not a list of flows.');
 	}

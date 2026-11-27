@@ -11,6 +11,9 @@ const flow = (id: string, screens: string[]): Flow => ({
 	origin: 'scan',
 	edited: true,
 	missing: true,
+	state: 'ignored',
+	hiddenAt: '2026-11-28T10:00:00.000Z',
+	addedAt: '2026-11-27T10:00:00.000Z',
 	screens: screens.map((screenId) => ({
 		id: screenId,
 		name: `Screen ${screenId}`,
@@ -18,18 +21,20 @@ const flow = (id: string, screens: string[]): Flow => ({
 		origin: 'scan',
 		edited: true,
 		missing: true,
+		deleted: true,
 	})),
 });
 
 describe('toEdits', () => {
-	test('keeps what the editor sends and drops origin, edited, missing and accessFrom', () => {
+	test('keeps what the editor sends, with the state and the deleted flags, and drops the rest', () => {
 		expect(toEdits([flow('a', ['one'])])).toEqual([
 			{
 				id: 'a',
 				name: 'Flow a',
 				start: '/a',
 				access: 'logged-in',
-				screens: [{ id: 'one', name: 'Screen one', kind: 'state' }],
+				state: 'ignored',
+				screens: [{ id: 'one', name: 'Screen one', kind: 'state', deleted: true }],
 			},
 		]);
 	});

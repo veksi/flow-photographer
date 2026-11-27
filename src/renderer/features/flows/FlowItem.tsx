@@ -30,7 +30,10 @@ export function FlowItem({
 	onEdit: () => void;
 	onDelete: () => void;
 }) {
-	const { total, split, pagePct, statePct } = screensSummary(flow.screens, max);
+	const { total, split, pagePct, statePct } = screensSummary(
+		flow.screens.filter((screen) => !screen.deleted),
+		max
+	);
 
 	return (
 		<div role="row" className={`${flowColumns} items-center border-t border-row-line px-2.5 py-3`}>

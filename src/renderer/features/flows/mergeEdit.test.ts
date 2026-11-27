@@ -7,6 +7,7 @@ const edit = (id: string | undefined, name: string): FlowEdit => ({
 	name,
 	start: '/',
 	access: 'unknown',
+	state: 'active',
 	screens: [],
 });
 

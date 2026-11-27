@@ -36,7 +36,7 @@ export function FlowEditor({
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
 	const [access, setAccess] = useState<Access>(draft?.access ?? 'unknown');
-	const { rows, focusKey, addRow, move, change, remove } = useScreenRows(
+	const { rows, removed, focusKey, addRow, move, change, remove } = useScreenRows(
 		draft?.screens ?? [],
 		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
 	);
@@ -60,7 +60,11 @@ export function FlowEditor({
 			name,
 			start: start.trim(),
 			access,
-			screens: rows.map((row) => ({ ...(row.id && { id: row.id }), name: row.name, kind: row.kind })),
+			state: existing?.state ?? 'active',
+			screens: [
+				...rows.map((row) => ({ ...(row.id && { id: row.id }), name: row.name, kind: row.kind, deleted: false })),
+				...removed,
+			],
 		};
 		const { edits, index } = mergeEdit(toEdits(list.flows), existing?.id, edited);
 

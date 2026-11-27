@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Flow, FlowList, Project } from '../../../shared/types.ts';
+import type { Flow, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
 import { Caption } from '../../ui/Caption.tsx';
@@ -15,13 +15,15 @@ import { useFlowScan } from './useFlowScan.ts';
 
 const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
 
-const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + flow.screens.length, 0);
+/** The screens of a flow that were not deleted. */
+const liveScreens = (flow: Flow) => flow.screens.filter((screen) => !screen.deleted).length;
+const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + liveScreens(flow), 0);
 
-function Summary({ list }: { list: FlowList }) {
-	const screens = screenCount(list.flows);
+function Summary({ flows }: { flows: Flow[] }) {
+	const screens = screenCount(flows);
 
 	return (
-		<span className="text-muted">{`${list.flows.length} active · ${screens} ${screens === 1 ? 'screen' : 'screens'}`}</span>
+		<span className="text-muted">{`${flows.length} active · ${screens} ${screens === 1 ? 'screen' : 'screens'}`}</span>
 	);
 }
 
@@ -57,7 +59,8 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 		},
 		onFailed: setDeleteError,
 	});
-	const largest = list ? Math.max(0, ...list.flows.map((flow) => flow.screens.length)) : 0;
+	const active = list?.flows.filter((flow) => flow.state === 'active') ?? [];
+	const largest = Math.max(0, ...active.map(liveScreens));
 
 	return (
 		<Card aria-labelledby="flows-title" padding="list" className="grid gap-3">
@@ -66,7 +69,7 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 					<h2 id="flows-title" className="m-0 text-[17px] font-medium">
 						Flows
 					</h2>
-					{list && <Summary list={list} />}
+					{list && <Summary flows={active} />}
 				</div>
 				<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
 				<Button variant="secondary" size="small" onClick={() => onEditFlow(null)} disabled={!list}>
@@ -79,7 +82,7 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 				<Notice>{loadError}</Notice>
 			) : !list ? (
 				<p className="m-0 text-muted">Loading flows…</p>
-			) : !list.flows.length ? (
+			) : !active.length ? (
 				<p className="m-0 text-muted">
 					No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
 				</p>
@@ -97,7 +100,7 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 									Actions
 								</span>
 							</div>
-							{list.flows.map((flow) => (
+							{active.map((flow) => (
 								<FlowItem
 									key={flow.id}
 									flow={flow}
