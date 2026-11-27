@@ -1,4 +1,5 @@
 import { Icon, type IconName } from '../../ui/Icon.tsx';
+import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
 
@@ -8,6 +9,8 @@ export interface ScreenRow {
 	id?: string;
 	name: string;
 	kind: 'page' | 'state';
+	/** The last scan did not find this screen. */
+	missing?: boolean;
 }
 
 const kindOptions = [
@@ -99,6 +102,11 @@ export function ScreenRows({
 							onChange={(event) => onChange(row.key, { name: event.target.value })}
 							className="h-[34px]! rounded-lg! border-transparent! bg-transparent! px-2.5! text-sm! hover:border-input-line! aria-invalid:border-bad-fg! aria-invalid:bg-panel!"
 						/>
+						{row.missing && (
+							<Pill tone="warn" dot>
+								Not found in last scan
+							</Pill>
+						)}
 						<Segmented
 							label="Page or state"
 							size="small"

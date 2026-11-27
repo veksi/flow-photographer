@@ -36,7 +36,10 @@ export function FlowEditor({
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
 	const [access, setAccess] = useState<Access>(draft?.access ?? 'unknown');
-	const { rows, focusKey, addRow, move, change, remove } = useScreenRows(draft?.screens ?? []);
+	const { rows, focusKey, addRow, move, change, remove } = useScreenRows(
+		draft?.screens ?? [],
+		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
+	);
 	const [errors, setErrors] = useState<Partial<Record<EditFieldName, string>>>({});
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');

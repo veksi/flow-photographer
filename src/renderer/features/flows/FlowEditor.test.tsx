@@ -314,6 +314,43 @@ describe('FlowEditor', () => {
 		expect(screen.getByLabelText('Screen name')).toHaveFocus();
 	});
 
+	test('a screen the last scan did not find carries a "Not found in last scan" marker, a found one does not', () => {
+		const lost = { ...screenFixture('s2', 'Gone'), missing: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'Here'), lost]));
+
+		renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		const rows = screen.getAllByRole('listitem');
+
+		expect(within(rows[0] as HTMLElement).queryByText('Not found in last scan')).not.toBeInTheDocument();
+		expect(within(rows[1] as HTMLElement).getByText('Not found in last scan')).toBeInTheDocument();
+	});
+
+	test('the marker stays with its screen when it moves, and a screen added by hand has none', async () => {
+		const lost = { ...screenFixture('s1', 'Gone'), missing: true };
+		const list = listOf(flowFixture('a', [lost, screenFixture('s2', 'Here')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getAllByRole('button', { name: 'Move down' })[0] as HTMLElement);
+		await user.click(screen.getByRole('button', { name: 'Add screen' }));
+
+		const rows = screen.getAllByRole('listitem');
+
+		expect(within(rows[0] as HTMLElement).queryByText('Not found in last scan')).not.toBeInTheDocument();
+		expect(within(rows[1] as HTMLElement).getByText('Not found in last scan')).toBeInTheDocument();
+		expect(within(rows[2] as HTMLElement).queryByText('Not found in last scan')).not.toBeInTheDocument();
+	});
+
+	test('a flow without screens says "No screens yet." until one is added', async () => {
+		const { user } = renderWithApp(
+			<FlowEditor project={project} list={listOf(flowFixture('a', []))} flowId="a" {...handlers()} />
+		);
+
+		expect(screen.getByText('No screens yet.')).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Add screen' }));
+		expect(screen.queryByText('No screens yet.')).not.toBeInTheDocument();
+	});
+
 	test('the filter box shows a focus ring on its label', () => {
 		renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
 

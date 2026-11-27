@@ -109,6 +109,7 @@ export function ScreensPanel({
 					{formError}
 				</p>
 			)}
+			{rows.length === 0 && <p className="m-0 px-1.5 text-muted">No screens yet.</p>}
 			<button
 				type="button"
 				onClick={add}

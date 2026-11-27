@@ -2,10 +2,14 @@ import { useRef, useState } from 'react';
 import type { FlowEdit } from '../../../shared/types.ts';
 import type { ScreenRow } from './ScreenRows.tsx';
 
-/** The flow editor's screens in order: the rows, and what the designer does with them. A row added by hand takes the focus. */
-export function useScreenRows(initial: FlowEdit['screens']) {
+/** The flow editor's screens in order: the rows (with the ids of those the last scan did not find in `missing`), and what the designer does with them. A row added by hand takes the focus. */
+export function useScreenRows(initial: FlowEdit['screens'], missing: ReadonlySet<string>) {
 	const [rows, setRows] = useState<ScreenRow[]>(() =>
-		initial.map((screen) => ({ ...screen, key: crypto.randomUUID() }))
+		initial.map((screen) => ({
+			...screen,
+			key: crypto.randomUUID(),
+			...(screen.id !== undefined && missing.has(screen.id) && { missing: true }),
+		}))
 	);
 	const focusKey = useRef<string | null>(null);
 
