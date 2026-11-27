@@ -267,3 +267,83 @@ test('a browser that fails right after starting is closed', { skip }, async (t) 
 	assert.equal(browsers[0]?.isConnected(), false);
 	assert.equal(manager.activeProjectId(), null);
 });
+
+test('probeAddress treats an error page as unreachable, not as the app', { skip }, async () => {
+	const result = await probeAddress({ url: `${site.url}down`, testAddress: site.url, storageStatePath: null });
+
+	assert.equal(result.ok, false);
+	assert.match(String(!result.ok && result.message), /503/);
+});
+
+test('a check on an environment that is down never reports logged-in', { skip }, async (t) => {
+	const { store, manager } = await setup(t);
+	const down = await store.save({ name: 'Down site', testAddress: `${site.url}down` });
+
+	assert.ok(down.ok);
+	await store.writeSession(down.project.id, loggedInState(), new URL(site.url).origin);
+
+	const status = await manager.check(down.project.id);
+
+	assert.equal(status.state, 'unreachable');
+	assert.match(String(status.message), /503/);
+});
+
+test('a login that cannot start frees the way for the next one', { skip }, async (t) => {
+	const { store, project, events, manager } = await setup(t);
+	const get = t.mock.method(store, 'get', async () => {
+		throw new Error("Couldn't read the project list.");
+	});
+
+	await manager.start(project.id);
+	assert.match(
+		String((await waitFor(events, 'error')).message),
+		/Couldn't start the login: Couldn't read the project list/
+	);
+	assert.equal(manager.activeProjectId(), null);
+
+	get.mock.restore();
+	await manager.start(project.id);
+	await waitFor(events, 'waiting');
+	assert.equal(manager.activeProjectId(), project.id);
+});
+
+test('cancelling while the browser is still starting opens no login window', { skip }, async (t) => {
+	let launched: () => void = () => undefined;
+	let release: () => void = () => undefined;
+	const launching = new Promise<void>((resolve) => {
+		launched = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { project, events, browsers, manager } = await setup(t, async () => {
+		launched();
+		await gate;
+	});
+	const starting = manager.start(project.id);
+
+	await launching;
+	await manager.cancel();
+	release();
+	await starting;
+
+	assert.deepEqual(
+		events.map((event) => event.state),
+		['not-logged-in']
+	);
+	assert.equal(browsers[0]?.isConnected(), false);
+	assert.equal(manager.activeProjectId(), null);
+});
+
+test('a login finished after the project moved to another address is not saved', { skip }, async (t) => {
+	const { store, project, events, manager } = await setup(t);
+
+	await manager.start(project.id);
+	await waitFor(events, 'waiting');
+	assert.ok((await store.save({ id: project.id, name: project.name, testAddress: 'http://localhost:9/' })).ok);
+	await manager.confirm();
+
+	assert.match(String((await waitFor(events, 'error')).message), /address changed/);
+	assert.equal((await store.get(project.id))?.session, null);
+	assert.equal(manager.activeProjectId(), null);
+});

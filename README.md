@@ -40,7 +40,7 @@ Not supported yet:
 
 Each project has a list of flows, such as "Create an offer", and each flow lists its screens in order. A screen is a page, or a state of a page: an open modal, a validation error, an empty list.
 
-**Scan project** has Claude read the app repo and suggest the list. It runs on your own Claude Code login and can only read files. It is never allowed to open `.env` files or keys. A scan takes a few minutes.
+**Scan project** has Claude read the app repo and suggest the list. It runs on your own Claude Code login and can only read files. It is never allowed to open `.env` files or keys, and it does not load Claude settings or hooks from the app repo. A scan takes a few minutes.
 
 Scanning again keeps your edits and your order. New flows go at the end, and flows it no longer finds are marked "Not found in last scan" instead of deleted. Flows you delete stay deleted.
 

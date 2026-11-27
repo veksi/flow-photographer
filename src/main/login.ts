@@ -50,7 +50,8 @@ export async function probeAddress(
 		const context = await browser.newContext({ viewport, storageState: storageStatePath ?? undefined });
 		const page = await context.newPage();
 
-		await page.goto(url, { waitUntil: 'load', timeout: loadTimeoutMs });
+		const response = await page.goto(url, { waitUntil: 'load', timeout: loadTimeoutMs });
+
 		await page.waitForLoadState('networkidle', { timeout: settleTimeoutMs }).catch(() => undefined);
 
 		// A late redirect can destroy the page mid-look; look once more after it loads.
@@ -60,6 +61,15 @@ export async function probeAddress(
 			return page.evaluate(probeLoginFields);
 		});
 		const finalUrl = page.url();
+		const status = response?.status() ?? 0;
+
+		// An error page has no login form either: without this, a site that is down would pass for the app.
+		if (status >= 400 && !fields.hasPasswordField && !fields.hasOneTimeCodeField) {
+			return {
+				ok: false,
+				message: `The address answered with an error (${status}). Check the address, and whether it needs VPN.`,
+			};
+		}
 
 		return {
 			ok: true,
@@ -90,6 +100,20 @@ export function createLoginManager({
 	let active: ActiveLogin | null = null;
 	const checks = new Map<string, Promise<SessionStatus>>();
 
+	/** A browser with one empty page. A browser that starts but can't be used is closed again. */
+	async function openWindow(): Promise<{ browser: Browser; context: BrowserContext; page: Page }> {
+		const browser = await launch(false);
+
+		try {
+			const context = await browser.newContext({ viewport });
+
+			return { browser, context, page: await context.newPage() };
+		} catch (error) {
+			await browser.close().catch(() => undefined);
+			throw error;
+		}
+	}
+
 	async function start(projectId: string): Promise<void> {
 		if (active) {
 			emit({ projectId, state: 'error', message: 'A login window is already open. Finish or cancel it first.' });
@@ -97,39 +121,50 @@ export function createLoginManager({
 			return;
 		}
 
-		// Claimed before the first await, so a double click can't open a second window.
-		const claim: ActiveLogin = { projectId, finish: async () => undefined };
+		// Claimed before the first await, so a double click can't open a second window. Until the
+		// window is up, cancelling only marks the claim, and the steps below stop at the next check.
+		let cancelled = false;
+		const claim: ActiveLogin = {
+			projectId,
+			finish: async (how) => {
+				if (how === 'cancelled') cancelled = true;
+			},
+		};
 
 		active = claim;
 
-		const refuse = (message: string) => {
-			active = null;
-			emit({ projectId, state: 'error', message });
+		/** Ends a login that never got its window. Only this login's claim is released. */
+		const stop = (event: Omit<LoginEvent, 'projectId'>) => {
+			if (active === claim) active = null;
+			emit({ projectId, ...event });
 		};
-		const project = await store.get(projectId);
-
-		if (!project) return refuse('This project no longer exists.');
-		if (!(await isBrowserInstalled())) return refuse('Install the browser for logging in first (see Setup).');
-
-		let browser: Browser;
+		let project: Awaited<ReturnType<ProjectStore['get']>>;
 
 		try {
-			browser = await launch(false);
+			project = await store.get(projectId);
+			if (!project) return stop({ state: 'error', message: 'This project no longer exists.' });
+			if (!(await isBrowserInstalled())) {
+				return stop({ state: 'error', message: 'Install the browser for logging in first (see Setup).' });
+			}
 		} catch (error) {
-			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
+			return stop({ state: 'error', message: `Couldn't start the login: ${firstLine(error)}` });
+		}
+		if (cancelled) return stop({ state: 'not-logged-in' });
+
+		let opened: Awaited<ReturnType<typeof openWindow>>;
+
+		try {
+			opened = await openWindow();
+		} catch (error) {
+			return stop({ state: 'error', message: `Couldn't open the browser: ${firstLine(error)}` });
 		}
 
-		let context: BrowserContext;
-		let page: Page;
+		const { browser, context, page } = opened;
 
-		try {
-			context = await browser.newContext({ viewport });
-			page = await context.newPage();
-		} catch (error) {
-			// The browser started but can't be used: close it, or it would stay open for good.
+		if (cancelled) {
 			await browser.close().catch(() => undefined);
 
-			return refuse(`Couldn't open the browser: ${firstLine(error)}`);
+			return stop({ state: 'not-logged-in' });
 		}
 
 		const { testAddress } = project;
@@ -146,7 +181,7 @@ export function createLoginManager({
 		const currentPage = () => context.pages().at(-1);
 
 		async function save(state: StorageState, origin: string): Promise<void> {
-			await store.writeSession(projectId, state, origin);
+			await store.writeSession(projectId, state, origin, testAddress);
 			emit({ projectId, state: 'logged-in' });
 		}
 
@@ -169,7 +204,7 @@ export function createLoginManager({
 			} catch (error) {
 				emit({ projectId, state: 'error', message: `Couldn't save the login: ${firstLine(error)}` });
 			} finally {
-				active = null;
+				if (active === claim) active = null;
 				await browser.close().catch(() => undefined);
 			}
 		}
@@ -227,7 +262,8 @@ export function createLoginManager({
 		try {
 			JSON.parse(await readFile(file, 'utf8'));
 		} catch (error) {
-			await store.clearSession(projectId);
+			// A login saved while the damaged file was being read is kept, and checked instead.
+			if ((await store.clearSession(projectId, project.session)).session) return runCheck(projectId);
 
 			// Never show the parse error: it quotes the file, which holds live cookies.
 			return (error as NodeJS.ErrnoException).code === 'ENOENT'

@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
  * - `/` goes to `/app` when logged in, else to `/login`.
  * - `/login` shows the form; posting it logs in.
  * - `/app` is the app page (no inputs); without the cookie it goes to `/login`.
+ * - `/down` answers 503 with a plain error page, like an environment that is down.
  */
 
 const page = (title: string, body: string) =>
@@ -46,6 +47,9 @@ export function startLoginSite(): Promise<{ url: string; close: () => Promise<vo
 		else if (pathname === '/app') {
 			if (loggedIn) html(appPage);
 			else redirect('/login');
+		} else if (pathname === '/down') {
+			response.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+			response.end(page('Service unavailable', '<h1>503 Service unavailable</h1>'));
 		} else {
 			response.writeHead(404);
 			response.end();
