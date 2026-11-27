@@ -1,5 +1,7 @@
 import type { Flow, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { Caption } from '../../ui/Caption.tsx';
+import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { confirmDeleteFlow, editsWithout } from './deleteFlow.ts';
@@ -50,10 +52,7 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 	}
 
 	return (
-		<section
-			aria-labelledby="flows-title"
-			className="grid gap-3 rounded-[14px] border border-line bg-panel px-5 pt-[18px] pb-2"
-		>
+		<Card aria-labelledby="flows-title" padding="list" className="grid gap-3">
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<div className="flex items-baseline gap-2.5">
 					<h2 id="flows-title" className="m-0 text-[17px] font-medium">
@@ -68,23 +67,20 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 				</Button>
 			</div>
 			{!list ? (
-				<p className="m-0 pb-3 text-muted">Loading flows…</p>
+				<p className="m-0 text-muted">Loading flows…</p>
 			) : !list.flows.length ? (
-				<p className="m-0 pb-3 text-muted">
+				<p className="m-0 text-muted">
 					No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
 				</p>
 			) : (
 				<>
 					<div className="overflow-x-auto">
 						<div role="table" aria-label="Flows" className="min-w-[800px]">
-							<div
-								role="row"
-								className={`${flowColumns} px-2.5 py-2 text-[11px] leading-3.5 font-medium tracking-[0.6px] text-faint uppercase`}
-							>
+							<div role="row" className={`${flowColumns} px-2.5 py-2`}>
 								{columnHeads.map((name) => (
-									<span key={name} role="columnheader">
+									<Caption key={name} as="span" role="columnheader">
 										{name}
-									</span>
+									</Caption>
 								))}
 								<span role="columnheader" className="sr-only">
 									Actions
@@ -104,6 +100,6 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 					<Legend />
 				</>
 			)}
-		</section>
+		</Card>
 	);
 }

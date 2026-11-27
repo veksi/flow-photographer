@@ -1,4 +1,5 @@
-import { Icon, type IconName } from '../../ui/Icon.tsx';
+import { Icon } from '../../ui/Icon.tsx';
+import { IconButton } from '../../ui/IconButton.tsx';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
@@ -17,27 +18,6 @@ const kindOptions = [
 	{ value: 'page', label: 'Page' },
 	{ value: 'state', label: 'State' },
 ] as const;
-
-const iconButton =
-	'grid size-[30px] cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
-
-function IconButton({
-	label,
-	icon,
-	disabled,
-	onClick,
-}: {
-	label: string;
-	icon: IconName;
-	disabled?: boolean;
-	onClick: () => void;
-}) {
-	return (
-		<button type="button" aria-label={label} disabled={disabled} onClick={onClick} className={iconButton}>
-			<Icon name={icon} size={icon === 'trash' ? 14 : 12} />
-		</button>
-	);
-}
 
 /**
  * The editor's screens in order: a drag handle (decoration), the number, a name, page or state, and move up, move down
@@ -100,7 +80,7 @@ export function ScreenRows({
 							aria-label="Screen name"
 							aria-invalid={invalid.has(row.key) || undefined}
 							onChange={(event) => onChange(row.key, { name: event.target.value })}
-							className="h-[34px]! rounded-lg! border-transparent! bg-transparent! px-2.5! text-sm! hover:border-input-line! aria-invalid:border-bad-fg! aria-invalid:bg-panel!"
+							variant="inline"
 						/>
 						{row.missing && (
 							<Pill tone="warn" dot>
@@ -116,18 +96,22 @@ export function ScreenRows({
 						/>
 						<span className="flex gap-0.5">
 							<IconButton
-								label="Move up"
+								aria-label="Move up"
 								icon="chevronUp"
+								iconSize={12}
+								size="small"
 								disabled={above === undefined}
 								onClick={() => above !== undefined && onMove(index, above)}
 							/>
 							<IconButton
-								label="Move down"
+								aria-label="Move down"
 								icon="chevronDown"
+								iconSize={12}
+								size="small"
 								disabled={below === undefined}
 								onClick={() => below !== undefined && onMove(index, below)}
 							/>
-							<IconButton label="Remove screen" icon="trash" onClick={() => onRemove(row.key)} />
+							<IconButton aria-label="Remove screen" icon="trash" size="small" onClick={() => onRemove(row.key)} />
 						</span>
 					</li>
 				);

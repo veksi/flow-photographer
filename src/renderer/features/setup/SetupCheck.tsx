@@ -1,6 +1,7 @@
 import { useSetupCheck } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
+import { Card } from '../../ui/Card.tsx';
 import { PageTitle } from '../../ui/PageTitle.tsx';
 import { SetupItemRow } from './SetupItemRow.tsx';
 import { SetupRing } from './SetupRing.tsx';
@@ -29,7 +30,7 @@ export function SetupCheck() {
 			<PageTitle icon="camera" subtitle="What this Mac needs before Flow Photographer can take screenshots.">
 				Setup check
 			</PageTitle>
-			<div className="flex items-center gap-4 rounded-[14px] border border-line bg-panel px-[18px] py-4">
+			<Card padding="snug" className="flex items-center gap-4">
 				<SetupRing ok={(items?.length ?? 0) - missing} total={items?.length ?? 0} />
 				<p className={`m-0 flex-1 text-base font-medium ${tone}`} aria-live="polite">
 					{lead}
@@ -37,12 +38,14 @@ export function SetupCheck() {
 				<Button variant="secondary" disabled={isFetching} onClick={() => void refetch()}>
 					Check again
 				</Button>
-			</div>
-			<ul className="m-0 grid list-none overflow-hidden rounded-[14px] border border-line bg-panel p-0">
-				{items?.map((item) => (
-					<SetupItemRow key={item.id} item={item} onInstalled={refetch} />
-				))}
-			</ul>
+			</Card>
+			<Card padding="none" className="overflow-hidden">
+				<ul className="m-0 grid list-none p-0">
+					{items?.map((item) => (
+						<SetupItemRow key={item.id} item={item} onInstalled={refetch} />
+					))}
+				</ul>
+			</Card>
 			<p className="m-0 text-center text-[13px] text-muted">
 				Everything stays on this Mac. Logins are never stored by the app.
 			</p>

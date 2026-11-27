@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Project } from '../../shared/types.ts';
+import { Caption } from '../ui/Caption.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import type { View } from './navigation.ts';
 import { ProjectNavItem } from './ProjectNavItem.tsx';
@@ -42,9 +43,7 @@ export function Sidebar({
 				/>
 			</label>
 			<div className="grid gap-1">
-				<h2 className="m-0 px-2.5 pb-1.5 text-[11px] leading-[14px] font-medium tracking-[0.6px] text-faint uppercase">
-					Projects
-				</h2>
+				<Caption className="px-2.5 pb-1.5">Projects</Caption>
 				<ul className="m-0 grid list-none gap-1 p-0">
 					{shown.map((project) => (
 						<ProjectNavItem

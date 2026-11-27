@@ -1,16 +1,21 @@
 import type { HTMLAttributes } from 'react';
 
-/** A panel on the page. A plain button directly inside it sits at its start instead of stretching. */
-export function Card(props: HTMLAttributes<HTMLElement>) {
+type Padding = 'none' | 'snug' | 'regular' | 'list';
+
+const paddings: Record<Padding, string> = {
+	none: '',
+	snug: 'px-[18px] py-4',
+	regular: 'px-5 pt-[18px] pb-5',
+	// A panel that ends in a table or a list, which have a little spacing of their own.
+	list: 'px-5 pt-[18px] pb-3.5',
+};
+
+/** A Studio panel: a rounded, outlined surface. The layout inside it (`grid gap-3`, `flex`, ...) is the caller's. */
+export function Card({ padding = 'regular', className, ...rest }: HTMLAttributes<HTMLElement> & { padding?: Padding }) {
 	return (
 		<section
-			className="grid max-w-[760px] gap-3 rounded-[14px] border border-line bg-panel p-5 [&>button]:justify-self-start"
-			{...props}
+			className={`rounded-[14px] border border-line bg-panel ${paddings[padding]} ${className ?? ''}`}
+			{...rest}
 		/>
 	);
-}
-
-/** The card's title row: the heading on the left, its actions on the right. */
-export function CardHead(props: HTMLAttributes<HTMLDivElement>) {
-	return <div className="flex items-center justify-between gap-3" {...props} />;
 }

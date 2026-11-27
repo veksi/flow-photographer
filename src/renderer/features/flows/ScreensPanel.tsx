@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { filterScreens, type KindFilter } from './filterScreens.ts';
@@ -61,10 +62,7 @@ export function ScreensPanel({
 	}
 
 	return (
-		<section
-			aria-labelledby={titleId}
-			className="grid gap-3 rounded-[14px] border border-line bg-panel px-5 pt-[18px] pb-3.5"
-		>
+		<Card aria-labelledby={titleId} padding="list" className="grid gap-3">
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<div className="flex items-baseline gap-2.5">
 					<h2 id={titleId} className="m-0 text-[17px] font-medium">
@@ -121,6 +119,6 @@ export function ScreensPanel({
 			{visible.size < rows.length && (
 				<span className="px-1.5 text-[13px] text-muted">{`Showing ${visible.size} of ${rows.length}`}</span>
 			)}
-		</section>
+		</Card>
 	);
 }

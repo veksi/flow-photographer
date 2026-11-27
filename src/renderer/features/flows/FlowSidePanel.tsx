@@ -1,9 +1,8 @@
 import type { Flow } from '../../../shared/types.ts';
 import { Button } from '../../ui/Button.tsx';
+import { Caption } from '../../ui/Caption.tsx';
+import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
-
-const card = 'grid gap-1.5 rounded-[14px] border border-line bg-panel px-[18px] py-4';
-const caption = 'm-0 text-[11px] leading-3.5 font-medium tracking-[0.6px] text-faint uppercase';
 
 /** How the flow came to be: found by a scan or added by the designer, and whether the designer changed it since. */
 const foundBy = (flow: Flow | undefined) =>
@@ -25,17 +24,17 @@ export function FlowSidePanel({
 }) {
 	return (
 		<aside aria-label="About this flow" className="grid max-w-[340px] flex-[1_1_280px] gap-3.5">
-			<section className={card}>
-				<h2 className={caption}>Found by</h2>
+			<Card padding="snug" className="grid gap-1.5">
+				<Caption>Found by</Caption>
 				<span className="font-medium">{foundBy(flow)}</span>
-			</section>
+			</Card>
 			{flow && (
-				<section className={card}>
-					<Button variant="danger" className="ml-0! justify-start" disabled={busy} onClick={onDelete}>
+				<Card padding="snug" className="grid justify-items-start">
+					<Button variant="danger" disabled={busy} onClick={onDelete}>
 						<Icon name="trash" size={15} />
 						Delete flow
 					</Button>
-				</section>
+				</Card>
 			)}
 		</aside>
 	);

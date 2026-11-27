@@ -1,5 +1,5 @@
 import type { Access, Flow } from '../../../shared/types.ts';
-import { Icon } from '../../ui/Icon.tsx';
+import { IconButton } from '../../ui/IconButton.tsx';
 import { Pill } from '../../ui/Pill.tsx';
 import { accessLabels } from './accessLabels.ts';
 import { screensSummary } from './screensSummary.ts';
@@ -12,9 +12,6 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
 	Access,
 	string
 >;
-
-const iconButton =
-	'grid size-8 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
 
 /**
  * One flow as a row of the flows table.
@@ -83,12 +80,8 @@ export function FlowItem({
 				)}
 			</div>
 			<div role="cell" className="flex justify-end gap-0.5">
-				<button type="button" aria-label="Edit flow" onClick={onEdit} className={iconButton}>
-					<Icon name="edit" size={15} />
-				</button>
-				<button type="button" aria-label="Delete flow" onClick={onDelete} className={iconButton}>
-					<Icon name="trash" size={15} />
-				</button>
+				<IconButton aria-label="Edit flow" icon="edit" iconSize={15} onClick={onEdit} />
+				<IconButton aria-label="Delete flow" icon="trash" iconSize={15} onClick={onDelete} />
 			</div>
 		</div>
 	);

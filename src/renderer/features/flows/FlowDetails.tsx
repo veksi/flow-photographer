@@ -1,4 +1,5 @@
 import type { Access } from '../../../shared/types.ts';
+import { Card } from '../../ui/Card.tsx';
 import { Field } from '../../ui/Field.tsx';
 import { PageTitle } from '../../ui/PageTitle.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
@@ -29,7 +30,7 @@ export function FlowDetails({
 	onAccess: (access: Access) => void;
 }) {
 	return (
-		<section className="grid gap-[18px] rounded-[14px] border border-line bg-panel px-[22px] pt-5 pb-[22px]">
+		<Card className="grid gap-[18px]">
 			<PageTitle>{title}</PageTitle>
 			<div className="grid grid-cols-2 gap-4">
 				<Field label="Name" htmlFor="flow-name" error={errors.name}>
@@ -54,6 +55,6 @@ export function FlowDetails({
 				</div>
 				{errors.access && <p className="m-0 text-xs text-bad-fg">{errors.access}</p>}
 			</div>
-		</section>
+		</Card>
 	);
 }
