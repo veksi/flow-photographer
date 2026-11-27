@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -302,4 +302,72 @@ test('entries that are not projects are left out and the file is backed up', asy
 	assert.equal(backups.length, 1);
 	assert.equal(await readFile(path.join(dataDir, String(backups[0])), 'utf8'), text);
 	assert.equal(await store.get('00000000-0000-4000-8000-000000000000'), null);
+});
+
+test('writeSession never leaves a session file for a project that is gone', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	await store.remove(shop.id);
+	await assert.rejects(
+		store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com'),
+		/No such project/
+	);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+});
+
+test('writeSession refuses a login that was started for another address', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://old.example.com' }));
+
+	saved(await store.save({ id: shop.id, name: 'Shop', testAddress: 'https://new.example.com' }));
+	await assert.rejects(
+		store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://old.example.com', 'https://old.example.com'),
+		/address changed/
+	);
+	await assert.rejects(stat(store.sessionPath(shop.id)));
+	assert.equal((await store.get(shop.id))?.session, null);
+
+	// The same host still saves, whatever the path.
+	const kept = await store.writeSession(
+		shop.id,
+		{ cookies: [], origins: [] },
+		'https://new.example.com',
+		'https://new.example.com/app'
+	);
+
+	assert.equal(kept.session?.origin, 'https://new.example.com');
+});
+
+test('clearSession leaves a session that replaced the one it was asked to clear', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const old = (await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com')).session;
+
+	assert.ok(old);
+	await new Promise((resolve) => setTimeout(resolve, 5));
+
+	const replaced = (await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com')).session;
+	const result = await store.clearSession(shop.id, old);
+
+	assert.deepEqual(result.session, replaced);
+	assert.ok((await stat(store.sessionPath(shop.id))).isFile());
+	assert.equal((await store.clearSession(shop.id, replaced ?? undefined)).session, null);
+});
+
+test('a damaged project list that cannot be backed up is reported and never overwritten', async (t) => {
+	const { store, dataDir } = await setup();
+	const file = path.join(dataDir, 'projects.json');
+
+	await writeFile(file, '{not json');
+	// A read-only folder: the file can be read, but not moved aside.
+	await chmod(dataDir, 0o500);
+	t.after(() => chmod(dataDir, 0o700));
+
+	const { projects, notice } = await store.list();
+
+	assert.deepEqual(projects, []);
+	assert.match(String(notice), /couldn't be backed up/i);
+	await assert.rejects(store.save({ name: 'Shop', testAddress: 'https://example.com' }), /couldn't be backed up/i);
+	assert.equal(await readFile(file, 'utf8'), '{not json');
 });

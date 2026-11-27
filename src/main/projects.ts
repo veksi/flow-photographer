@@ -94,6 +94,9 @@ function hasCredentials(url: string): boolean {
 	}
 }
 
+/** Whether two session records are the same saved login. */
+const sameSession = (a: Session, b: Session) => a.savedAt === b.savedAt && a.origin === b.origin;
+
 /**
  * Writes through a temporary file in the same folder, so a crash never leaves half a file.
  */
@@ -169,8 +172,16 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 
 			try {
 				await rename(projectsFile, backup);
-			} catch {
-				return [];
+			} catch (error) {
+				const { code } = error as NodeJS.ErrnoException;
+
+				// Another read moved it first.
+				if (code === 'ENOENT') return [];
+
+				// Without a backup the damaged file stays where it is, and nothing may overwrite it.
+				throw new Error(
+					`The project list is damaged and couldn't be backed up (${code ?? 'unknown error'}). Check ${projectsFile}.`
+				);
 			}
 			damagedNotice = `The project list was damaged, so it starts empty. The old file was kept as ${backup}.`;
 
@@ -323,9 +334,22 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 			});
 		},
 
-		/** @param state Playwright's storageState. */
-		writeSession(id: string, state: StorageState, origin: string): Promise<Project> {
+		/**
+		 * Saves a login. Refused when the project is gone, or when its address moved to another host
+		 * since the login started: a session file must never outlive or mismatch its project.
+		 *
+		 * @param state Playwright's storageState.
+		 * @param startedFor The test address the login window was opened for.
+		 */
+		writeSession(id: string, state: StorageState, origin: string, startedFor?: string): Promise<Project> {
 			return exclusive(async () => {
+				const current = (await readProjects()).find((project) => project.id === id);
+
+				if (!current) throw new Error('No such project.');
+				if (startedFor !== undefined && hostKey(startedFor) !== hostKey(current.testAddress)) {
+					throw new Error("The project's address changed during the login. Log in again.");
+				}
+
 				const file = sessionPath(id);
 
 				await mkdir(sessionsDir, { recursive: true, mode: 0o700 });
@@ -346,7 +370,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 			return exclusive(async () => {
 				const current = (await readProjects()).find((project) => project.id === id)?.session;
 
-				if (current?.savedAt !== checked.savedAt || current.origin !== checked.origin) return null;
+				if (!current || !sameSession(current, checked)) return null;
 				await writeAtomic(sessionPath(id), JSON.stringify(state), 0o600);
 
 				return update(id, (project) => ({
@@ -356,8 +380,15 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 			});
 		},
 
-		clearSession(id: string): Promise<Project> {
+		/**
+		 * Logs the project out. With `checked`, only while that session is still the current one: a
+		 * login saved meanwhile is kept.
+		 */
+		clearSession(id: string, checked?: Session): Promise<Project> {
 			return exclusive(async () => {
+				const current = checked && (await readProjects()).find((project) => project.id === id);
+
+				if (current?.session && checked && !sameSession(current.session, checked)) return current;
 				await deleteSessionFile(id);
 
 				return update(id, (project) => ({ ...project, session: null }));
