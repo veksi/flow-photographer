@@ -14,41 +14,50 @@ function describeUpdate(status: UpdateStatusValue) {
 	return status.message ?? 'Could not check for updates';
 }
 
-/** The sidebar's update line after the version: whether a newer version exists, and the button to install it. */
-export function UpdateStatus({ version }: { version?: string }) {
+/**
+ * The update line's text, whether "Update and restart" shows, and the update itself. What the last update attempt said
+ * comes first; otherwise it is the latest check.
+ */
+function useUpdate(): { label: string; canUpdate: boolean; updating: boolean; update: () => void } {
 	const bridge = useBridge();
 	const status = useUpdateStatus();
 	// On success the app restarts, so only a failure comes back here.
 	const apply = useMutation({ mutationFn: () => bridge.applyUpdate() });
-	const { reset, isPending } = apply;
+	const { reset, isPending: updating } = apply;
 	const applying = useRef(false);
 
 	useEffect(() => {
-		applying.current = isPending;
+		applying.current = updating;
 	});
 	// A later check says more than an earlier failure: the failure message goes when new status arrives (not while applying).
 	useEffect(() => {
 		if (!applying.current) reset();
 	}, [status.dataUpdatedAt, reset]);
 
-	let label = 'Checking for updates…';
-	let canUpdate = false;
+	const update = () => apply.mutate();
 
-	if (apply.isPending) {
-		label = 'Updating…';
-		canUpdate = true;
-	} else if (apply.data) {
-		label = apply.data.ok ? 'Up to date' : (apply.data.message ?? 'The update failed.');
-		canUpdate = !apply.data.ok;
-	} else if (apply.isError) {
-		label = 'The update failed.';
-		canUpdate = true;
-	} else if (status.data) {
-		label = describeUpdate(status.data);
-		canUpdate = status.data.state === 'available';
-	} else if (status.isError) {
-		label = 'Could not check for updates';
+	if (updating) return { label: 'Updating…', canUpdate: true, updating, update };
+	if (apply.data) {
+		const { ok, message } = apply.data;
+
+		return { label: ok ? 'Up to date' : (message ?? 'The update failed.'), canUpdate: !ok, updating, update };
 	}
+	if (apply.isError) return { label: 'The update failed.', canUpdate: true, updating, update };
+	if (status.data) {
+		return { label: describeUpdate(status.data), canUpdate: status.data.state === 'available', updating, update };
+	}
+
+	return {
+		label: status.isError ? 'Could not check for updates' : 'Checking for updates…',
+		canUpdate: false,
+		updating,
+		update,
+	};
+}
+
+/** The sidebar's update line after the version: whether a newer version exists, and the button to install it. */
+export function UpdateStatus({ version }: { version?: string }) {
+	const { label, canUpdate, updating, update } = useUpdate();
 
 	return (
 		<div className="flex flex-col items-start gap-2" aria-live="polite">
@@ -57,7 +66,7 @@ export function UpdateStatus({ version }: { version?: string }) {
 				<span>{label}</span>
 			</span>
 			{canUpdate && (
-				<Button size="small" disabled={apply.isPending} onClick={() => apply.mutate()}>
+				<Button size="small" disabled={updating} onClick={update}>
 					Update and restart
 				</Button>
 			)}

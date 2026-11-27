@@ -3,7 +3,7 @@ import type { LoginStatus } from '../../lib/loginStatus.ts';
 import { timeAgo } from '../../lib/text.ts';
 import type { PillTone } from '../../ui/Pill.tsx';
 
-export type LineTone = '' | 'ok' | 'bad';
+export type LineTone = 'ok' | 'bad';
 
 export type LoginView = {
 	text: string;
@@ -15,7 +15,7 @@ export type LoginView = {
 const messageOf = (status: LoginStatus) => ('message' in status ? status.message : undefined);
 
 /** What the environment card says for a status: the line, its colour, an optional detail and which buttons go with it. */
-export function describe(status: LoginStatus | undefined, project: Project): LoginView {
+export function describeLogin(status: LoginStatus | undefined, project: Project): LoginView {
 	const state = status?.state ?? 'checking';
 
 	if (!status || state === 'checking') return { text: 'Checking the saved login…', buttons: [] };

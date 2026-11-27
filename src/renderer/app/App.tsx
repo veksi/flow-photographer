@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { FlowEditorPage } from '../features/flows/FlowEditorPage.tsx';
-import { FlowsCard } from '../features/flows/FlowsCard.tsx';
 import { ProjectForm } from '../features/projects/ProjectForm.tsx';
 import { ProjectPage } from '../features/projects/ProjectPage.tsx';
 import { SetupCheck } from '../features/setup/SetupCheck.tsx';
@@ -35,12 +34,7 @@ export function App() {
 							key={currentProject.id}
 							project={currentProject}
 							onEdit={() => setView({ kind: 'form', id: currentProject.id })}
-							flowsSlot={
-								<FlowsCard
-									project={currentProject}
-									onEditFlow={(flowId) => setView({ kind: 'flow', id: currentProject.id, flowId })}
-								/>
-							}
+							onEditFlow={(flowId) => setView({ kind: 'flow', id: currentProject.id, flowId })}
 						/>
 					)}
 					{view.kind === 'form' && (

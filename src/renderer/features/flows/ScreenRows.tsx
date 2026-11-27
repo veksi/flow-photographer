@@ -1,5 +1,5 @@
-import { Icon } from '../../ui/Icon.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
+import type { ScreenKind } from '../../../shared/types.ts';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
@@ -9,19 +9,18 @@ export interface ScreenRow {
 	key: string;
 	id?: string;
 	name: string;
-	kind: 'page' | 'state';
+	kind: ScreenKind;
 	/** The last scan did not find this screen. */
 	missing?: boolean;
 }
 
-const kindOptions = [
+const kindOptions: { value: ScreenKind; label: string }[] = [
 	{ value: 'page', label: 'Page' },
 	{ value: 'state', label: 'State' },
-] as const;
+];
 
 /**
- * The editor's screens in order: a drag handle (decoration), the number, a name, page or state, and move up, move down
- * and remove. Only the rows in `visible` are shown, but they keep their number and move among the visible rows.
+ * The editor's screens in order: the number, a name, page or state, and move up, move down and remove. Only the rows in `visible` are shown, but they keep their number and move among the visible rows.
  */
 export function ScreenRows({
 	rows,
@@ -60,9 +59,6 @@ export function ScreenRows({
 						key={row.key}
 						className={`flex items-center gap-3 rounded-[10px] border-t border-row-line px-1.5 py-2 first:border-t-transparent ${invalid.has(row.key) ? 'bg-bad-bg/35' : ''}`}
 					>
-						<span aria-hidden="true" className="grid w-[18px] place-items-center text-faint">
-							<Icon name="drag" />
-						</span>
 						<span className="w-[26px] text-xs text-faint tabular-nums">{index + 1}</span>
 						<span
 							aria-hidden="true"
@@ -95,7 +91,7 @@ export function ScreenRows({
 						<Segmented
 							label="Page or state"
 							size="small"
-							options={[...kindOptions]}
+							options={kindOptions}
 							value={row.kind}
 							onChange={(kind) => onChange(row.key, { kind })}
 						/>

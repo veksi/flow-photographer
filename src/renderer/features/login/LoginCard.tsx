@@ -7,10 +7,10 @@ import { keys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Pill } from '../../ui/Pill.tsx';
-import { describe, loginPill, type LineTone } from './describeLogin.ts';
-import { useLoginStatus } from './loginStatus.ts';
+import { describeLogin, loginPill, type LineTone } from './describeLogin.ts';
+import { useLoginStatus } from './useLoginStatus.ts';
 
-const toneClass: Record<LineTone, string> = { '': '', ok: 'text-ok-fg', bad: 'text-bad-fg' };
+const toneClass: Record<LineTone, string> = { ok: 'text-ok-fg', bad: 'text-bad-fg' };
 
 /** The environment card: the test address, whether the saved login works, and how to log in, check again or log out. */
 export function LoginCard({ project }: { project: Project }) {
@@ -18,7 +18,7 @@ export function LoginCard({ project }: { project: Project }) {
 	const client = useQueryClient();
 	const { id } = project;
 	const status = useLoginStatus(id);
-	const view = describe(status, project);
+	const view = describeLogin(status, project);
 	const pill = loginPill(status);
 
 	async function logIn() {
@@ -82,7 +82,7 @@ export function LoginCard({ project }: { project: Project }) {
 					</span>
 				</div>
 				<span className="text-muted wrap-anywhere">{project.testAddress}</span>
-				<p className={`m-0 ${toneClass[view.tone ?? '']}`} aria-live="polite">
+				<p className={`m-0 ${view.tone ? toneClass[view.tone] : ''}`} aria-live="polite">
 					{view.text}
 				</p>
 				{view.detail && <p className="m-0 text-muted">{view.detail}</p>}

@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { Project } from '../../shared/types.ts';
-import { useLoginStatus } from '../features/login/loginStatus.ts';
+import { useLoginStatus } from '../features/login/useLoginStatus.ts';
 import { StatusDot } from '../features/login/StatusDot.tsx';
 import { folderName } from '../lib/text.ts';
 import { NavButton } from './NavButton.tsx';

@@ -6,7 +6,7 @@ import { ProjectPage } from './ProjectPage.tsx';
 
 describe('ProjectPage', () => {
 	test('shows the name, the app repo and the other settings in one line', () => {
-		renderWithApp(<ProjectPage project={projectFixture({ name: 'Alpha' })} onEdit={() => {}} />);
+		renderWithApp(<ProjectPage project={projectFixture({ name: 'Alpha' })} onEdit={() => {}} onEditFlow={() => {}} />);
 
 		expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
 		expect(screen.getByText('No app repo')).toBeInTheDocument();
@@ -24,6 +24,7 @@ describe('ProjectPage', () => {
 					e2eRepo: '/tmp/e2e',
 				})}
 				onEdit={() => {}}
+				onEditFlow={() => {}}
 			/>
 		);
 
@@ -35,7 +36,7 @@ describe('ProjectPage', () => {
 
 	test('Edit project calls onEdit', async () => {
 		const onEdit = vi.fn();
-		const { user } = renderWithApp(<ProjectPage project={projectFixture()} onEdit={onEdit} />);
+		const { user } = renderWithApp(<ProjectPage project={projectFixture()} onEdit={onEdit} onEditFlow={() => {}} />);
 
 		await user.click(screen.getByRole('button', { name: 'Edit project' }));
 
@@ -43,17 +44,21 @@ describe('ProjectPage', () => {
 	});
 
 	test('the scan button needs the app repo, and says "Scan project" before the first scan', async () => {
-		const { rerender } = renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} />);
+		const { rerender } = renderWithApp(
+			<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />
+		);
 
 		expect(await screen.findByRole('button', { name: 'Scan project' })).toBeDisabled();
 
-		rerender(<ProjectPage project={projectFixture({ appRepo: '/tmp/repo' })} onEdit={() => {}} />);
+		rerender(
+			<ProjectPage project={projectFixture({ appRepo: '/tmp/repo' })} onEdit={() => {}} onEditFlow={() => {}} />
+		);
 
 		expect(screen.getByRole('button', { name: 'Scan project' })).toBeEnabled();
 	});
 
-	test('shows the environment card and then the flows slot', async () => {
-		renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} flowsSlot={<p>Flows go here</p>} />);
+	test('shows the environment card and then the flows', async () => {
+		renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />);
 
 		expect(await screen.findAllByText('Not logged in')).toHaveLength(2);
 
@@ -62,6 +67,9 @@ describe('ProjectPage', () => {
 		expect(card).not.toBeNull();
 		expect(within(card as HTMLElement).getByText('https://alpha.example.com')).toBeInTheDocument();
 		expect(within(card as HTMLElement).getByRole('button', { name: 'Log in' })).toBeInTheDocument();
-		expect(screen.getByText('Flows go here')).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 2, name: 'Flows' })).toBeInTheDocument();
+		expect(card?.compareDocumentPosition(screen.getByRole('heading', { name: 'Flows' }))).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING
+		);
 	});
 });

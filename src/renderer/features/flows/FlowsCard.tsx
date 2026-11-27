@@ -1,12 +1,16 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import type { Flow, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { keys } from '../../lib/queries.ts';
 import { Caption } from '../../ui/Caption.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
-import { confirmDeleteFlow, editsWithout } from './deleteFlow.ts';
+import { Notice } from '../../ui/Notice.tsx';
 import { FlowItem, flowColumns } from './FlowItem.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
+import { useDeleteFlow } from './useDeleteFlow.ts';
 import { useFlowScan } from './useFlowScan.ts';
 
 const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
@@ -43,13 +47,17 @@ function Legend() {
  */
 export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlow: (flowId: string | null) => void }) {
 	const bridge = useBridge();
-	const { list, scan, save } = useFlowScan(project);
+	const client = useQueryClient();
+	const { list, loadError, scan } = useFlowScan(project);
+	const [deleteError, setDeleteError] = useState('');
+	const { deleteFlow } = useDeleteFlow(project.id, {
+		onDeleted: (saved) => {
+			client.setQueryData(keys.flows(project.id), saved);
+			setDeleteError('');
+		},
+		onFailed: setDeleteError,
+	});
 	const largest = list ? Math.max(0, ...list.flows.map((flow) => flow.screens.length)) : 0;
-
-	function remove(flow: Flow) {
-		if (!list || !confirmDeleteFlow(flow)) return;
-		void save(editsWithout(list.flows, flow));
-	}
 
 	return (
 		<Card aria-labelledby="flows-title" padding="list" className="grid gap-3">
@@ -66,7 +74,10 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 					Add flow
 				</Button>
 			</div>
-			{!list ? (
+			{deleteError && <Notice>{deleteError}</Notice>}
+			{loadError ? (
+				<Notice>{loadError}</Notice>
+			) : !list ? (
 				<p className="m-0 text-muted">Loading flows…</p>
 			) : !list.flows.length ? (
 				<p className="m-0 text-muted">
@@ -92,7 +103,7 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 									flow={flow}
 									max={largest}
 									onEdit={() => onEditFlow(flow.id)}
-									onDelete={() => remove(flow)}
+									onDelete={() => void deleteFlow(list.flows, flow)}
 								/>
 							))}
 						</div>

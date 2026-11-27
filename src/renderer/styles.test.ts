@@ -4,19 +4,13 @@ import { describe, expect, test } from 'vitest';
 // `pnpm test` runs from the repo root.
 const css = readFileSync('src/renderer/styles.css', 'utf8');
 
-/** The `--c-*` declarations of the block that starts with `opener`. */
-function tokens(opener: string): Record<string, string> {
-	const start = css.indexOf(opener);
-	const end = css.indexOf('}', start);
+/** Every `--c-*` token with its light and dark colour, from `light-dark(<light>, <dark>)`. */
+const tokens = [...css.matchAll(/(--c-[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => {
+	const pair = /^light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)$/.exec(value as string);
 
-	expect(start, `${opener} is in styles.css`).toBeGreaterThanOrEqual(0);
-
-	return Object.fromEntries([...css.slice(start, end).matchAll(/(--c-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
-}
-
-const dark = tokens(":root,\n:root[data-theme='dark'] {");
-const light = tokens(":root[data-theme='light'] {");
-const osLight = tokens(':root:not([data-theme]) {');
+	return { name: name as string, value: value as string, light: pair?.[1], dark: pair?.[2] };
+});
+const token = (name: string) => tokens.find((entry) => entry.name === name) as { light: string; dark: string };
 
 /** WCAG contrast ratio of two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -35,23 +29,36 @@ function contrast(a: string, b: string): number {
 }
 
 describe('theme tokens', () => {
-	test('the dark and light palettes define the same tokens', () => {
-		expect(Object.keys(light).sort()).toEqual(Object.keys(dark).sort());
+	test('every token is written once, with its light and its dark value side by side', () => {
+		expect(tokens.length).toBeGreaterThan(40);
+		expect(new Set(tokens.map((entry) => entry.name)).size).toBe(tokens.length);
+
+		// The one token that is not a single colour: the switch's shadow, which only shows in light.
+		const shadow = tokens.filter((entry) => !entry.light);
+
+		expect(shadow.map((entry) => entry.name)).toEqual(['--c-seg-shadow']);
+		expect(shadow[0]?.value).toContain('light-dark(');
 	});
 
-	test('before data-theme is set, a Mac in light mode gets the light palette', () => {
-		expect(osLight).toEqual(light);
+	test('the page follows the Mac until a theme is chosen, then the choice', () => {
+		expect(css).toMatch(/:root \{\n\tcolor-scheme: light dark;/);
+		expect(css).toMatch(/:root\[data-theme='dark'\] \{\n\tcolor-scheme: dark;\n\}/);
+		expect(css).toMatch(/:root\[data-theme='light'\] \{\n\tcolor-scheme: light;\n\}/);
+	});
+
+	test('every token is a Tailwind colour or shadow', () => {
+		for (const { name } of tokens) expect(css, name).toContain(`var(${name})`);
 	});
 
 	test('the neutral focus colour reaches 3:1 on the panel and the input in both themes', () => {
-		for (const palette of [dark, light]) {
-			expect(contrast(palette['--c-focus'] as string, palette['--c-panel'] as string)).toBeGreaterThanOrEqual(3);
-			expect(contrast(palette['--c-focus'] as string, palette['--c-input'] as string)).toBeGreaterThanOrEqual(3);
+		for (const theme of ['light', 'dark'] as const) {
+			expect(contrast(token('--c-focus')[theme], token('--c-panel')[theme])).toBeGreaterThanOrEqual(3);
+			expect(contrast(token('--c-focus')[theme], token('--c-input')[theme])).toBeGreaterThanOrEqual(3);
 		}
 	});
 
 	test('the focus colour is not the red of errors', () => {
-		expect(dark['--c-focus']).not.toBe(dark['--c-accent']);
-		expect(light['--c-focus']).not.toBe(light['--c-accent']);
+		expect(token('--c-focus').dark).not.toBe(token('--c-accent').dark);
+		expect(token('--c-focus').light).not.toBe(token('--c-accent').light);
 	});
 });

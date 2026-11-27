@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import type { Access, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { errorText } from '../../lib/text.ts';
-import { confirmDeleteFlow, editsWithout } from './deleteFlow.ts';
 import { EditorBar } from './EditorBar.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
 import { FlowDetails } from './FlowDetails.tsx';
@@ -10,6 +9,7 @@ import { FlowSidePanel } from './FlowSidePanel.tsx';
 import { mergeEdit } from './mergeEdit.ts';
 import { ScreensPanel } from './ScreensPanel.tsx';
 import { toEdits } from './toEdits.ts';
+import { useDeleteFlow } from './useDeleteFlow.ts';
 import { useScreenRows } from './useScreenRows.ts';
 
 /**
@@ -44,30 +44,15 @@ export function FlowEditor({
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
+	const { deleteFlow, deleting } = useDeleteFlow(project.id, { onDeleted: onSaved, onFailed: setFormError });
+	const busy = saving || deleting;
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
 	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind])]);
 	const [opened] = useState(form);
 
-	/** Sends `edits`, then hands over the saved list; or shows what went wrong. `shown` maps refused fields and rows. */
-	async function send(edits: FlowEdit[], shown?: (errors: Record<string, string>) => string) {
-		setSaving(true);
-		setErrors({});
-		setInvalid(new Set());
-		setFormError('');
-
-		try {
-			const result = await bridge.saveFlows(project.id, edits);
-
-			if (result.ok) return onSaved(result.list);
-			setFormError(shown ? shown(result.errors) : (Object.values(result.errors)[0] ?? "The flows couldn't be saved."));
-		} catch (error) {
-			setFormError(errorText(error));
-		}
-		setSaving(false);
-	}
-
-	function save(event: FormEvent) {
+	/** Saves the whole list with this flow in it, then hands over the saved list; or shows what was refused. */
+	async function save(event: FormEvent) {
 		event.preventDefault();
 
 		const edited: FlowEdit = {
@@ -79,28 +64,35 @@ export function FlowEditor({
 		};
 		const { edits, index } = mergeEdit(toEdits(list.flows), existing?.id, edited);
 
-		// Errors are keyed by position in the whole list; show this flow's.
-		void send(edits, (refused) => {
-			const shown = editErrors(refused, index, rows.length);
+		setSaving(true);
+		setErrors({});
+		setInvalid(new Set());
+		setFormError('');
+
+		try {
+			const result = await bridge.saveFlows(project.id, edits);
+
+			if (result.ok) return onSaved(result.list);
+
+			// Errors are keyed by position in the whole list; show this flow's.
+			const shown = editErrors(result.errors, index, rows.length);
 
 			setErrors(shown.fields);
 			setInvalid(new Set([...shown.badRows].map((row) => rows[row]?.key).filter((key) => key !== undefined)));
-
-			return shown.formError;
-		});
-	}
-
-	function deleteFlow() {
-		if (existing && confirmDeleteFlow(existing)) void send(editsWithout(list.flows, existing));
+			setFormError(shown.formError);
+		} catch (error) {
+			setFormError(errorText(error));
+		}
+		setSaving(false);
 	}
 
 	return (
-		<form className="grid gap-5" onSubmit={save}>
+		<form className="grid gap-5" onSubmit={(event) => void save(event)}>
 			<EditorBar
 				project={project.name}
 				flow={existing?.name ?? 'New flow'}
 				changed={form !== opened}
-				saving={saving}
+				saving={busy}
 				onCancel={onCancel}
 			/>
 			<div className="flex flex-wrap items-start gap-7">
@@ -126,7 +118,7 @@ export function FlowEditor({
 						onRemove={remove}
 					/>
 				</div>
-				<FlowSidePanel flow={existing} busy={saving} onDelete={deleteFlow} />
+				<FlowSidePanel flow={existing} busy={busy} onDelete={() => existing && void deleteFlow(list.flows, existing)} />
 			</div>
 		</form>
 	);

@@ -194,7 +194,7 @@ describe('FlowsCard', () => {
 		expect(rowOf('Flow b').queryByText('Not found in last scan')).not.toBeInTheDocument();
 	});
 
-	test('shows the load failure as the scan status', async () => {
+	test('says why the flows could not be loaded, instead of "Loading flows…"', async () => {
 		renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
 				getFlows: vi.fn(async () => {
@@ -203,7 +203,8 @@ describe('FlowsCard', () => {
 			}),
 		});
 
-		expect(await screen.findByText("Couldn't load the flows: Disk is gone")).toBeInTheDocument();
+		expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load the flows: Disk is gone");
+		expect(screen.queryByText('Loading flows…')).not.toBeInTheDocument();
 	});
 
 	test('Delete flow asks first and then saves the list without it', async () => {
@@ -248,7 +249,7 @@ describe('FlowsCard', () => {
 		expect(bridge.saveFlows).not.toHaveBeenCalled();
 	});
 
-	test('shows the first error of a failed save as the scan status', async () => {
+	test('a refused delete says why in the panel, and leaves the scan status alone', async () => {
 		const { user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
 				getFlows: vi.fn(async () => listOf(flowFixture('a'))),
@@ -263,7 +264,36 @@ describe('FlowsCard', () => {
 		await screen.findByText('Flow a');
 		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
 
-		expect(await screen.findByText('Give the flow a name.')).toBeInTheDocument();
+		expect(await screen.findByRole('status')).toHaveTextContent('Give the flow a name.');
+		expect(screen.getByText(/^Scanned .* ago\.$/)).toBeInTheDocument();
+		expect(screen.getByText('Flow a')).toBeInTheDocument();
+	});
+
+	test('a delete that fails says the flow could not be deleted, never that a scan failed', async () => {
+		const saveFlows = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Disk full'))
+			.mockResolvedValueOnce({ ok: false as const, errors: {} })
+			.mockResolvedValueOnce({ ok: true as const, list: listOf() });
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))), saveFlows }),
+		});
+
+		vi.stubGlobal(
+			'confirm',
+			vi.fn(() => true)
+		);
+		await screen.findByText('Flow a');
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
+		expect(await screen.findByRole('status')).toHaveTextContent("Couldn't delete the flow: Disk full");
+
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
+		expect(await screen.findByText("The flow couldn't be deleted.")).toBeInTheDocument();
+		expect(screen.queryByText(/scan failed/i)).not.toBeInTheDocument();
+
+		// A delete that works clears the message.
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
+		await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
 	});
 
 	test('Add flow, a flow name and Edit flow open the editor', async () => {

@@ -440,6 +440,32 @@ describe('FlowEditor', () => {
 		vi.unstubAllGlobals();
 	});
 
+	test('Delete flow is disabled while the delete is being saved, and says when it throws', async () => {
+		let fail: (error: Error) => void = () => undefined;
+		const saveFlows = vi.fn(
+			() =>
+				new Promise<never>((_resolve, reject) => {
+					fail = reject;
+				})
+		);
+		const { user } = renderWithApp(
+			<FlowEditor project={project} list={listOf(flowFixture('a', []))} flowId="a" {...handlers()} />,
+			{ bridge: fakeBridge({ saveFlows }) }
+		);
+
+		vi.stubGlobal(
+			'confirm',
+			vi.fn(() => true)
+		);
+		await user.click(screen.getByRole('button', { name: 'Delete flow' }));
+		expect(screen.getByRole('button', { name: 'Delete flow' })).toBeDisabled();
+
+		await act(async () => fail(new Error('Disk full')));
+		expect(await screen.findByText("Couldn't delete the flow: Disk full")).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Delete flow' })).toBeEnabled();
+		vi.unstubAllGlobals();
+	});
+
 	test('keeps the typed values when an event arrives', async () => {
 		const { bridge, user } = renderWithApp(
 			<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />

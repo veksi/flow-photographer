@@ -38,7 +38,6 @@ export function FolderField({
 						value={value}
 						placeholder={placeholder}
 						readOnly
-						onChange={(event) => onChange(event.target.value)}
 						{...fieldAria(id, { hint, error })}
 					/>
 				</div>
