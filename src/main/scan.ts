@@ -1,5 +1,5 @@
 import { accessValues, screenKinds } from '../shared/types.ts';
-import type { Access, FlowList, Project, ScanEvent } from '../shared/types.ts';
+import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/types.ts';
 import type { FlowStore } from './flows.ts';
 import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
@@ -7,6 +7,7 @@ import type { Prober, ProbeResult } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { run } from './run.ts';
+import { detectStacks } from './stack.ts';
 
 /**
  * "Scan project": Claude reads the app repo once and suggests its flows and screens, then the app
@@ -57,7 +58,18 @@ const schema = {
 	required: ['flows'],
 };
 
-function prompt(list: FlowList): string {
+/** Where each stack keeps its routes and guards, so Claude knows where to look. */
+const stackHints: Record<Stack, string> = {
+	next: 'This project uses Next. Routes are the folders and files under `app/` and `pages/`; `middleware.ts` holds the guards.',
+	nuxt: 'This project uses Nuxt. Routes are the files under `pages/`; guards are in `middleware/` and `definePageMeta`.',
+	react:
+		'This project uses React. Routes are in the `react-router` route config (`createBrowserRouter`, `<Route>`); guards are wrapper components.',
+	angular:
+		'This project uses Angular. Routes are `Routes` arrays (`RouterModule.forRoot` and `forChild`, `provideRouter`), with `canActivate` guards and lazy `loadChildren`.',
+	vue: 'This project uses Vue. Routes are the `vue-router` `routes` array; guards are `beforeEach` hooks.',
+};
+
+function prompt(list: FlowList, stacks: Stack[]): string {
 	const existing = list.flows.map((flow) => ({
 		id: flow.id,
 		name: flow.name,
@@ -74,7 +86,7 @@ Read the code (routes, pages, navigation, route guards) and return the app's use
 - access: "logged-in" when the start page is behind the login (a route guard, auth middleware, a protected layout), "logged-out" when it is public, "unknown" when you can't tell.
 - screens: in the order a user sees them. Include each page, and the states worth a screenshot: an empty list, a validation error, an open modal, a filled-in form, a success message. Give each an id (reuse existing ones), a name a designer would recognise, and kind "page" or "state".
 
-Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxFlows} flows and ${maxScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.
+Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxFlows} flows and ${maxScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.${stacks.map((stack) => `\n\n${stackHints[stack]}`).join('')}
 
 Existing list (JSON):
 ${JSON.stringify(existing)}
@@ -85,14 +97,14 @@ Flow ids the designer deleted, which you must not return: ${JSON.stringify(list.
 /**
  * The `claude` arguments for a scan.
  *
- * `list` is the current list, so Claude can reuse its ids.
+ * `list` is the current list, so Claude can reuse its ids. `stacks` tell it where the routes live.
  */
-export function scanArgs(list: FlowList): string[] {
+export function scanArgs(list: FlowList, stacks: Stack[]): string[] {
 	const deny = deniedFiles.flatMap((pattern) => [`Read(${pattern})`, `Grep(${pattern})`, `Glob(${pattern})`]);
 
 	return [
 		'-p',
-		prompt(list),
+		prompt(list, stacks),
 		'--output-format',
 		'json',
 		'--json-schema',
@@ -152,12 +164,14 @@ export function createScanManager({
 	emit,
 	runClaude = (args, options) => run('claude', args, { ...options, timeoutMs: scanTimeoutMs }),
 	createProber: openProber = createProber,
+	detect = detectStacks,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
 	emit: (event: ScanEvent) => void;
 	runClaude?: (args: string[], options: { cwd: string; signal: AbortSignal }) => Promise<RunResult>;
 	createProber?: () => Prober;
+	detect?: (appRepo: string) => Promise<Stack[]>;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -213,6 +227,14 @@ export function createScanManager({
 				return emit({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
 			}
 
+			emit({ projectId, state: 'detecting', message: 'Checking the stack…' });
+
+			// A failed check means no stack: the scan still works without the hints.
+			const stacks = await detect(project.appRepo).catch((): Stack[] => []);
+
+			await projects.setStacks(projectId, stacks);
+			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+
 			const before = await flows.get(projectId);
 
 			// Cancelled while the project was being read.
@@ -220,7 +242,7 @@ export function createScanManager({
 
 			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			const result = await runClaude(scanArgs(before), { cwd: project.appRepo, signal });
+			const result = await runClaude(scanArgs(before, stacks), { cwd: project.appRepo, signal });
 
 			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
 

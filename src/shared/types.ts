@@ -123,7 +123,7 @@ export interface LoginEvent {
 
 export interface ScanEvent {
 	projectId: string;
-	state: 'scanning' | 'checking' | 'done' | 'failed' | 'cancelled';
+	state: 'detecting' | 'scanning' | 'checking' | 'done' | 'failed' | 'cancelled';
 	message?: string;
 }
 
