@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
 import type { ProjectInput, ScannedFlow } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
-import { ensureBuilt } from './build-check.ts';
+import { buildingPage, ensureBuilt } from './build-check.ts';
 import { createFlowStore } from './flows.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
@@ -219,12 +219,27 @@ async function head() {
 	return result.ok && result.stdout !== '' ? result.stdout : null;
 }
 
-async function start() {
+let buildWindow: BrowserWindow | null = null;
+
+/** Shows a page in the small build window, opening a new one if the designer closed the last. */
+function showInBuildWindow(html: string) {
+	if (!buildWindow || buildWindow.isDestroyed()) {
+		const window = createBuildWindow();
+
+		window.once('closed', () => {
+			if (buildWindow === window) buildWindow = null;
+		});
+		buildWindow = window;
+	}
+
+	// A load replaced by a newer one rejects; nothing to do about that.
+	buildWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+}
+
+async function launch() {
 	await app.whenReady();
 	// Before anything runs a command: Finder and the Dock start apps with a minimal PATH.
 	await loadShellPath();
-
-	let buildWindow = null as BrowserWindow | null;
 
 	// In dev (`FLOW_DEV_URL`) the window comes from the Vite dev server, so there is nothing to build.
 	if (!process.env.FLOW_DEV_URL) {
@@ -232,10 +247,7 @@ async function start() {
 			appRoot,
 			head,
 			build: () => run('pnpm', ['build'], { cwd: appRoot, timeoutMs: 300_000 }),
-			show: (html) => {
-				buildWindow ??= createBuildWindow();
-				void buildWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-			},
+			show: showInBuildWindow,
 		});
 
 		// A failed build leaves the error on screen and the app window unopened.
@@ -245,7 +257,17 @@ async function start() {
 	windowsAllowed = true;
 	registerProjectHandlers();
 	createWindow();
-	buildWindow?.close();
+	if (buildWindow && !buildWindow.isDestroyed()) buildWindow.close();
+}
+
+async function start() {
+	try {
+		await launch();
+	} catch (error) {
+		// Anything that goes wrong before the app window opens is shown, not lost.
+		windowsAllowed = false;
+		showInBuildWindow(buildingPage(error instanceof Error ? error.message : String(error), true));
+	}
 }
 
 // Not awaited: Electron fires `ready` only after this module has finished loading, so a
