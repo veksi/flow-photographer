@@ -68,25 +68,30 @@ export function ScreenRows({
 							aria-hidden="true"
 							className={`size-2 flex-none ${row.kind === 'state' ? 'rounded-[2px] bg-state-bar' : 'rounded-full bg-page-bar'}`}
 						/>
-						<TextInput
-							ref={(input) => {
-								if (input && focusKey.current === row.key) {
-									focusKey.current = null;
-									input.focus();
-								}
-							}}
-							value={row.name}
-							placeholder="Screen name"
-							aria-label="Screen name"
-							aria-invalid={invalid.has(row.key) || undefined}
-							onChange={(event) => onChange(row.key, { name: event.target.value })}
-							variant="inline"
-						/>
-						{row.missing && (
-							<Pill tone="warn" dot>
-								Not found in last scan
-							</Pill>
-						)}
+						<div className="grid min-w-0 flex-1 justify-items-start gap-0.5">
+							<TextInput
+								ref={(input) => {
+									if (input && focusKey.current === row.key) {
+										focusKey.current = null;
+										input.focus();
+									}
+								}}
+								value={row.name}
+								placeholder="Screen name"
+								aria-label="Screen name"
+								aria-invalid={invalid.has(row.key) || undefined}
+								onChange={(event) => onChange(row.key, { name: event.target.value })}
+								variant="inline"
+								className="w-full"
+							/>
+							{row.missing && (
+								<span className="ml-2.5">
+									<Pill tone="warn" dot>
+										Not found in last scan
+									</Pill>
+								</span>
+							)}
+						</div>
 						<Segmented
 							label="Page or state"
 							size="small"
