@@ -7,7 +7,7 @@ import { flowStatus } from './flowStatus.ts';
 import { screensSummary } from './screensSummary.ts';
 
 /** The columns of the flows table: Flow, Starts, Screens, Status and the actions. */
-export const flowColumns = 'grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,2.6fr)_minmax(0,2fr)_104px] gap-4';
+export const flowColumns = 'grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,2.6fr)_minmax(0,2fr)_120px] gap-4';
 
 /** The screens of a flow that were not deleted. */
 export const liveScreens = (flow: Flow) => flow.screens.filter((screen) => !screen.deleted);

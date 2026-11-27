@@ -378,6 +378,20 @@ describe('FlowsCard', () => {
 		expect(screen.queryByRole('radiogroup', { name: 'Show' })).not.toBeInTheDocument();
 	});
 
+	test('says so, and does not send the designer to scan, when every flow is hidden', async () => {
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () =>
+					listOf(flowFixture('c', { state: 'ignored' }), flowFixture('d', { state: 'deleted' }))
+				),
+			}),
+		});
+
+		expect(await screen.findByText('No active flows. Switch to Hidden to bring one back.')).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: 'Hidden · 2' })).toBeInTheDocument();
+		expect(screen.queryByText(/No flows yet/)).not.toBeInTheDocument();
+	});
+
 	test('a flow added by the last Refresh shows New', async () => {
 		renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({

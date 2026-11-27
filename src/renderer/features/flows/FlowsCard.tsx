@@ -103,7 +103,9 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 				<p className="m-0 text-muted">Loading flows…</p>
 			) : !shown.length ? (
 				<p className="m-0 text-muted">
-					No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
+					{hidden.length
+						? 'No active flows. Switch to Hidden to bring one back.'
+						: 'No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.'}
 				</p>
 			) : (
 				<>
