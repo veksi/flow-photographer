@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { isBrowserInstalled, launchChromium } from './browser.js';
-import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.js';
+import { isBrowserInstalled, launchChromium } from './browser.ts';
+import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from './login-page.ts';
 
 /**
  * Logging in by hand, and checking saved sessions.
@@ -12,22 +12,11 @@ import { createLoginWatcher, isLoginPage, isSameHost, probeLoginFields } from '.
 
 /** @typedef {import('playwright-core').Browser} Browser */
 /** @typedef {import('playwright-core').BrowserContext} BrowserContext */
-/** @typedef {import('./login-page.js').PageSample} PageSample */
+/** @typedef {import('./login-page.ts').PageSample} PageSample */
 /** @typedef {ReturnType<typeof import('./projects.js').createProjectStore>} ProjectStore */
 
-/**
- * @typedef {object} LoginEvent
- * @property {string} projectId
- * @property {'waiting' | 'logged-in' | 'not-logged-in' | 'timed-out' | 'error'} state
- * @property {string} [message]
- */
-
-/**
- * @typedef {object} SessionStatus
- * @property {'logged-in' | 'expired' | 'none' | 'unreachable' | 'busy' | 'error'} state
- * @property {string} [savedAt]
- * @property {string} [message]
- */
+/** @typedef {import('../shared/types.ts').LoginEvent} LoginEvent */
+/** @typedef {import('../shared/types.ts').SessionStatus} SessionStatus */
 
 /** @typedef {(headless: boolean) => Promise<Browser>} Launch */
 

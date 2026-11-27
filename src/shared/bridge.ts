@@ -1,0 +1,64 @@
+import type {
+	AppInfo,
+	ApplyUpdateResult,
+	FlowEdit,
+	FlowList,
+	InstallResult,
+	LoginEvent,
+	Project,
+	ProjectInput,
+	SaveFlowsResult,
+	SaveResult,
+	ScanEvent,
+	SessionStatus,
+	SetupItem,
+	UpdateStatus,
+} from './types.ts';
+
+/** The IPC channel behind each bridge function. */
+export const channels = {
+	appInfo: 'app:info',
+	checkSetup: 'setup:check',
+	checkForUpdate: 'update:check',
+	applyUpdate: 'update:apply',
+	listProjects: 'projects:list',
+	saveProject: 'projects:save',
+	deleteProject: 'projects:delete',
+	pickFolder: 'dialog:pick-folder',
+	startLogin: 'login:start',
+	confirmLogin: 'login:confirm',
+	cancelLogin: 'login:cancel',
+	logout: 'login:logout',
+	checkSession: 'session:check',
+	installBrowser: 'browser:install',
+	getFlows: 'flows:get',
+	saveFlows: 'flows:save',
+	startScan: 'scan:start',
+	cancelScan: 'scan:cancel',
+	onScanState: 'scan:state',
+	onLoginState: 'login:state',
+} as const;
+
+/** The window's only way to the Mac: the functions `preload.cjs` exposes as `window.flow`. */
+export interface FlowBridge {
+	appInfo: () => Promise<AppInfo>;
+	checkSetup: () => Promise<SetupItem[]>;
+	checkForUpdate: () => Promise<UpdateStatus>;
+	applyUpdate: () => Promise<ApplyUpdateResult>;
+	listProjects: () => Promise<{ projects: Project[]; notice: string | null }>;
+	saveProject: (input: ProjectInput) => Promise<SaveResult>;
+	deleteProject: (id: string) => Promise<void>;
+	pickFolder: () => Promise<string | null>;
+	startLogin: (id: string) => Promise<void>;
+	confirmLogin: () => Promise<void>;
+	cancelLogin: () => Promise<void>;
+	logout: (id: string) => Promise<Project>;
+	checkSession: (id: string) => Promise<SessionStatus>;
+	installBrowser: () => Promise<InstallResult>;
+	onLoginState: (callback: (event: LoginEvent) => void) => () => void;
+	getFlows: (id: string) => Promise<FlowList>;
+	saveFlows: (id: string, edits: FlowEdit[]) => Promise<SaveFlowsResult>;
+	startScan: (id: string) => Promise<void>;
+	cancelScan: () => Promise<void>;
+	onScanState: (callback: (event: ScanEvent) => void) => () => void;
+}

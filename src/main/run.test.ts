@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { run } from './run.js';
+import { run } from './run.ts';
 
 test('run closes stdin, so a command that reads it does not wait', async () => {
 	const result = await run('cat', [], { timeoutMs: 5000 });

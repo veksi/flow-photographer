@@ -1,16 +1,15 @@
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { run } from './run.js';
-import { appRoot } from './updater.js';
+import { run } from './run.ts';
+import { appRoot } from './updater.ts';
 
 /**
  * Playwright's own Chromium, used for the login window and session checks. It is downloaded once
  * per Mac (about 150 MB) into Playwright's cache, by the setup check's Install button.
  */
 
-/** @returns {Promise<boolean>} */
-export async function isBrowserInstalled() {
+export async function isBrowserInstalled(): Promise<boolean> {
 	try {
 		await access(chromium.executablePath());
 
@@ -30,7 +29,6 @@ export function installBrowser() {
 	return run('node', [cli, 'install', '--no-shell', 'chromium'], { timeoutMs: 15 * 60_000 });
 }
 
-/** @param {boolean} headless */
-export function launchChromium(headless) {
+export function launchChromium(headless: boolean) {
 	return chromium.launch({ headless, channel: 'chromium' });
 }

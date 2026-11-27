@@ -1,14 +1,14 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { installBrowser } from './browser.js';
+import { installBrowser } from './browser.ts';
 import { createFlowStore } from './flows.js';
 import { createLoginManager } from './login.js';
 import { createProjectStore } from './projects.js';
 import { createScanManager } from './scan.js';
-import { checkSetup } from './setup-check.js';
-import { loadShellPath } from './shell-path.js';
-import { applyUpdate, checkForUpdate, gitInfo } from './updater.js';
+import { checkSetup } from './setup-check.ts';
+import { loadShellPath } from './shell-path.ts';
+import { applyUpdate, checkForUpdate, gitInfo } from './updater.ts';
 
 const appName = 'Flow Photographer';
 
@@ -16,7 +16,7 @@ app.setName(appName);
 // For snapshots and tests: keep projects and sessions in a throwaway folder.
 if (process.env.FLOW_USER_DATA) app.setPath('userData', process.env.FLOW_USER_DATA);
 
-/** @typedef {import('./projects.js').ProjectInput} ProjectInput */
+/** @typedef {import('../shared/types.ts').ProjectInput} ProjectInput */
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const projectFields = ['id', 'name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
@@ -72,7 +72,7 @@ const maxEditsLength = 200_000;
  * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
  *
  * @param {unknown} edits
- * @returns {import('./flows.js').ScannedFlow[]}
+ * @returns {import('../shared/types.ts').ScannedFlow[]}
  */
 function flowEdits(edits) {
 	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { hostKey } from './login-page.js';
+import { hostKey } from './login-page.ts';
 
 /**
  * Projects and their saved login sessions, kept on this Mac only. No Electron import: the caller
@@ -11,37 +11,10 @@ import { hostKey } from './login-page.js';
  * `sessions/<project id>.json`, readable only by this user. Session contents are never logged.
  */
 
-/**
- * @typedef {object} Session
- * @property {string} savedAt ISO time.
- * @property {string} origin The page origin seen when the login completed.
- */
-
-/**
- * @typedef {object} Project
- * @property {string} id
- * @property {string} name
- * @property {string} testAddress
- * @property {string | null} appRepo
- * @property {string | null} e2eRepo
- * @property {string | null} figmaPage
- * @property {string} screenshotFolder
- * @property {string} createdAt ISO time.
- * @property {Session | null} session
- */
-
-/**
- * @typedef {object} ProjectInput What the form sends. A missing or empty optional field means "none".
- * @property {string} [id] Set when editing.
- * @property {string} name
- * @property {string} testAddress
- * @property {string | null} [appRepo]
- * @property {string | null} [e2eRepo]
- * @property {string | null} [figmaPage]
- * @property {string | null} [screenshotFolder]
- */
-
-/** @typedef {{ ok: true, project: Project } | { ok: false, errors: Record<string, string> }} SaveResult */
+/** @typedef {import('../shared/types.ts').Session} Session */
+/** @typedef {import('../shared/types.ts').Project} Project */
+/** @typedef {import('../shared/types.ts').ProjectInput} ProjectInput */
+/** @typedef {import('../shared/types.ts').SaveResult} SaveResult */
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxNameLength = 80;

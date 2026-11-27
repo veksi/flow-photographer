@@ -1,4 +1,4 @@
-import { run } from './run.js';
+import { run } from './run.ts';
 
 const marker = '__FLOW_PHOTOGRAPHER_PATH__';
 

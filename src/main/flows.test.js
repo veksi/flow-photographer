@@ -5,8 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createFlowStore, mergeScan, parseScanResult, slug } from './flows.js';
 
-/** @typedef {import('./flows.js').FlowList} FlowList */
-/** @typedef {import('./flows.js').ScannedFlow} ScannedFlow */
+/** @typedef {import('../shared/types.ts').FlowList} FlowList */
+/** @typedef {import('../shared/types.ts').ScannedFlow} ScannedFlow */
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';

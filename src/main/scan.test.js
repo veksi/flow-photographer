@@ -7,8 +7,8 @@ import { createFlowStore } from './flows.js';
 import { createProjectStore } from './projects.js';
 import { accessFromProbe, createScanManager, scanArgs } from './scan.js';
 
-/** @typedef {import('./scan.js').ScanEvent} ScanEvent */
-/** @typedef {import('./run.js').RunResult} RunResult */
+/** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */
+/** @typedef {import('./run.ts').RunResult} RunResult */
 
 const answer = (/** @type {object[]} */ flows) =>
 	/** @type {RunResult} */ ({

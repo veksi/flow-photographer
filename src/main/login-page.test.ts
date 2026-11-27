@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLoginWatcher, hostKey, isLoginPage, isLoginPath, isSameHost } from './login-page.js';
+import { createLoginWatcher, hostKey, isLoginPage, isLoginPath, isSameHost } from './login-page.ts';
 
 const app = 'https://example.com';
 const appPage = { url: 'https://example.com/dashboard', hasPasswordField: false, hasOneTimeCodeField: false };

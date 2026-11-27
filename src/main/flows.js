@@ -13,44 +13,12 @@ import { uuidPattern, writeAtomic } from './projects.js';
  * Stored per project in `<userData>/flows/<project id>.json`.
  */
 
-/** @typedef {'logged-in' | 'logged-out' | 'unknown'} Access */
-
-/**
- * @typedef {object} Screen
- * @property {string} id Unique within its flow.
- * @property {string} name
- * @property {'page' | 'state'} kind A page of its own, or a state of a page (a modal, an error, an empty list).
- * @property {'scan' | 'designer'} origin
- * @property {boolean} edited The designer changed it, so a rescan leaves it alone.
- * @property {boolean} missing The last scan no longer found it.
- */
-
-/**
- * @typedef {object} Flow
- * @property {string} id Unique within the project.
- * @property {string} name
- * @property {string} start URL path where the flow starts.
- * @property {Access} access Whether the flow starts behind the login.
- * @property {'scan' | 'check' | 'designer'} accessFrom Who decided `access`.
- * @property {'scan' | 'designer'} origin
- * @property {boolean} edited
- * @property {boolean} missing
- * @property {Screen[]} screens
- */
-
-/**
- * @typedef {object} FlowList
- * @property {string | null} scannedAt
- * @property {string[]} dismissed Ids of scanned flows the designer deleted; rescans don't add them back.
- * @property {Flow[]} flows
- */
-
-/**
- * What a scan suggests, and what the editor sends. `id` is missing for new items.
- *
- * @typedef {{ id?: string, name: string, kind: 'page' | 'state' }} ScannedScreen
- * @typedef {{ id?: string, name: string, start: string, access: Access, screens: ScannedScreen[] }} ScannedFlow
- */
+/** @typedef {import('../shared/types.ts').Access} Access */
+/** @typedef {import('../shared/types.ts').Screen} Screen */
+/** @typedef {import('../shared/types.ts').Flow} Flow */
+/** @typedef {import('../shared/types.ts').FlowList} FlowList */
+/** @typedef {import('../shared/types.ts').ScannedScreen} ScannedScreen */
+/** @typedef {import('../shared/types.ts').ScannedFlow} ScannedFlow */
 
 const maxFlows = 40;
 const maxScreens = 15;

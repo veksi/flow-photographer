@@ -1,6 +1,6 @@
 import { parseScanResult } from './flows.js';
 import { probeAddress } from './login.js';
-import { run } from './run.js';
+import { run } from './run.ts';
 
 /**
  * "Scan project": Claude reads the app repo once and suggests its flows and screens, then the app
@@ -11,19 +11,13 @@ import { run } from './run.js';
  * so too. The app never sends Claude a password, a session or a cookie.
  */
 
-/** @typedef {import('./flows.js').FlowList} FlowList */
-/** @typedef {import('./flows.js').Access} Access */
-/** @typedef {import('./run.js').RunResult} RunResult */
+/** @typedef {import('../shared/types.ts').FlowList} FlowList */
+/** @typedef {import('../shared/types.ts').Access} Access */
+/** @typedef {import('../shared/types.ts').ScanEvent} ScanEvent */
+/** @typedef {import('./run.ts').RunResult} RunResult */
 /** @typedef {ReturnType<typeof import('./projects.js').createProjectStore>} ProjectStore */
 /** @typedef {ReturnType<typeof import('./flows.js').createFlowStore>} FlowStore */
 /** @typedef {Awaited<ReturnType<typeof probeAddress>>} ProbeResult */
-
-/**
- * @typedef {object} ScanEvent
- * @property {string} projectId
- * @property {'scanning' | 'checking' | 'done' | 'failed' | 'cancelled'} state
- * @property {string} [message]
- */
 
 const scanTimeoutMs = 15 * 60_000;
 
@@ -173,7 +167,7 @@ export function createScanManager({
 	/**
 	 * Checks flows whose access is still unknown by opening their start page without a session.
 	 *
-	 * @param {import('./projects.js').Project} project
+	 * @param {import('../shared/types.ts').Project} project
 	 * @param {FlowList} list
 	 * @param {AbortSignal} signal
 	 */

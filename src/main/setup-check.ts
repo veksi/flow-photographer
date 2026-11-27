@@ -1,23 +1,14 @@
-import { isBrowserInstalled } from './browser.js';
-import { run } from './run.js';
-
-/**
- * @typedef {object} SetupItem
- * @property {string} id
- * @property {string} name What is checked, as the designer reads it.
- * @property {boolean} ok
- * @property {string} detail What was found, e.g. a version.
- * @property {string} [fix] What to do when it is not ok.
- * @property {'install-browser'} [action] A button the window offers to fix it.
- */
+import { isBrowserInstalled } from './browser.ts';
+import type { SetupItem } from '../shared/types.ts';
+import { run } from './run.ts';
 
 const minimum = { node: '24.5.0', pnpm: '11.9.0' };
 
 /** First `x.y.z` in a text, or null. */
-const versionIn = (/** @type {string} */ text) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1, 4).map(Number) ?? null;
+const versionIn = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1, 4).map(Number) ?? null;
 
 /** True when `found` is at least `wanted`. */
-function atLeast(/** @type {number[]} */ found, /** @type {string} */ wanted) {
+function atLeast(found: number[], wanted: string): boolean {
 	const want = wanted.split('.').map(Number);
 
 	for (let i = 0; i < 3; i++) {
@@ -27,8 +18,7 @@ function atLeast(/** @type {number[]} */ found, /** @type {string} */ wanted) {
 	return true;
 }
 
-/** @returns {Promise<SetupItem>} */
-async function checkGit() {
+async function checkGit(): Promise<SetupItem> {
 	const result = await run('git', ['--version']);
 
 	return result.ok
@@ -45,11 +35,8 @@ async function checkGit() {
 /**
  * Node and pnpm are checked as installed on the Mac, not the Node built into Electron: the app
  * runs pnpm, Playwright and Claude Code with them.
- *
- * @param {'node' | 'pnpm'} tool
- * @returns {Promise<SetupItem>}
  */
-async function checkVersioned(tool) {
+async function checkVersioned(tool: 'node' | 'pnpm'): Promise<SetupItem> {
 	const result = await run(tool, ['--version']);
 	const version = result.ok ? versionIn(result.stdout) : null;
 	const name = tool === 'node' ? 'Node' : 'pnpm';
@@ -69,10 +56,8 @@ async function checkVersioned(tool) {
 /**
  * Claude Code must be installed and signed in with the designer's own claude.ai account, which
  * also brings their Figma connector. `claude auth status` answers without using any tokens.
- *
- * @returns {Promise<SetupItem>}
  */
-async function checkClaude() {
+async function checkClaude(): Promise<SetupItem> {
 	const name = 'Claude Code';
 	const installed = await run('claude', ['--version']);
 
@@ -88,8 +73,7 @@ async function checkClaude() {
 
 	const version = versionIn(installed.stdout)?.join('.') ?? installed.stdout;
 	const status = await run('claude', ['auth', 'status'], { timeoutMs: 15_000 });
-	/** @type {{ loggedIn?: boolean, authMethod?: string }} */
-	let auth = {};
+	let auth: { loggedIn?: boolean; authMethod?: string } = {};
 
 	try {
 		auth = JSON.parse(status.stdout);
@@ -112,10 +96,8 @@ async function checkClaude() {
 
 /**
  * Playwright's Chromium, for the login window and session checks.
- *
- * @returns {Promise<SetupItem>}
  */
-async function checkBrowser() {
+async function checkBrowser(): Promise<SetupItem> {
 	const name = 'Browser for logging in';
 
 	return (await isBrowserInstalled())
@@ -132,9 +114,7 @@ async function checkBrowser() {
 
 /**
  * Everything the app needs on this Mac, checked in parallel.
- *
- * @returns {Promise<SetupItem[]>}
  */
-export function checkSetup() {
+export function checkSetup(): Promise<SetupItem[]> {
 	return Promise.all([checkGit(), checkVersioned('node'), checkVersioned('pnpm'), checkClaude(), checkBrowser()]);
 }

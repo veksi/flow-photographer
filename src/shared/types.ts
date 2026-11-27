@@ -1,0 +1,149 @@
+/** Values the window and the main process pass to each other. */
+
+export type Access = 'logged-in' | 'logged-out' | 'unknown';
+
+export interface Screen {
+	/** Unique within its flow. */
+	id: string;
+	name: string;
+	/** A page of its own, or a state of a page (a modal, an error, an empty list). */
+	kind: 'page' | 'state';
+	origin: 'scan' | 'designer';
+	/** The designer changed it, so a rescan leaves it alone. */
+	edited: boolean;
+	/** The last scan no longer found it. */
+	missing: boolean;
+}
+
+export interface Flow {
+	/** Unique within the project. */
+	id: string;
+	name: string;
+	/** URL path where the flow starts. */
+	start: string;
+	/** Whether the flow starts behind the login. */
+	access: Access;
+	/** Who decided `access`. */
+	accessFrom: 'scan' | 'check' | 'designer';
+	origin: 'scan' | 'designer';
+	edited: boolean;
+	missing: boolean;
+	screens: Screen[];
+}
+
+export interface FlowList {
+	scannedAt: string | null;
+	/** Ids of scanned flows the designer deleted; rescans don't add them back. */
+	dismissed: string[];
+	flows: Flow[];
+}
+
+/** What a scan suggests, and what the editor sends. `id` is missing for new items. */
+export interface ScannedScreen {
+	id?: string;
+	name: string;
+	kind: 'page' | 'state';
+}
+
+export interface ScannedFlow {
+	id?: string;
+	name: string;
+	start: string;
+	access: Access;
+	screens: ScannedScreen[];
+}
+
+export type FlowEdit = ScannedFlow;
+
+export interface Session {
+	/** ISO time. */
+	savedAt: string;
+	/** The page origin seen when the login completed. */
+	origin: string;
+}
+
+export interface Project {
+	id: string;
+	name: string;
+	testAddress: string;
+	appRepo: string | null;
+	e2eRepo: string | null;
+	figmaPage: string | null;
+	screenshotFolder: string;
+	/** ISO time. */
+	createdAt: string;
+	session: Session | null;
+}
+
+/** What the form sends. A missing or empty optional field means "none". */
+export interface ProjectInput {
+	/** Set when editing. */
+	id?: string;
+	name: string;
+	testAddress: string;
+	appRepo?: string | null;
+	e2eRepo?: string | null;
+	figmaPage?: string | null;
+	screenshotFolder?: string | null;
+}
+
+export type SaveResult = { ok: true; project: Project } | { ok: false; errors: Record<string, string> };
+
+export interface SessionStatus {
+	state: 'logged-in' | 'expired' | 'none' | 'unreachable' | 'busy' | 'error';
+	savedAt?: string;
+	message?: string;
+}
+
+export interface LoginEvent {
+	projectId: string;
+	state: 'waiting' | 'logged-in' | 'not-logged-in' | 'timed-out' | 'error';
+	message?: string;
+}
+
+export interface ScanEvent {
+	projectId: string;
+	state: 'scanning' | 'checking' | 'done' | 'failed' | 'cancelled';
+	message?: string;
+}
+
+export interface SetupItem {
+	id: string;
+	/** What is checked, as the designer reads it. */
+	name: string;
+	ok: boolean;
+	/** What was found, e.g. a version. */
+	detail: string;
+	/** What to do when it is not ok. */
+	fix?: string;
+	/** A button the window offers to fix it. */
+	action?: 'install-browser';
+}
+
+export interface UpdateStatus {
+	state: 'up-to-date' | 'available' | 'local-changes' | 'no-remote' | 'offline' | 'error';
+	/** New commits on GitHub. */
+	behind?: number;
+	/** Why it can't update. */
+	message?: string;
+}
+
+export interface AppInfo {
+	name: string;
+	version: string;
+	commit: string;
+	branch: string;
+}
+
+export type SaveFlowsResult = { ok: true; list: FlowList } | { ok: false; errors: Record<string, string> };
+
+export interface InstallResult {
+	ok: boolean;
+	message?: string;
+}
+
+export interface ApplyUpdateResult {
+	ok: boolean;
+	updated: boolean;
+	message?: string;
+}

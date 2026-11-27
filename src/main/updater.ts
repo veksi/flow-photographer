@@ -1,25 +1,19 @@
 import path from 'node:path';
-import { run } from './run.js';
+import type { ApplyUpdateResult, UpdateStatus } from '../shared/types.ts';
+import { run } from './run.ts';
 
 /** The app's own git clone: updates are a fast-forward of it. */
 export const appRoot = path.resolve(import.meta.dirname, '..', '..');
 
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
-const git = (/** @type {string[]} */ ...args) => run('git', args, { cwd: appRoot, env: gitEnv, timeoutMs: 60_000 });
+const git = (...args: string[]) => run('git', args, { cwd: appRoot, env: gitEnv, timeoutMs: 60_000 });
 
 /** First line of git's error worth showing. */
-const errorLine = (/** @type {string} */ text) =>
+const errorLine = (text: string) =>
 	text.split('\n').find((line) => /^(fatal|error):/.test(line)) ?? text.split('\n')[0] ?? '';
 
-/**
- * @typedef {object} UpdateStatus
- * @property {'up-to-date' | 'available' | 'local-changes' | 'no-remote' | 'offline' | 'error'} state
- * @property {number} [behind] New commits on GitHub.
- * @property {string} [message] Why it can't update.
- */
-
-/** @returns {Promise<{ commit: string, branch: string }>} The commit and branch this copy runs. */
-export async function gitInfo() {
+/** The commit and branch this copy runs. */
+export async function gitInfo(): Promise<{ commit: string; branch: string }> {
 	const [commit, branch] = await Promise.all([git('rev-parse', '--short', 'HEAD'), git('branch', '--show-current')]);
 
 	return { commit: commit.ok ? commit.stdout : '', branch: branch.ok ? branch.stdout : '' };
@@ -27,10 +21,8 @@ export async function gitInfo() {
 
 /**
  * Fetches and says whether a newer version is on GitHub. Never changes the clone.
- *
- * @returns {Promise<UpdateStatus>}
  */
-export async function checkForUpdate() {
+export async function checkForUpdate(): Promise<UpdateStatus> {
 	const remote = await git('remote', 'get-url', 'origin');
 
 	if (!remote.ok)
@@ -64,10 +56,8 @@ export async function checkForUpdate() {
 /**
  * Fast-forwards to GitHub and reinstalls dependencies when they changed. Never discards local
  * changes or commits: anything other than a clean fast-forward is refused.
- *
- * @returns {Promise<{ ok: boolean, updated: boolean, message?: string }>}
  */
-export async function applyUpdate() {
+export async function applyUpdate(): Promise<ApplyUpdateResult> {
 	const status = await checkForUpdate();
 
 	if (status.state === 'up-to-date') return { ok: true, updated: false };

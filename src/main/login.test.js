@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { isBrowserInstalled, launchChromium } from './browser.js';
-import { probeLoginFields } from './login-page.js';
+import { isBrowserInstalled, launchChromium } from './browser.ts';
+import { probeLoginFields } from './login-page.ts';
 import { createLoginManager, probeAddress } from './login.js';
 import { createProjectStore } from './projects.js';
 import { startLoginSite } from './testing/login-site.js';
 
-/** @typedef {import('./login.js').LoginEvent} LoginEvent */
+/** @typedef {import('../shared/types.ts').LoginEvent} LoginEvent */
 /** @typedef {import('playwright-core').Browser} Browser */
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
