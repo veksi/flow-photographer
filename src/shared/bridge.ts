@@ -1,6 +1,7 @@
 import type {
 	AppInfo,
 	ApplyUpdateResult,
+	ConflictChoice,
 	FlowEdit,
 	FlowList,
 	InstallResult,
@@ -34,6 +35,7 @@ export const channels = {
 	installBrowser: 'browser:install',
 	getFlows: 'flows:get',
 	saveFlows: 'flows:save',
+	resolveConflict: 'flows:resolve-conflict',
 	startScan: 'scan:start',
 	cancelScan: 'scan:cancel',
 	onScanState: 'scan:state',
@@ -59,6 +61,7 @@ export interface FlowBridge {
 	onLoginState: (callback: (event: LoginEvent) => void) => () => void;
 	getFlows: (id: string) => Promise<FlowList>;
 	saveFlows: (id: string, edits: FlowEdit[]) => Promise<SaveFlowsResult>;
+	resolveConflict: (id: string, conflictId: string, choice: ConflictChoice) => Promise<FlowList>;
 	startScan: (id: string) => Promise<void>;
 	cancelScan: () => Promise<void>;
 	onScanState: (callback: (event: ScanEvent) => void) => () => void;

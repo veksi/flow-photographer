@@ -4,6 +4,7 @@ import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type {
 	Access,
 	Conflict,
+	ConflictChoice,
 	Flow,
 	FlowEdit,
 	FlowList,
@@ -14,7 +15,7 @@ import type {
 	Similar,
 } from '../shared/types.ts';
 import { slug, uniqueId } from './flow-ids.ts';
-import { maxStoredFlows, maxStoredScreens, mergeScan } from './merge-scan.ts';
+import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
@@ -248,6 +249,42 @@ function stillHidden(conflict: Conflict, flows: Flow[]): boolean {
 }
 
 /**
+ * Settles one pending conflict. `old` keeps the hidden item and remembers the new one as dropped.
+ * `new` adds it as a scan would have: a flow at the end of the list, a screen at the end of its
+ * active flow, in both cases with an id that is still free. A full list or flow refuses it, and the
+ * conflict stays. A conflict that is gone, or whose flow is no longer active, changes nothing.
+ */
+function applyChoice(list: FlowList, conflict: Conflict, choice: ConflictChoice): FlowList {
+	const conflicts = list.conflicts.filter((other) => other !== conflict);
+
+	if (choice === 'old') return { ...list, conflicts, resolved: [...list.resolved, conflict.id] };
+
+	if (conflict.kind === 'flow') {
+		if (list.flows.length >= maxStoredFlows)
+			throw new Error(`The list is full: it holds at most ${maxStoredFlows} flows.`);
+
+		const taken = new Set([...list.dismissed, ...list.flows.map((flow) => flow.id)]);
+		const flow = newFlow(conflict.item, uniqueId(conflict.item.id ?? slug(conflict.item.name), taken), list.scannedAt);
+
+		return { ...list, conflicts, flows: [...list.flows, flow] };
+	}
+
+	const flow = list.flows.find((other) => other.id === conflict.flowId);
+
+	if (flow?.state !== 'active') return list;
+	if (flow.screens.length >= maxStoredScreens) throw new Error(`A flow holds at most ${maxStoredScreens} screens.`);
+
+	const taken = new Set(flow.screens.map((screen) => screen.id));
+	const screen = newScreen(conflict.item, uniqueId(conflict.item.id ?? slug(conflict.item.name), taken));
+
+	return {
+		...list,
+		conflicts,
+		flows: list.flows.map((other) => (other === flow ? { ...flow, screens: [...flow.screens, screen] } : other)),
+	};
+}
+
+/**
  * A stored list with the fields lists had before states existed filled in: flows are active,
  * screens are not deleted, and there are no conflicts and nothing dropped.
  */
@@ -322,6 +359,14 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 				if (Object.keys(errors).length) return { ok: false, errors };
 
 				return { ok: true, list: await write(projectId, applyEdits(list, edits, now)) };
+			}),
+
+		resolveConflict: (projectId: string, conflictId: string, choice: ConflictChoice) =>
+			exclusive(async () => {
+				const list = await read(projectId);
+				const conflict = list.conflicts.find((other) => other.id === conflictId);
+
+				return conflict ? write(projectId, applyChoice(list, conflict, choice)) : list;
 			}),
 
 		/**

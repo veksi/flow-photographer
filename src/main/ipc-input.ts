@@ -1,5 +1,5 @@
-import { projectFields } from '../shared/types.ts';
-import type { FlowEdit, ProjectInput } from '../shared/types.ts';
+import { conflictChoices, projectFields } from '../shared/types.ts';
+import type { ConflictChoice, FlowEdit, ProjectInput } from '../shared/types.ts';
 import { uuidPattern } from './projects.ts';
 
 /**
@@ -10,6 +10,7 @@ import { uuidPattern } from './projects.ts';
 const inputFields: readonly string[] = ['id', ...projectFields];
 const maxFieldLength = 2000;
 const maxEditsLength = 200_000;
+const maxConflictIdLength = 400;
 
 export function projectId(id: unknown): string {
 	if (typeof id !== 'string' || !uuidPattern.test(id)) throw new Error('Not a project id.');
@@ -53,4 +54,21 @@ export function flowEdits(edits: unknown): FlowEdit[] {
 	if (JSON.stringify(edits).length > maxEditsLength) throw new Error('The list of flows is too long.');
 
 	return edits;
+}
+
+/** The key of a held-back item (`Conflict.id`): text of sane length. The store looks it up. */
+export function conflictId(value: unknown): string {
+	if (typeof value !== 'string' || value.length < 1 || value.length > maxConflictIdLength) {
+		throw new Error('Not a conflict id.');
+	}
+
+	return value;
+}
+
+export function conflictChoice(value: unknown): ConflictChoice {
+	const choice = conflictChoices.find((known) => known === value);
+
+	if (!choice) throw new Error('Not a choice.');
+
+	return choice;
 }

@@ -7,7 +7,7 @@ import type { Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
 import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
 import { createFlowStore, parseScanResult } from './flows.ts';
-import { mergeScan } from './merge-scan.ts';
+import { flowKey, maxStoredFlows, mergeScan, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
@@ -560,4 +560,289 @@ test('the access check fills in active flows only', async () => {
 			['c', 'deleted', 'unknown', 'scan'],
 		]
 	);
+});
+
+const t1 = '2026-11-28T10:00:00.000Z';
+
+const sign: ScannedFlow = {
+	id: 'sign',
+	name: 'Sign',
+	start: '/contracts/1/sign',
+	access: 'logged-in',
+	screens: [{ id: 'pad', name: 'Signature pad', kind: 'page' }],
+};
+
+const signature: ScannedFlow = {
+	id: 'signature',
+	name: 'Signature',
+	start: '/contracts/1/signature',
+	access: 'logged-in',
+	screens: [{ id: 'sig-pad', name: 'Pad', kind: 'page' }],
+	similarTo: { id: 'sign', reason: 'The route moved.' },
+};
+
+const signatureKey = flowKey('signature', '/contracts/1/signature');
+
+const checkout: ScannedFlow = {
+	id: 'checkout',
+	name: 'Checkout',
+	start: '/checkout',
+	access: 'unknown',
+	screens: [
+		{ id: 'cart', name: 'Cart', kind: 'page' },
+		{ id: 'empty', name: 'Empty cart', kind: 'state' },
+	],
+};
+
+const noItems = { id: 'no-items', name: ' empty CART ', kind: 'state' as const };
+const noItemsKey = screenKey('checkout', 'no-items', noItems.name);
+
+/** `sign` deleted by the designer, then a scan at `t1` that returns `signature` and holds it back. */
+async function withFlowConflict(store: FlowStore): Promise<FlowList> {
+	const { list } = await store.applyScan(projectId, [sign, checkout], now);
+	const [signFlow] = list.flows;
+
+	assert.ok(signFlow);
+	assert.ok((await store.saveEdits(projectId, [edit(signFlow, { state: 'deleted' })], now)).ok);
+
+	const scan = await store.applyScan(projectId, [sign, checkout, signature], t1);
+
+	assert.deepEqual(
+		scan.list.conflicts.map((conflict) => conflict.id),
+		[signatureKey]
+	);
+
+	return scan.list;
+}
+
+/** `empty` deleted from `checkout` by the designer, then a scan at `t1` that returns `no-items` and holds it back. */
+async function withScreenConflict(store: FlowStore, extraScreens = 0): Promise<FlowList> {
+	const extra = Array.from({ length: extraScreens }, (_, i) => ({
+		id: `extra-${i}`,
+		name: `Extra ${i}`,
+		kind: 'page' as const,
+	}));
+	const first = { ...checkout, screens: [...checkout.screens, ...extra] };
+	const { list } = await store.applyScan(projectId, [first], now);
+	const [flow] = list.flows;
+
+	assert.ok(flow);
+	assert.ok(
+		(
+			await store.saveEdits(
+				projectId,
+				[edit(flow, { screens: edit(flow).screens.map((screen) => ({ ...screen, deleted: screen.id === 'empty' })) })],
+				now
+			)
+		).ok
+	);
+
+	const scan = await store.applyScan(projectId, [{ ...first, screens: [...first.screens, noItems] }], t1);
+
+	assert.deepEqual(
+		scan.list.conflicts.map((conflict) => conflict.id),
+		[noItemsKey]
+	);
+
+	return scan.list;
+}
+
+test('choosing the new one adds it as active and keeps the hidden one hidden', async () => {
+	const store = await freshStore();
+
+	await withFlowConflict(store);
+
+	const list = await store.resolveConflict(projectId, signatureKey, 'new');
+	const added = list.flows.at(-1);
+
+	assert.equal(added?.id, 'signature');
+	assert.deepEqual([added?.state, added?.origin, added?.addedAt], ['active', 'scan', t1]);
+	assert.deepEqual(
+		added?.screens.map((screen) => [screen.id, screen.name, screen.deleted]),
+		[['sig-pad', 'Pad', false]]
+	);
+	assert.equal(list.flows.find((flow) => flow.id === 'sign')?.state, 'deleted');
+	assert.deepEqual([list.conflicts, list.resolved], [[], []]);
+	assert.deepEqual(await store.get(projectId), list);
+
+	const rescan = await store.applyScan(projectId, [sign, checkout, signature], t1);
+
+	assert.deepEqual(rescan.list.flows, list.flows);
+	assert.deepEqual(rescan.list.conflicts, []);
+});
+
+test('choosing the old one drops the new item and remembers it', async () => {
+	const store = await freshStore();
+
+	await withFlowConflict(store);
+
+	const list = await store.resolveConflict(projectId, signatureKey, 'old');
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.id),
+		['sign', 'checkout']
+	);
+	assert.deepEqual([list.conflicts, list.resolved], [[], [signatureKey]]);
+	assert.deepEqual(await store.get(projectId), list);
+
+	const rescan = await store.applyScan(projectId, [sign, checkout, signature], t1);
+
+	assert.deepEqual(rescan.list.conflicts, []);
+	assert.deepEqual(rescan.summary, { flows: 0, screens: 0, leftOut: 0, conflicts: 0 });
+});
+
+test("a screen conflict's new screen goes at the end of its flow", async () => {
+	const store = await freshStore();
+
+	await withScreenConflict(store);
+
+	const list = await store.resolveConflict(projectId, noItemsKey, 'new');
+	const screens = list.flows[0]?.screens;
+
+	assert.deepEqual(
+		screens?.map((screen) => [screen.id, screen.deleted]),
+		[
+			['cart', false],
+			['empty', true],
+			['no-items', false],
+		]
+	);
+	assert.deepEqual(
+		[screens?.at(-1)?.origin, screens?.at(-1)?.name, screens?.at(-1)?.kind],
+		['scan', noItems.name, 'state']
+	);
+	assert.deepEqual([list.conflicts, list.resolved], [[], []]);
+});
+
+test("a screen conflict's old choice remembers the screen", async () => {
+	const store = await freshStore();
+
+	await withScreenConflict(store);
+
+	const list = await store.resolveConflict(projectId, noItemsKey, 'old');
+
+	assert.deepEqual(
+		list.flows[0]?.screens.map((screen) => screen.id),
+		['cart', 'empty']
+	);
+	assert.deepEqual([list.conflicts, list.resolved], [[], [noItemsKey]]);
+});
+
+test('resolving a conflict that is gone changes nothing', async () => {
+	const store = await freshStore();
+	const pending = await withFlowConflict(store);
+
+	assert.deepEqual(await store.resolveConflict(projectId, 'never-there', 'new'), pending);
+	assert.deepEqual(await store.resolveConflict(projectId, 'never-there', 'old'), pending);
+
+	const resolved = await store.resolveConflict(projectId, signatureKey, 'old');
+
+	assert.deepEqual(await store.resolveConflict(projectId, signatureKey, 'old'), resolved);
+	assert.deepEqual(await store.resolveConflict(projectId, signatureKey, 'new'), resolved);
+	assert.deepEqual(await store.get(projectId), resolved);
+});
+
+test('resolving a screen conflict whose flow was deleted meanwhile changes nothing', async () => {
+	const store = await freshStore();
+	const pending = await withScreenConflict(store);
+	const [flow] = pending.flows;
+
+	assert.ok(flow);
+
+	const saved = await store.saveEdits(projectId, [edit(flow, { state: 'deleted' })], now);
+
+	assert.ok(saved.ok);
+	assert.deepEqual(saved.list.conflicts, []);
+	assert.deepEqual(await store.resolveConflict(projectId, noItemsKey, 'new'), saved.list);
+	assert.deepEqual(await store.resolveConflict(projectId, noItemsKey, 'old'), saved.list);
+});
+
+test('resolving a conflict whose hidden item was restored changes nothing', async () => {
+	const store = await freshStore();
+	const pending = await withFlowConflict(store);
+	const signFlow = pending.flows.find((flow) => flow.id === 'sign');
+
+	assert.ok(signFlow);
+
+	const saved = await store.saveEdits(projectId, [edit(signFlow, { state: 'active' })], t1);
+
+	assert.ok(saved.ok);
+	assert.deepEqual(saved.list.conflicts, []);
+	assert.deepEqual(await store.resolveConflict(projectId, signatureKey, 'new'), saved.list);
+});
+
+test('the new flow is refused when the list is full, and the conflict stays pending', async () => {
+	const store = await freshStore();
+
+	await store.applyScan(projectId, [sign], now);
+
+	const [signFlow] = (await store.get(projectId)).flows;
+
+	assert.ok(signFlow);
+	assert.ok((await store.saveEdits(projectId, [edit(signFlow, { state: 'deleted' })], now)).ok);
+
+	for (let round = 0; round < 13; round++) {
+		const count = Math.min(40, maxStoredFlows - 1 - round * 40);
+
+		if (count <= 0) break;
+		await scanned(
+			store,
+			Array.from({ length: count }, (_, i) => `r${round}-${i}`)
+		);
+	}
+	assert.equal((await store.get(projectId)).flows.length, maxStoredFlows);
+
+	const full = (await store.applyScan(projectId, [signature], t1)).list;
+
+	assert.equal(full.conflicts.length, 1);
+	await assert.rejects(
+		store.resolveConflict(projectId, signatureKey, 'new'),
+		/The list is full: it holds at most 500 flows\./
+	);
+	assert.deepEqual(await store.get(projectId), full);
+
+	const dropped = await store.resolveConflict(projectId, signatureKey, 'old');
+
+	assert.deepEqual(dropped.resolved, [signatureKey]);
+});
+
+test('the new screen is refused when its flow is full, and the conflict stays pending', async () => {
+	const store = await freshStore();
+	const full = await withScreenConflict(store, 98);
+
+	assert.equal(full.flows[0]?.screens.length, 100);
+	await assert.rejects(store.resolveConflict(projectId, noItemsKey, 'new'), /A flow holds at most 100 screens\./);
+	assert.deepEqual(await store.get(projectId), full);
+});
+
+test('a resolved-in flow whose id is taken gets a free one', async () => {
+	const store = await freshStore();
+
+	await withFlowConflict(store);
+
+	const [signFlow, checkoutFlow] = (await store.get(projectId)).flows;
+
+	assert.ok(signFlow && checkoutFlow);
+	// The designer adds a flow of their own with the id the conflict would take.
+	assert.ok(
+		(
+			await store.saveEdits(
+				projectId,
+				[
+					edit(signFlow),
+					edit(checkoutFlow),
+					{ name: 'Signature', start: '/mine', access: 'unknown', state: 'active', screens: [] },
+				],
+				t1
+			)
+		).ok
+	);
+
+	const list = await store.resolveConflict(projectId, signatureKey, 'new');
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.id),
+		['sign', 'checkout', 'signature', 'signature-2']
+	);
+	assert.equal(list.flows.at(-1)?.start, '/contracts/1/signature');
 });

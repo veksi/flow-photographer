@@ -30,6 +30,7 @@ const bridge: FlowBridge = {
 	installBrowser: () => ipcRenderer.invoke(channels.installBrowser),
 	getFlows: (id) => ipcRenderer.invoke(channels.getFlows, id),
 	saveFlows: (id, edits) => ipcRenderer.invoke(channels.saveFlows, id, edits),
+	resolveConflict: (id, conflictId, choice) => ipcRenderer.invoke(channels.resolveConflict, id, conflictId, choice),
 	startScan: (id) => ipcRenderer.invoke(channels.startScan, id),
 	cancelScan: () => ipcRenderer.invoke(channels.cancelScan),
 	onScanState: (callback) => subscribe(channels.onScanState, callback),

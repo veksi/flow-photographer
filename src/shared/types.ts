@@ -101,6 +101,10 @@ export type Conflict =
 			from: 'claude' | 'app';
 	  };
 
+/** What the designer does with a held-back item: add the new one, or keep the old one and drop the new. */
+export const conflictChoices = ['new', 'old'] as const;
+export type ConflictChoice = (typeof conflictChoices)[number];
+
 /** What the editor sends for a screen. `id` is missing for a new one. A screen left out of a save is kept as it is. */
 export interface ScreenEdit {
 	id?: string;

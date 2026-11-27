@@ -6,7 +6,7 @@ import { installBrowser } from './browser.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
 import { devUrl } from './dev-url.ts';
 import { createFlowStore } from './flows.ts';
-import { flowEdits, projectId, projectInput } from './ipc-input.ts';
+import { conflictChoice, conflictId, flowEdits, projectId, projectInput } from './ipc-input.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
 import { run } from './run.ts';
@@ -125,6 +125,9 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.checkSession, (_event, id) => login.check(projectId(id)));
 	ipcMain.handle(channels.getFlows, (_event, id) => flows.get(projectId(id)));
 	ipcMain.handle(channels.saveFlows, (_event, id, edits) => flows.saveEdits(projectId(id), flowEdits(edits)));
+	ipcMain.handle(channels.resolveConflict, (_event, id, key, choice) =>
+		flows.resolveConflict(projectId(id), conflictId(key), conflictChoice(choice))
+	);
 	// Not awaited: the scan reports its progress through scan:state events.
 	ipcMain.handle(channels.startScan, (_event, id) => void scan.start(projectId(id)));
 	ipcMain.handle(channels.cancelScan, () => scan.cancel());

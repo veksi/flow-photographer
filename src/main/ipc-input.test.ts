@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flowEdits, projectId, projectInput } from './ipc-input.ts';
+import { conflictChoice, conflictId, flowEdits, projectId, projectInput } from './ipc-input.ts';
+import { flowKey } from './merge-scan.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 
@@ -66,4 +67,24 @@ test('flowEdits refuses a list too long to be a real one', () => {
 
 	assert.throws(() => flowEdits(Array.from({ length: 200 }, () => flow)), /too long/);
 	assert.equal(flowEdits(Array.from({ length: 100 }, () => flow)).length, 100);
+});
+
+test('conflictId passes a conflict key and refuses anything else', () => {
+	const key = flowKey('a', '/a');
+
+	assert.equal(conflictId(key), key);
+	assert.equal(conflictId('x'.repeat(400)), 'x'.repeat(400));
+
+	for (const bad of ['', 'x'.repeat(401), 42, null, undefined, {}, [key]]) {
+		assert.throws(() => conflictId(bad), /Not a conflict id/, JSON.stringify(bad));
+	}
+});
+
+test('conflictChoice passes new and old and refuses anything else', () => {
+	assert.equal(conflictChoice('new'), 'new');
+	assert.equal(conflictChoice('old'), 'old');
+
+	for (const bad of ['both', 1, undefined, null, 'NEW']) {
+		assert.throws(() => conflictChoice(bad), /Not a choice/, JSON.stringify(bad));
+	}
 });

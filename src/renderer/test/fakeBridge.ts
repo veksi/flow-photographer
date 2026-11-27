@@ -56,6 +56,7 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		}),
 		getFlows: vi.fn(async () => emptyFlows),
 		saveFlows: vi.fn(async () => ({ ok: true as const, list: emptyFlows })),
+		resolveConflict: vi.fn(async () => emptyFlows),
 		startScan: vi.fn(async () => {}),
 		cancelScan: vi.fn(async () => {}),
 		onScanState: vi.fn((callback: (event: ScanEvent) => void) => {
