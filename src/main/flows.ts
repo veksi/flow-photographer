@@ -16,8 +16,12 @@ import { uuidPattern, writeAtomic } from './projects.ts';
 
 export type FlowStore = ReturnType<typeof createFlowStore>;
 
+/** What one scan may return. */
 const maxFlows = 40;
 const maxScreens = 15;
+/** What a list may hold in all: scans add to it and keep what they no longer find. */
+const maxStoredFlows = 500;
+const maxStoredScreens = 100;
 const maxName = 120;
 const accessValues: unknown[] = ['logged-in', 'logged-out', 'unknown'];
 const kinds: unknown[] = ['page', 'state'];
@@ -59,23 +63,31 @@ function uniqueId(wanted: string, taken: Set<string>): string {
  * when the designer edited them), new ones go at the end, and scanned items no longer found are
  * marked missing.
  *
- * `skip` holds the ids not to add back.
+ * A scanned item without an id is the one its name names, so a rescan finds it again; a repeat
+ * within one scan gets `-2`, `-3`, … `skip` holds the ids not to add back, and the list stops
+ * growing at `limit` items.
  */
 function mergeById<
 	T extends { id: string; origin: 'scan' | 'designer'; edited: boolean; missing: boolean },
 	S extends { id?: string; name: string },
->(existing: T[], scanned: S[], skip: Set<string>, build: (old: T | undefined, item: S, id: string) => T): T[] {
+>(
+	existing: T[],
+	scanned: S[],
+	skip: Set<string>,
+	limit: number,
+	build: (old: T | undefined, item: S, id: string) => T
+): T[] {
 	const byId = new Map(existing.map((item) => [item.id, item]));
-	const taken = new Set([...byId.keys(), ...skip]);
+	const seen = new Set<string>();
 	const updated = new Map<string, T>();
 	const added: T[] = [];
 
 	for (const item of scanned) {
-		const old = item.id ? byId.get(item.id) : undefined;
+		const id = uniqueId(item.id || slug(item.name), seen);
+		const old = byId.get(id);
 
-		if (old && !updated.has(old.id)) updated.set(old.id, build(old, item, old.id));
-		else if (!(item.id && skip.has(item.id)))
-			added.push(build(undefined, item, uniqueId(item.id || slug(item.name), taken)));
+		if (old) updated.set(id, build(old, item, id));
+		else if (!skip.has(id) && existing.length + added.length < limit) added.push(build(undefined, item, id));
 	}
 
 	return [...existing.map((item) => updated.get(item.id) ?? { ...item, missing: item.origin === 'scan' }), ...added];
@@ -85,35 +97,43 @@ function mergeById<
  * Merges a scan into the list. `now` is the ISO time of the scan.
  */
 export function mergeScan(list: FlowList, scanned: ScannedFlow[], now: string): FlowList {
-	const flows = mergeById<Flow, ScannedFlow>(list.flows, scanned, new Set(list.dismissed), (old, item, id) => {
-		// The designer's choice always stands; the app's own check stands until the scan is sure.
-		const keepAccess =
-			old !== undefined && (old.accessFrom === 'designer' || (old.accessFrom === 'check' && item.access === 'unknown'));
+	const flows = mergeById<Flow, ScannedFlow>(
+		list.flows,
+		scanned,
+		new Set(list.dismissed),
+		maxStoredFlows,
+		(old, item, id) => {
+			// The designer's choice always stands; the app's own check stands until the scan is sure.
+			const keepAccess =
+				old !== undefined &&
+				(old.accessFrom === 'designer' || (old.accessFrom === 'check' && item.access === 'unknown'));
 
-		return {
-			id,
-			name: old?.edited ? old.name : item.name,
-			start: old?.edited ? old.start : item.start,
-			access: keepAccess ? old.access : item.access,
-			accessFrom: keepAccess ? old.accessFrom : ('scan' as const),
-			origin: old?.origin ?? 'scan',
-			edited: old?.edited ?? false,
-			missing: false,
-			screens: mergeById<Screen, ScannedScreen>(
-				old?.screens ?? [],
-				item.screens,
-				new Set(),
-				(oldScreen, screen, screenId) => ({
-					id: screenId,
-					name: oldScreen?.edited ? oldScreen.name : screen.name,
-					kind: oldScreen?.edited ? oldScreen.kind : screen.kind,
-					origin: oldScreen?.origin ?? 'scan',
-					edited: oldScreen?.edited ?? false,
-					missing: false,
-				})
-			),
-		};
-	});
+			return {
+				id,
+				name: old?.edited ? old.name : item.name,
+				start: old?.edited ? old.start : item.start,
+				access: keepAccess ? old.access : item.access,
+				accessFrom: keepAccess ? old.accessFrom : ('scan' as const),
+				origin: old?.origin ?? 'scan',
+				edited: old?.edited ?? false,
+				missing: false,
+				screens: mergeById<Screen, ScannedScreen>(
+					old?.screens ?? [],
+					item.screens,
+					new Set(),
+					maxStoredScreens,
+					(oldScreen, screen, screenId) => ({
+						id: screenId,
+						name: oldScreen?.edited ? oldScreen.name : screen.name,
+						kind: oldScreen?.edited ? oldScreen.kind : screen.kind,
+						origin: oldScreen?.origin ?? 'scan',
+						edited: oldScreen?.edited ?? false,
+						missing: false,
+					})
+				),
+			};
+		}
+	);
 
 	return { scannedAt: now, dismissed: list.dismissed, flows };
 }
@@ -173,17 +193,27 @@ export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[
 function validateEdits(edits: ScannedFlow[]): Record<string, string> {
 	const errors: Record<string, string> = {};
 
-	if (!Array.isArray(edits) || edits.length > maxFlows * 2) return { list: 'Not a list of flows.' };
+	if (!Array.isArray(edits) || edits.length > maxStoredFlows) return { list: 'Not a list of flows.' };
+
+	const flowIds = new Set<string>();
+
 	edits.forEach((flow, i) => {
+		if (flow?.id && flowIds.has(flow.id)) errors[`${i}.id`] = 'This flow is in the list twice.';
+		if (flow?.id) flowIds.add(flow.id);
 		if (!text(flow?.name)) errors[`${i}.name`] = 'Enter a name.';
 		if (!text(flow?.start).startsWith('/')) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
 		if (!accessValues.includes(flow?.access)) errors[`${i}.access`] = 'Choose whether it needs a login.';
-		if (!Array.isArray(flow?.screens) || flow.screens.length > maxScreens * 2) {
+		if (!Array.isArray(flow?.screens) || flow.screens.length > maxStoredScreens) {
 			errors[`${i}.screens`] = 'Not a list of screens.';
 
 			return;
 		}
+
+		const screenIds = new Set<string>();
+
 		flow.screens.forEach((screen, j) => {
+			if (screen?.id && screenIds.has(screen.id)) errors[`${i}.screens.${j}.id`] = 'This screen is in the flow twice.';
+			if (screen?.id) screenIds.add(screen.id);
 			if (!text(screen?.name)) errors[`${i}.screens.${j}.name`] = 'Enter a name.';
 			if (!kinds.includes(screen?.kind)) errors[`${i}.screens.${j}.kind`] = 'Choose page or state.';
 		});

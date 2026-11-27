@@ -270,3 +270,85 @@ test('the store refuses ids that are not project ids', async () => {
 
 	await assert.rejects(store.get('../x'));
 });
+
+test('a rescan without ids matches flows and screens by name, and keeps dismissed ones out', () => {
+	const noIds: ScannedFlow[] = [
+		{ name: 'Offers', start: '/offers', access: 'unknown', screens: [{ name: 'Offer list', kind: 'page' }] },
+		{ name: 'Log in', start: '/login', access: 'logged-out', screens: [] },
+	];
+	const first = mergeScan({ ...empty, dismissed: ['log-in'] }, noIds, now);
+	const second = mergeScan(first, noIds, now);
+
+	assert.deepEqual(
+		second.flows.map((f) => [f.id, f.missing]),
+		[['offers', false]]
+	);
+	assert.deepEqual(
+		second.flows[0]?.screens.map((s) => [s.id, s.missing]),
+		[['offer-list', false]]
+	);
+});
+
+test('two flows with the same name in one scan keep their ids across rescans', () => {
+	const twins: ScannedFlow[] = [
+		{ name: 'Offers', start: '/offers', access: 'unknown', screens: [] },
+		{ name: 'Offers', start: '/offers/archive', access: 'unknown', screens: [] },
+	];
+	const second = mergeScan(mergeScan(empty, twins, now), twins, now);
+
+	assert.deepEqual(
+		second.flows.map((f) => [f.id, f.start, f.missing]),
+		[
+			['offers', '/offers', false],
+			['offers-2', '/offers/archive', false],
+		]
+	);
+});
+
+test('a list grown by several scans can still be saved, and stops growing at 500 flows', async () => {
+	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
+	const scan = (round: number, count = 40): ScannedFlow[] =>
+		Array.from({ length: count }, (_, i) => ({
+			id: `r${round}-flow-${i}`,
+			name: `Flow ${round}.${i}`,
+			start: `/r${round}/${i}`,
+			access: 'unknown',
+			screens: [],
+		}));
+
+	for (const round of [1, 2, 3]) await store.applyScan(projectId, scan(round), now);
+
+	const grown = await store.get(projectId);
+
+	assert.equal(grown.flows.length, 120);
+
+	const unchanged = grown.flows.map(({ id, name, start, access, screens }) => ({ id, name, start, access, screens }));
+
+	assert.equal((await store.saveEdits(projectId, unchanged)).ok, true);
+
+	let list = empty;
+
+	for (let round = 0; round < 14; round++) list = mergeScan(list, scan(round), now);
+	assert.equal(list.flows.length, 500);
+});
+
+test('saveEdits refuses the same flow or screen twice', async () => {
+	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
+
+	await store.applyScan(projectId, firstScan, now);
+
+	const login = { id: 'log-in', name: 'Log in', start: '/login', access: 'logged-out' as const };
+	const result = await store.saveEdits(projectId, [
+		{
+			...login,
+			screens: [
+				{ id: 'form', name: 'Login form', kind: 'page' },
+				{ id: 'form', name: 'Login form again', kind: 'page' },
+			],
+		},
+		{ ...login, screens: [] },
+	]);
+
+	assert.equal(result.ok, false);
+	assert.deepEqual(Object.keys(!result.ok ? result.errors : {}).sort(), ['0.screens.1.id', '1.id']);
+});
