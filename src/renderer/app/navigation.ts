@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { Project, ProjectList } from '../../shared/types.ts';
 import { useBridge } from '../lib/bridge.tsx';
 import { keys, useProjects, useSetupCheck } from '../lib/queries.ts';
+import { readSnapshotHint } from '../lib/snapshotHint.ts';
 
 /** What the window shows: setup, a project, the project form (new when `id` is null), or the flow editor (a new flow when `flowId` is null). */
 export type View =
@@ -30,10 +31,24 @@ export function useNavigation() {
 	if (!started && setup.data && projects.data) {
 		const newest = projects.data.projects[0];
 
+		const asked = readSnapshotHint().view;
+
 		setStarted(true);
-		if (newest && view.kind === 'setup' && setup.data.every((item) => item.ok)) {
+		if (newest && asked) {
+			void openAsked(newest.id, asked);
+		} else if (newest && view.kind === 'setup' && setup.data.every((item) => item.ok)) {
 			setView({ kind: 'project', id: newest.id });
 		}
+	}
+
+	/** Only for `FLOW_SNAPSHOT` runs: opens the page they ask for on the newest project, whatever Setup says. */
+	async function openAsked(id: string, asked: 'project' | 'flow' | 'form') {
+		if (asked === 'project') return setView({ kind: 'project', id });
+		if (asked === 'form') return setView({ kind: 'form', id });
+
+		const flows = await client.fetchQuery({ queryKey: keys.flows(id), queryFn: () => bridge.getFlows(id) });
+
+		setView({ kind: 'flow', id, flowId: flows.flows[0]?.id ?? null });
 	}
 
 	/** After a project is deleted: Setup is checked again, then the newest project opens if all is ok. */

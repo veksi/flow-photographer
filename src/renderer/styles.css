@@ -166,13 +166,6 @@
 	--color-accent: var(--c-accent);
 	--shadow-seg: var(--c-seg-shadow);
 
-	/* Names the features still use, until the later redesign tasks move them to the tokens above. */
-	--color-bg: var(--c-page);
-	--color-surface: var(--c-card);
-	--color-accent-text: #ffffff;
-	--color-ok: var(--c-ok-fg);
-	--color-bad: var(--c-bad-fg);
-
 	--font-sans: 'Inter Variable', Helvetica, Arial, sans-serif;
 }
 

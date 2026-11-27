@@ -10,7 +10,7 @@ import { Pill } from '../../ui/Pill.tsx';
 import { describe, loginPill, type LineTone } from './describeLogin.ts';
 import { useLoginStatus } from './loginStatus.ts';
 
-const toneClass: Record<LineTone, string> = { '': '', ok: 'text-ok', bad: 'text-bad' };
+const toneClass: Record<LineTone, string> = { '': '', ok: 'text-ok-fg', bad: 'text-bad-fg' };
 
 /** The environment card: the test address, whether the saved login works, and how to log in, check again or log out. */
 export function LoginCard({ project }: { project: Project }) {
@@ -70,10 +70,10 @@ export function LoginCard({ project }: { project: Project }) {
 				aria-labelledby={`env-${id}`}
 				className="grid content-start gap-3.5 rounded-[14px] border border-env-1 bg-card-on px-[18px] py-4 shadow-[0_0_0_3px_color-mix(in_srgb,var(--c-env-1)_15%,transparent)]"
 			>
-				<div className="flex items-center justify-between gap-2">
+				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex items-center gap-2.5">
 						<span aria-hidden="true" className="size-2.5 rounded-[3px] bg-env-1" />
-						<h2 id={`env-${id}`} className="m-0 text-base font-medium">
+						<h2 id={`env-${id}`} className="m-0 text-base font-medium whitespace-nowrap">
 							Test environment
 						</h2>
 					</div>

@@ -5,7 +5,8 @@ import { accessLabels } from './accessLabels.ts';
 import { screensSummary } from './screensSummary.ts';
 
 /** The columns of the flows table: Flow, Starts, Screens, Status and the actions. */
-export const flowColumns = 'grid grid-cols-[minmax(0,3fr)_minmax(0,1.3fr)_minmax(0,2.4fr)_minmax(0,1.6fr)_72px] gap-4';
+export const flowColumns =
+	'grid grid-cols-[minmax(0,2.6fr)_minmax(0,1.2fr)_minmax(0,2.3fr)_minmax(0,1.9fr)_72px] gap-4';
 
 const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral' } as const satisfies Record<
 	Access,
@@ -61,9 +62,9 @@ export function FlowItem({
 				</Pill>
 			</div>
 			<div role="cell" className="grid min-w-0 gap-1.5">
-				<div className="flex items-baseline gap-1.5">
-					<span className="font-medium tabular-nums">{total}</span>
-					<span className="text-xs text-muted">{split}</span>
+				<div className="flex flex-wrap items-baseline gap-x-1.5">
+					<span className="font-medium whitespace-nowrap tabular-nums">{total}</span>
+					<span className="text-xs whitespace-nowrap text-muted">{split}</span>
 				</div>
 				<div aria-hidden="true" className="flex h-1 max-w-[180px] overflow-hidden rounded-[2px] bg-track">
 					<span className="bg-page-bar" style={{ width: `${pagePct}%` }} />

@@ -41,7 +41,10 @@ export function ScanStatus({
 	if (!text) return <div className="flex-1" />;
 
 	return (
-		<p className={`m-0 min-w-0 flex-1 text-right text-[13px] ${failed ? 'text-bad' : 'text-muted'}`} aria-live="polite">
+		<p
+			className={`m-0 min-w-0 flex-1 text-right text-[13px] ${failed ? 'text-bad-fg' : 'text-muted'}`}
+			aria-live="polite"
+		>
 			{text}
 		</p>
 	);

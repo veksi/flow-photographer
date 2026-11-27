@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { readSnapshotHint } from './snapshotHint.ts';
 
 export type ThemeChoice = 'system' | 'dark' | 'light';
 
@@ -8,8 +9,12 @@ const choices: readonly string[] = ['system', 'dark', 'light'];
 /** The media query that says whether the Mac is in dark mode. */
 export const darkQuery = '(prefers-color-scheme: dark)';
 
-/** The saved choice. System when nothing valid is saved, or when the storage can't be read. */
+/** The saved choice (or the theme a snapshot run asked for). System when nothing valid is saved, or when the storage can't be read. */
 export function readChoice(): ThemeChoice {
+	const asked = readSnapshotHint().theme;
+
+	if (asked) return asked;
+
 	try {
 		const stored = localStorage.getItem(storageKey);
 		return stored !== null && choices.includes(stored) ? (stored as ThemeChoice) : 'system';

@@ -9,7 +9,8 @@ Electron app for designers: screenshots of a project's screens into Figma. Plan:
 - Vite builds only the window (`dist/renderer/`) and the preload (`dist/preload.cjs`). The preload is built as CommonJS: sandboxed preloads can't be ES modules. The app builds itself on start when `dist/` is missing or from another commit.
 - The window has no Node access (`contextIsolation`, `sandbox`, no `nodeIntegration`) and a strict CSP. Anything that touches the Mac goes through a named function in `src/preload/preload.ts`, handled in `src/main/`. Main checks every value the window sends.
 - The window is React. Show values as text in JSX. Never use `dangerouslySetInnerHTML`, and never build an `href` or `src` from data.
-- The built `index.html` must carry exactly the strict CSP. `vite/csp.ts` checks it on every build. Only `pnpm dev` loosens it, for the Vite client.
+- The built `index.html` must carry exactly the strict CSP (`default-src 'none'`, with `script-src`, `style-src` and `font-src` limited to `'self'`). `vite/csp.ts` checks it on every build. Only `pnpm dev` loosens it, for the Vite client.
+- Never use a licensed font; the window uses Inter (`@fontsource-variable/inter`).
 - Run commands with `run()` (`src/main/run.ts`): no shell, arguments as an array.
 - Headless Claude runs (`claude -p`, e.g. the scan in `src/main/scan.ts`) get read-only tools and deny rules for `.env` files, keys and `.auth/`. Never put a password, session or cookie in a prompt.
 - The app never stores, reads or types a password or one-time code, and never submits a login form: designers log in themselves. Session files (`<userData>/sessions/`) are never logged, printed or read by Claude; Claude only gets their path.

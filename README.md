@@ -60,13 +60,18 @@ pnpm lint           # oxlint, with the React hooks rules
 pnpm format         # Prettier
 FLOW_SNAPSHOT=/tmp/window.png pnpm start   # save a picture of the window, print its text, quit
 FLOW_USER_DATA=$(mktemp -d) pnpm start     # start with no projects, in a throwaway folder
+FLOW_SNAPSHOT=/tmp/window.png FLOW_THEME=light FLOW_VIEW=flow pnpm start   # the same, in a theme and on a page
 node scripts/login-test-site.ts            # a local site with a login form, for trying the login window
 ```
+
+The window has a dark, a light and a System theme. Pick one with the switch at the bottom of the sidebar. System follows the Mac's appearance. The choice is kept in the window's local storage.
+
+With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` (`project`, `flow` or `form`) opens the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok. Any other value is ignored. A normal run reads neither.
 
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
 - `src/shared/`: types only. The bridge contract and the values both sides use.
-- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries and events).
+- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (one set per theme, set by `data-theme` on `<html>`), and the font is Inter.
 - `scripts/`: small TypeScript scripts, run with node.
 
 The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the sidebar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.

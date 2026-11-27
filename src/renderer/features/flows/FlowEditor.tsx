@@ -101,7 +101,7 @@ export function FlowEditor({
 				onCancel={onCancel}
 			/>
 			<div className="flex flex-wrap items-start gap-7">
-				<div className="grid min-w-0 flex-[999_1_560px] gap-5">
+				<div className="grid min-w-0 flex-[999_1_520px] gap-5">
 					<FlowDetails
 						title={existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}
 						name={name}

@@ -41,6 +41,15 @@ describe('readChoice', () => {
 		expect(readChoice()).toBe('light');
 	});
 
+	it('uses the theme a snapshot run asks for over the stored one', () => {
+		localStorage.setItem('flow-theme', 'dark');
+		window.location.hash = '#theme=light';
+
+		expect(readChoice()).toBe('light');
+
+		window.location.hash = '';
+	});
+
 	it('falls back to system when nothing or something invalid is stored', () => {
 		expect(readChoice()).toBe('system');
 

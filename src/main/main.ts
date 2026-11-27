@@ -13,6 +13,7 @@ import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
 import { checkSetup } from './setup-check.ts';
 import { loadShellPath } from './shell-path.ts';
+import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, applyUpdate, checkForUpdate, gitInfo } from './updater.ts';
 
 const appName = 'Flow Photographer';
@@ -110,7 +111,7 @@ function createWindow(dev: string | null) {
 	});
 	// Dev: the Vite dev server (`pnpm dev`). Otherwise the built window, which the build check made sure is current.
 	if (dev) void window.loadURL(dev);
-	else void window.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));
+	else void window.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'), { hash: snapshotHash(process.env) });
 }
 
 /**
