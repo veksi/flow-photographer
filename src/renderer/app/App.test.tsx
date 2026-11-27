@@ -1,6 +1,6 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { SetupItem } from '../../shared/types.ts';
+import type { FlowList, SetupItem } from '../../shared/types.ts';
 import { keys } from '../lib/queries.ts';
 import { fakeBridge, projectFixture, type FakeBridge } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
@@ -202,5 +202,59 @@ describe('App', () => {
 
 		expect(await screen.findByText('v0.1.0 · abc1234')).toBeInTheDocument();
 		expect(screen.getByText('Flow Photographer')).toBeInTheDocument();
+	});
+	describe('flows', () => {
+		const flowList: FlowList = {
+			scannedAt: null,
+			dismissed: [],
+			flows: [
+				{
+					id: 'cart',
+					name: 'Cart',
+					start: '/cart',
+					access: 'logged-out',
+					accessFrom: 'scan',
+					origin: 'scan',
+					edited: false,
+					missing: false,
+					screens: [],
+				},
+			],
+		};
+		const flowBridge = () =>
+			fakeBridge({
+				checkSetup: vi.fn(async () => [ok]),
+				listProjects: vi.fn(async () => ({ projects: [alpha], notice: null })),
+				getFlows: vi.fn(async () => flowList),
+			});
+
+		test('the flow editor keeps what is typed when a scan event refetches the flows', async () => {
+			const bridge = flowBridge();
+			const { user } = renderWithApp(<App />, { bridge });
+
+			await user.click(await screen.findByRole('button', { name: 'Add flow' }));
+			await user.type(screen.getByLabelText('Name'), 'Checkout');
+			await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done' }));
+			await waitFor(() => expect(bridge.getFlows).toHaveBeenCalledTimes(2));
+
+			expect(screen.getByRole('heading', { level: 1, name: 'Add a flow to Alpha' })).toBeInTheDocument();
+			expect(screen.getByLabelText('Name')).toHaveValue('Checkout');
+		});
+
+		test('an expanded flow is still expanded after the editor is cancelled', async () => {
+			const { user } = renderWithApp(<App />, { bridge: flowBridge() });
+
+			await user.click(await screen.findByText('Cart'));
+			await user.click(
+				within(screen.getByText('Cart').closest('details') as HTMLElement).getByRole('button', { name: 'Edit' })
+			);
+
+			expect(await screen.findByRole('heading', { level: 1, name: 'Edit Cart' })).toBeInTheDocument();
+
+			await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+			expect(await screen.findByText('Cart')).toBeInTheDocument();
+			await waitFor(() => expect(screen.getByText('Cart').closest('details')).toHaveAttribute('open'));
+		});
 	});
 });
