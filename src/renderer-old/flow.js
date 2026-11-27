@@ -1,5 +1,5 @@
 /**
- * The window's only way to the Mac: the functions `src/main/preload.cjs` exposes as `window.flow`.
+ * The window's only way to the Mac: the functions `dist/preload.cjs` exposes as `window.flow`.
  */
 
 /** @typedef {import('../main/setup-check.js').SetupItem} SetupItem */

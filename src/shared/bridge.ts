@@ -37,9 +37,9 @@ export const channels = {
 	cancelScan: 'scan:cancel',
 	onScanState: 'scan:state',
 	onLoginState: 'login:state',
-} as const;
+} as const satisfies Record<keyof FlowBridge, string>;
 
-/** The window's only way to the Mac: the functions `preload.cjs` exposes as `window.flow`. */
+/** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
 export interface FlowBridge {
 	appInfo: () => Promise<AppInfo>;
 	checkSetup: () => Promise<SetupItem[]>;

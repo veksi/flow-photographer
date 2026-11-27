@@ -61,7 +61,7 @@ node scripts/login-test-site.ts            # a local site with a login form, for
 ```
 
 - `src/main/`: the Electron main process. Everything that runs commands or touches the Mac lives here.
-- `src/main/preload.cjs`: the only bridge to the window. Keep it to a few named functions.
+- `src/preload/preload.ts` (built to `dist/preload.cjs`): the only bridge to the window. Keep it to a few named functions.
 - `src/renderer/`: the window. No Node access; values are shown with `textContent`, never as HTML.
 
 Dependencies are pinned to exact versions at least 7 days old (`pnpm-workspace.yaml`), and no dependency may run an install script.

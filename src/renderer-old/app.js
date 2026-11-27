@@ -1,5 +1,5 @@
 /**
- * The window. It reaches the Mac only through `flow` (see `src/main/preload.cjs`), and shows every
+ * The window. It reaches the Mac only through `flow` (see `dist/preload.cjs`), and shows every
  * value with textContent, never as markup.
  */
 import { button, byId, el } from './dom.js';

@@ -1,14 +1,18 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { channels } from '../shared/bridge.ts';
+import type { ProjectInput, ScannedFlow } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
+import { ensureBuilt } from './build-check.ts';
 import { createFlowStore } from './flows.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
+import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
 import { checkSetup } from './setup-check.ts';
 import { loadShellPath } from './shell-path.ts';
-import { applyUpdate, checkForUpdate, gitInfo } from './updater.ts';
+import { appRoot, applyUpdate, checkForUpdate, gitInfo } from './updater.ts';
 
 const appName = 'Flow Photographer';
 
@@ -16,14 +20,11 @@ app.setName(appName);
 // For snapshots and tests: keep projects and sessions in a throwaway folder.
 if (process.env.FLOW_USER_DATA) app.setPath('userData', process.env.FLOW_USER_DATA);
 
-/** @typedef {import('../shared/types.ts').ProjectInput} ProjectInput */
-
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const projectFields = ['id', 'name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
 const maxFieldLength = 2000;
 
-/** @param {unknown} id */
-function projectId(id) {
+function projectId(id: unknown): string {
 	if (typeof id !== 'string' || !uuidPattern.test(id)) throw new Error('Not a project id.');
 
 	return id;
@@ -31,15 +32,11 @@ function projectId(id) {
 
 /**
  * The window is not trusted: only known fields, strings or null, of sane length.
- *
- * @param {unknown} input
- * @returns {ProjectInput}
  */
-function projectInput(input) {
+function projectInput(input: unknown): ProjectInput {
 	if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Not a project.');
 
-	/** @type {Record<string, string | null>} */
-	const fields = {};
+	const fields: Record<string, string | null> = {};
 
 	for (const [key, value] of Object.entries(input)) {
 		if (!projectFields.includes(key)) throw new Error(`Unknown field: ${key}`);
@@ -58,11 +55,7 @@ function projectInput(input) {
 	};
 }
 
-/**
- * @param {string} channel
- * @param {unknown} event
- */
-function sendToWindows(channel, event) {
+function sendToWindows(channel: string, event: unknown) {
 	for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, event);
 }
 
@@ -70,11 +63,8 @@ const maxEditsLength = 200_000;
 
 /**
  * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
- *
- * @param {unknown} edits
- * @returns {import('../shared/types.ts').ScannedFlow[]}
  */
-function flowEdits(edits) {
+function flowEdits(edits: unknown): ScannedFlow[] {
 	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {
 		throw new Error('Not a list of flows.');
 	}
@@ -85,7 +75,8 @@ function flowEdits(edits) {
 
 /**
  * The window shows only the app's own files. It has no Node access: everything that touches the
- * Mac goes through the few functions in `preload.cjs`, handled here.
+ * Mac goes through the few functions in `src/preload/preload.ts` (built to `dist/preload.cjs`),
+ * handled here.
  */
 function createWindow() {
 	const window = new BrowserWindow({
@@ -96,7 +87,7 @@ function createWindow() {
 		title: appName,
 		show: false,
 		webPreferences: {
-			preload: path.join(import.meta.dirname, 'preload.cjs'),
+			preload: path.join(appRoot, 'dist', 'preload.cjs'),
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
@@ -118,10 +109,8 @@ function createWindow() {
 /**
  * For checking the window from a script: `FLOW_SNAPSHOT=/tmp/window.png pnpm start` saves a
  * picture of the window once its checks have run, prints the window's text, and quits.
- *
- * @param {BrowserWindow} window
  */
-async function snapshotAndQuit(window) {
+async function snapshotAndQuit(window: BrowserWindow) {
 	const settleMs = 6000;
 
 	await new Promise((resolve) => setTimeout(resolve, settleMs));
@@ -140,37 +129,40 @@ async function snapshotAndQuit(window) {
  */
 function registerProjectHandlers() {
 	const store = createProjectStore({ dataDir: app.getPath('userData'), picturesDir: app.getPath('pictures') });
-	const login = createLoginManager({ store, emit: (event) => sendToWindows('login:state', event) });
+	const login = createLoginManager({ store, emit: (event) => sendToWindows(channels.onLoginState, event) });
 	const flows = createFlowStore({ dataDir: app.getPath('userData') });
-	const scan = createScanManager({ projects: store, flows, emit: (event) => sendToWindows('scan:state', event) });
+	const scan = createScanManager({
+		projects: store,
+		flows,
+		emit: (event) => sendToWindows(channels.onScanState, event),
+	});
 
-	ipcMain.handle('projects:list', () => store.list());
-	ipcMain.handle('projects:save', (_event, input) => store.save(projectInput(input)));
-	ipcMain.handle('projects:delete', async (_event, id) => {
+	ipcMain.handle(channels.listProjects, () => store.list());
+	ipcMain.handle(channels.saveProject, (_event, input) => store.save(projectInput(input)));
+	ipcMain.handle(channels.deleteProject, async (_event, id) => {
 		if (login.activeProjectId() === projectId(id)) await login.cancel();
 		if (scan.runningProjectId() === projectId(id)) scan.cancel();
 		await store.remove(projectId(id));
 		await flows.remove(projectId(id));
 	});
-	ipcMain.handle('dialog:pick-folder', async (event) => {
+	ipcMain.handle(channels.pickFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
-		/** @type {Electron.OpenDialogOptions} */
-		const options = { properties: ['openDirectory', 'createDirectory'] };
+		const options: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] };
 		const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
 
 		return result.canceled ? null : (result.filePaths[0] ?? null);
 	});
-	ipcMain.handle('login:start', (_event, id) => login.start(projectId(id)));
-	ipcMain.handle('login:confirm', () => login.confirm());
-	ipcMain.handle('login:cancel', () => login.cancel());
-	ipcMain.handle('login:logout', (_event, id) => store.clearSession(projectId(id)));
-	ipcMain.handle('session:check', (_event, id) => login.check(projectId(id)));
-	ipcMain.handle('flows:get', (_event, id) => flows.get(projectId(id)));
-	ipcMain.handle('flows:save', (_event, id, edits) => flows.saveEdits(projectId(id), flowEdits(edits)));
+	ipcMain.handle(channels.startLogin, (_event, id) => login.start(projectId(id)));
+	ipcMain.handle(channels.confirmLogin, () => login.confirm());
+	ipcMain.handle(channels.cancelLogin, () => login.cancel());
+	ipcMain.handle(channels.logout, (_event, id) => store.clearSession(projectId(id)));
+	ipcMain.handle(channels.checkSession, (_event, id) => login.check(projectId(id)));
+	ipcMain.handle(channels.getFlows, (_event, id) => flows.get(projectId(id)));
+	ipcMain.handle(channels.saveFlows, (_event, id, edits) => flows.saveEdits(projectId(id), flowEdits(edits)));
 	// Not awaited: the scan reports its progress through scan:state events.
-	ipcMain.handle('scan:start', (_event, id) => void scan.start(projectId(id)));
-	ipcMain.handle('scan:cancel', () => scan.cancel());
-	ipcMain.handle('browser:install', async () => {
+	ipcMain.handle(channels.startScan, (_event, id) => void scan.start(projectId(id)));
+	ipcMain.handle(channels.cancelScan, () => scan.cancel());
+	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 
 		return result.ok
@@ -179,10 +171,10 @@ function registerProjectHandlers() {
 	});
 }
 
-ipcMain.handle('setup:check', () => checkSetup());
-ipcMain.handle('app:info', async () => ({ name: appName, version: app.getVersion(), ...(await gitInfo()) }));
-ipcMain.handle('update:check', () => checkForUpdate());
-ipcMain.handle('update:apply', async () => {
+ipcMain.handle(channels.checkSetup, () => checkSetup());
+ipcMain.handle(channels.appInfo, async () => ({ name: appName, version: app.getVersion(), ...(await gitInfo()) }));
+ipcMain.handle(channels.checkForUpdate, () => checkForUpdate());
+ipcMain.handle(channels.applyUpdate, async () => {
 	const result = await applyUpdate();
 
 	if (result.ok && result.updated) {
@@ -193,19 +185,67 @@ ipcMain.handle('update:apply', async () => {
 	return result;
 });
 
+/** False until the build is in place: the Dock icon must not open a window onto a missing or failed build. */
+let windowsAllowed = false;
+
 app.on('window-all-closed', () => {
 	if (process.platform !== 'darwin') app.quit();
 });
 app.on('activate', () => {
-	if (BrowserWindow.getAllWindows().length === 0) createWindow();
+	if (windowsAllowed && BrowserWindow.getAllWindows().length === 0) createWindow();
 });
+
+/** The small window that shows "Updating the app…" while the build runs, or why it failed. */
+function createBuildWindow() {
+	const window = new BrowserWindow({
+		width: 420,
+		height: 180,
+		title: appName,
+		resizable: false,
+		minimizable: false,
+		maximizable: false,
+		webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+	});
+
+	window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	window.webContents.on('will-navigate', (event) => event.preventDefault());
+
+	return window;
+}
+
+async function head() {
+	const result = await run('git', ['rev-parse', 'HEAD'], { cwd: appRoot });
+
+	return result.ok && result.stdout !== '' ? result.stdout : null;
+}
 
 async function start() {
 	await app.whenReady();
 	// Before anything runs a command: Finder and the Dock start apps with a minimal PATH.
 	await loadShellPath();
+
+	let buildWindow = null as BrowserWindow | null;
+
+	// In dev (`FLOW_DEV_URL`) the window comes from the Vite dev server, so there is nothing to build.
+	if (!process.env.FLOW_DEV_URL) {
+		const built = await ensureBuilt({
+			appRoot,
+			head,
+			build: () => run('pnpm', ['build'], { cwd: appRoot, timeoutMs: 300_000 }),
+			show: (html) => {
+				buildWindow ??= createBuildWindow();
+				void buildWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+			},
+		});
+
+		// A failed build leaves the error on screen and the app window unopened.
+		if (!built.ok) return;
+	}
+
+	windowsAllowed = true;
 	registerProjectHandlers();
 	createWindow();
+	buildWindow?.close();
 }
 
 // Not awaited: Electron fires `ready` only after this module has finished loading, so a

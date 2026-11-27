@@ -4,7 +4,7 @@
 	"private": true,
 	"description": "Desktop app that takes screenshots of a project's screens and puts them in Figma.",
 	"type": "module",
-	"main": "src/main/main.js",
+	"main": "src/main/main.ts",
 	"scripts": {
 		"start": "electron .",
 		"build": "vite build && vite build -c vite.preload.config.ts && node scripts/stamp-build.ts",

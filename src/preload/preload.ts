@@ -1,29 +1,39 @@
 // The only bridge between the window and the Mac. Built to `dist/preload.cjs`: sandboxed preloads must be CommonJS.
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { channels, type FlowBridge } from '../shared/bridge.ts';
 
-contextBridge.exposeInMainWorld('flow', {
-	appInfo: () => ipcRenderer.invoke('app:info'),
-	checkSetup: () => ipcRenderer.invoke('setup:check'),
-	checkForUpdate: () => ipcRenderer.invoke('update:check'),
-	applyUpdate: () => ipcRenderer.invoke('update:apply'),
-	listProjects: () => ipcRenderer.invoke('projects:list'),
-	saveProject: (input: unknown) => ipcRenderer.invoke('projects:save', input),
-	deleteProject: (id: string) => ipcRenderer.invoke('projects:delete', id),
-	pickFolder: () => ipcRenderer.invoke('dialog:pick-folder'),
-	startLogin: (id: string) => ipcRenderer.invoke('login:start', id),
-	confirmLogin: () => ipcRenderer.invoke('login:confirm'),
-	cancelLogin: () => ipcRenderer.invoke('login:cancel'),
-	logout: (id: string) => ipcRenderer.invoke('login:logout', id),
-	checkSession: (id: string) => ipcRenderer.invoke('session:check', id),
-	installBrowser: () => ipcRenderer.invoke('browser:install'),
-	getFlows: (id: string) => ipcRenderer.invoke('flows:get', id),
-	saveFlows: (id: string, edits: unknown) => ipcRenderer.invoke('flows:save', id, edits),
-	startScan: (id: string) => ipcRenderer.invoke('scan:start', id),
-	cancelScan: () => ipcRenderer.invoke('scan:cancel'),
-	onScanState: (callback: (state: unknown) => void) => {
-		ipcRenderer.on('scan:state', (_event, state) => callback(state));
-	},
-	onLoginState: (callback: (state: unknown) => void) => {
-		ipcRenderer.on('login:state', (_event, state) => callback(state));
-	},
-});
+/** Listens to a pushed event; the returned function stops listening. */
+function subscribe<Event>(channel: string, callback: (event: Event) => void): () => void {
+	const listener = (_event: IpcRendererEvent, event: Event) => callback(event);
+
+	ipcRenderer.on(channel, listener);
+
+	return () => {
+		ipcRenderer.removeListener(channel, listener);
+	};
+}
+
+const bridge: FlowBridge = {
+	appInfo: () => ipcRenderer.invoke(channels.appInfo),
+	checkSetup: () => ipcRenderer.invoke(channels.checkSetup),
+	checkForUpdate: () => ipcRenderer.invoke(channels.checkForUpdate),
+	applyUpdate: () => ipcRenderer.invoke(channels.applyUpdate),
+	listProjects: () => ipcRenderer.invoke(channels.listProjects),
+	saveProject: (input) => ipcRenderer.invoke(channels.saveProject, input),
+	deleteProject: (id) => ipcRenderer.invoke(channels.deleteProject, id),
+	pickFolder: () => ipcRenderer.invoke(channels.pickFolder),
+	startLogin: (id) => ipcRenderer.invoke(channels.startLogin, id),
+	confirmLogin: () => ipcRenderer.invoke(channels.confirmLogin),
+	cancelLogin: () => ipcRenderer.invoke(channels.cancelLogin),
+	logout: (id) => ipcRenderer.invoke(channels.logout, id),
+	checkSession: (id) => ipcRenderer.invoke(channels.checkSession, id),
+	installBrowser: () => ipcRenderer.invoke(channels.installBrowser),
+	getFlows: (id) => ipcRenderer.invoke(channels.getFlows, id),
+	saveFlows: (id, edits) => ipcRenderer.invoke(channels.saveFlows, id, edits),
+	startScan: (id) => ipcRenderer.invoke(channels.startScan, id),
+	cancelScan: () => ipcRenderer.invoke(channels.cancelScan),
+	onScanState: (callback) => subscribe(channels.onScanState, callback),
+	onLoginState: (callback) => subscribe(channels.onLoginState, callback),
+};
+
+contextBridge.exposeInMainWorld('flow', bridge);
