@@ -1,1 +1,51 @@
 @import 'tailwindcss';
+
+/* The window's colours: light by default, the dark set when the Mac is in dark mode. */
+@theme {
+	--color-bg: #f6f6f8;
+	--color-surface: #ffffff;
+	--color-line: #e3e3e8;
+	--color-text: #1d1d22;
+	--color-muted: #6b6b76;
+	--color-accent: #4b3fd8;
+	--color-accent-text: #ffffff;
+	--color-ok: #1f7a3d;
+	--color-bad: #b42318;
+	--radius-card: 10px;
+	--font-sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--color-bg: #17171b;
+		--color-surface: #212127;
+		--color-line: #34343c;
+		--color-text: #ececf1;
+		--color-muted: #9b9ba6;
+		--color-accent: #8b82ff;
+		--color-accent-text: #15151a;
+		--color-ok: #4cc27a;
+		--color-bad: #ff7a6b;
+	}
+}
+
+@layer base {
+	:root {
+		color-scheme: light dark;
+	}
+
+	/* The 14px base is on the body, not the root, so Tailwind's rem spacing stays at its usual sizes. */
+	body {
+		font-family: var(--font-sans);
+		font-size: 14px;
+		line-height: 1.45;
+		background: var(--color-bg);
+		color: var(--color-text);
+	}
+
+	h1,
+	h2 {
+		font-size: 16px;
+		font-weight: bold;
+	}
+}

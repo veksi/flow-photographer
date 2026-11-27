@@ -1,0 +1,69 @@
+import { vi } from 'vitest';
+import type { FlowBridge } from '../../shared/bridge.ts';
+import type { FlowList, LoginEvent, Project, ScanEvent } from '../../shared/types.ts';
+
+/** A project for tests. Values are made up. */
+export function projectFixture(overrides: Partial<Project> = {}): Project {
+	return {
+		id: 'alpha',
+		name: 'Alpha',
+		testAddress: 'https://alpha.example.com',
+		appRepo: null,
+		e2eRepo: null,
+		figmaPage: null,
+		screenshotFolder: '/tmp/alpha',
+		createdAt: '2026-11-01T10:00:00.000Z',
+		session: null,
+		...overrides,
+	};
+}
+
+export const emptyFlows: FlowList = { scannedAt: null, dismissed: [], flows: [] };
+
+export type FakeBridge = FlowBridge & {
+	emitLogin: (event: LoginEvent) => void;
+	emitScan: (event: ScanEvent) => void;
+};
+
+/** A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin` and `emitScan` push events to the subscribers. */
+export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
+	const loginListeners = new Set<(event: LoginEvent) => void>();
+	const scanListeners = new Set<(event: ScanEvent) => void>();
+	const bridge: FlowBridge = {
+		appInfo: vi.fn(async () => ({ name: 'Flow Photographer', version: '0.1.0', commit: 'abc1234', branch: 'main' })),
+		checkSetup: vi.fn(async () => []),
+		checkForUpdate: vi.fn(async () => ({ state: 'up-to-date' as const })),
+		applyUpdate: vi.fn(async () => ({ ok: true, updated: true })),
+		listProjects: vi.fn(async () => ({ projects: [], notice: null })),
+		saveProject: vi.fn(async () => ({ ok: true as const, project: projectFixture() })),
+		deleteProject: vi.fn(async () => {}),
+		pickFolder: vi.fn(async () => null),
+		startLogin: vi.fn(async () => {}),
+		confirmLogin: vi.fn(async () => {}),
+		cancelLogin: vi.fn(async () => {}),
+		logout: vi.fn(async () => projectFixture()),
+		checkSession: vi.fn(async () => ({ state: 'none' as const })),
+		installBrowser: vi.fn(async () => ({ ok: true })),
+		onLoginState: vi.fn((callback: (event: LoginEvent) => void) => {
+			loginListeners.add(callback);
+
+			return () => void loginListeners.delete(callback);
+		}),
+		getFlows: vi.fn(async () => emptyFlows),
+		saveFlows: vi.fn(async () => ({ ok: true as const, list: emptyFlows })),
+		startScan: vi.fn(async () => {}),
+		cancelScan: vi.fn(async () => {}),
+		onScanState: vi.fn((callback: (event: ScanEvent) => void) => {
+			scanListeners.add(callback);
+
+			return () => void scanListeners.delete(callback);
+		}),
+		...overrides,
+	};
+
+	return {
+		...bridge,
+		emitLogin: (event) => loginListeners.forEach((listener) => listener(event)),
+		emitScan: (event) => scanListeners.forEach((listener) => listener(event)),
+	};
+}
