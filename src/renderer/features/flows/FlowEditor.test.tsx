@@ -664,6 +664,93 @@ describe('FlowEditor', () => {
 		expect(screen.queryByText('Not found in last scan')).not.toBeInTheDocument();
 	});
 
+	test('a removed screen goes back to its stored name and kind, in the rows and in the save', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), screenFixture('s2', 'B')]));
+		const saveFlows = vi.fn(async () => ({ ok: true as const, list }));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
+			bridge: fakeBridge({ saveFlows }),
+		});
+
+		const first = () => screen.getAllByLabelText('Screen name')[0] as HTMLElement;
+
+		await user.clear(first());
+		await user.click(
+			within(screen.getAllByRole('radiogroup', { name: 'Page or state' })[0] as HTMLElement).getByRole('radio', {
+				name: 'State',
+			})
+		);
+		await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[0] as HTMLElement);
+
+		// Under Deleted it shows the stored name.
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 1' }));
+		expect(within(screen.getByRole('listitem')).getByText('A')).toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({
+				screens: [
+					{ id: 's1', name: 'A', kind: 'page', deleted: true },
+					{ id: 's2', name: 'B', kind: 'page', deleted: false },
+				],
+			}),
+		]);
+	});
+
+	test('a restored screen comes back with its stored name and kind', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.type(screen.getByLabelText('Screen name'), ' edited');
+		await user.click(screen.getByRole('button', { name: 'Remove screen' }));
+		await user.click(screen.getByRole('radio', { name: 'Deleted · 1' }));
+		await user.click(screen.getByRole('button', { name: 'Restore' }));
+
+		expect(screenNames()).toEqual(['A']);
+	});
+
+	test('Move up and Move down step over a deleted row', async () => {
+		const gone = { ...screenFixture('s2', 'y'), deleted: true };
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'x'), gone, screenFixture('s3', 'z')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		expect(screen.getAllByRole('button', { name: 'Move up' })[0]).toBeDisabled();
+		expect(screen.getAllByRole('button', { name: 'Move down' })[1]).toBeDisabled();
+
+		await user.click(screen.getAllByRole('button', { name: 'Move up' })[1] as HTMLElement);
+		expect(screenNames()).toEqual(['z', 'x']);
+		expect(screen.getAllByRole('button', { name: 'Move up' })[0]).toBeDisabled();
+		expect(screen.getAllByRole('button', { name: 'Move down' })[1]).toBeDisabled();
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+			expect.objectContaining({
+				screens: [
+					{ id: 's3', name: 'z', kind: 'page', deleted: false },
+					{ id: 's1', name: 'x', kind: 'page', deleted: false },
+					{ id: 's2', name: 'y', kind: 'page', deleted: true },
+				],
+			}),
+		]);
+	});
+
+	test('a refused save of a flow that is not first shows its error under Name', async () => {
+		const list = listOf(flowFixture('a', []), flowFixture('b', []));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="b" {...handlers()} />, {
+			bridge: fakeBridge({
+				saveFlows: vi.fn(async () => ({ ok: false as const, errors: { '0.name': 'Enter a name.' } })),
+			}),
+		});
+
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		const error = await screen.findByText('Enter a name.');
+
+		expect(error.previousElementSibling).toBe(screen.getByLabelText('Name'));
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ id: 'b' })]);
+	});
+
 	test('keeps the typed values when an event arrives', async () => {
 		const { bridge, user } = renderWithApp(
 			<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />

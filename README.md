@@ -44,9 +44,9 @@ Each project has a list of flows, such as "Create an offer", and each flow lists
 
 **Scan project** has Claude read the app repo and suggest the list. It runs on your own Claude Code login and can only read files. It is never allowed to open `.env` files or keys, and it does not load Claude settings or hooks from the app repo. A scan takes a few minutes.
 
-Scanning again keeps your edits and your order. New flows go at the end, and flows it no longer finds are marked "Not found in last scan" instead of deleted. Flows you delete stay deleted.
+Scanning again keeps your edits and your order. New flows go at the end, and flows it no longer finds are marked "Not found in last scan" instead of deleted.
 
-Flows you ignore or delete, and screens you delete, are hidden, and you can bring them back. Screens deleted before this version may come back once on the next Refresh.
+Flows you ignore or delete, and screens you delete, are hidden. A Refresh never adds them back. You can bring them back yourself: Hidden in the Flows panel, Deleted in the flow editor. Screens deleted before this version may come back once on the next Refresh.
 
 Each flow shows whether it starts logged in or logged out. Claude decides this from the route guards. When it can't tell, the app opens the start page without a login to check. You can change it on the flow.
 

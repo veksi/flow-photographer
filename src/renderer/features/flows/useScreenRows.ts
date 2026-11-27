@@ -5,11 +5,13 @@ import type { ScreenRow } from './ScreenRows.tsx';
 /**
  * The flow editor's screens in order, deleted ones included: the rows (with the ids of those the last scan did not find
  * in `missing`), and what the designer does with them. A row added by hand takes the focus. Removing a stored row marks it
- * deleted, and it stays where it is until it is restored; a row added by hand is just dropped.
+ * deleted, with the name and kind it was opened with, and it stays where it is until it is restored; a row added by hand
+ * is just dropped.
  */
 export function useScreenRows(initial: ScreenEdit[], missing: ReadonlySet<string>) {
+	const [stored] = useState(initial);
 	const [rows, setRows] = useState<ScreenRow[]>(() =>
-		initial.map(({ id, name, kind, deleted }) => ({
+		stored.map(({ id, name, kind, deleted }) => ({
 			key: crypto.randomUUID(),
 			name,
 			kind,
@@ -49,7 +51,9 @@ export function useScreenRows(initial: ScreenEdit[], missing: ReadonlySet<string
 			current.flatMap((row) => {
 				if (row.key !== key) return [row];
 
-				return row.id === undefined ? [] : [{ ...row, deleted: true }];
+				const was = stored.find((screen) => row.id !== undefined && screen.id === row.id);
+
+				return was ? [{ ...row, name: was.name, kind: was.kind, deleted: true }] : [];
 			})
 		);
 	}
