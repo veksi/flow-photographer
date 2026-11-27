@@ -193,6 +193,15 @@ for (const state of ['ignored', 'deleted'] as FlowState[]) {
 	});
 }
 
+for (const state of ['ignored', 'deleted'] as FlowState[]) {
+	test(`a scan leaves the access of a flow that is ${state} alone`, async () => {
+		const stored = await base([checkout], ([flow]) => [edit(flow!, { state })]);
+		const { list } = mergeScan(stored, [{ ...checkout, access: 'logged-in' }], t1);
+
+		assert.deepEqual([only(list).access, only(list).accessFrom], ['unknown', 'scan']);
+	});
+}
+
 test('a deleted flow is not added back', async () => {
 	const { list, summary } = mergeScan(
 		await base([checkout], ([flow]) => [edit(flow!, { state: 'deleted' })]),

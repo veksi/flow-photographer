@@ -76,8 +76,8 @@ function mergeScreens(existing: Screen[], scanned: ScannedScreen[], takesNew: bo
  * A scan only adds: new flows go at the end, new screens at the end of an active flow. It never
  * changes an existing flow or screen (name, start, kind, order, state) and never adds back what the
  * designer deleted. It marks what it no longer finds as missing, hidden items too, and clears the
- * mark when the item is back. The one thing it fills in is an access that is still "Not sure" and
- * that the designer did not set.
+ * mark when the item is back. The one thing it fills in is the access of an active flow that is still "Not sure"
+ * and that the designer did not set.
  *
  * A scanned flow without an id is the one its name names; a repeat within one scan gets `-2`,
  * `-3`, … The list stops growing at 500 flows, and `summary.leftOut` counts the flows that did not fit.
@@ -108,7 +108,11 @@ export function mergeScan(
 	const flows = list.flows.map((flow): Flow => {
 		const item = found.get(flow.id);
 		const fillsAccess =
-			item !== undefined && item.access !== 'unknown' && flow.access === 'unknown' && flow.accessFrom !== 'designer';
+			item !== undefined &&
+			item.access !== 'unknown' &&
+			flow.state === 'active' &&
+			flow.access === 'unknown' &&
+			flow.accessFrom !== 'designer';
 		const merged = mergeScreens(flow.screens, item?.screens ?? [], flow.state === 'active');
 
 		screensAdded += merged.added;
