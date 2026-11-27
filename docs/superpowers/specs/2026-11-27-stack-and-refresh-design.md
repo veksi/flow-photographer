@@ -122,7 +122,7 @@ Screens can be deleted too, in the flow editor as today.
 - The old `dismissed` id list stays only for flows deleted before this change. Their data is gone, so they can't be restored, but a scan still never adds them back.
 - `saveEdits` (the editor and card save path) carries both fields, and main validates them like the other fields.
 
-**A scan never changes a hidden item.** It doesn't re-add a deleted flow or screen, doesn't change their state, and adds no new screens to an ignored or deleted flow. The only scan change on them is the "Not found in last scan" mark.
+**A scan never changes a hidden item.** It doesn't re-add a deleted flow or screen, doesn't change their state, and adds no new screens to an ignored or deleted flow. It doesn't touch their "Not found in last scan" mark either: Claude is told not to return hidden items, so the scan can't know whether they are still in the code. A restored item keeps the mark it had when it was hidden, until the next scan.
 
 **In the window** (the look follows the design canvas):
 
