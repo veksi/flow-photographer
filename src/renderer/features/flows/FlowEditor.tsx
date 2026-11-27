@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { Access, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { errorText } from '../../lib/text.ts';
@@ -7,12 +7,11 @@ import { Card } from '../../ui/Card.tsx';
 import { Field } from '../../ui/Field.tsx';
 import { Select } from '../../ui/Select.tsx';
 import { accessLabels, accessValues } from './accessLabels.ts';
-import { ScreenRows, type ScreenRow } from './ScreenRows.tsx';
+import { editErrors, type EditFieldName } from './editErrors.ts';
+import { mergeEdit } from './mergeEdit.ts';
+import { ScreenRows } from './ScreenRows.tsx';
 import { toEdits } from './toEdits.ts';
-
-type FieldName = 'name' | 'start' | 'access';
-
-const fieldNames: string[] = ['name', 'start', 'access'];
+import { useScreenRows } from './useScreenRows.ts';
 
 /**
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
@@ -35,38 +34,14 @@ export function FlowEditor({
 	const bridge = useBridge();
 	const [existing] = useState(() => (flowId ? list.flows.find((flow) => flow.id === flowId) : undefined));
 	const [draft] = useState(() => toEdits(existing ? [existing] : [])[0]);
-	const focusKey = useRef<string | null>(null);
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
 	const [access, setAccess] = useState<Access>(draft?.access ?? 'unknown');
-	const [rows, setRows] = useState<ScreenRow[]>(() =>
-		(draft?.screens ?? []).map((screen) => ({ ...screen, key: crypto.randomUUID() }))
-	);
-	const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
+	const { rows, focusKey, addRow, move, change, remove } = useScreenRows(draft?.screens ?? []);
+	const [errors, setErrors] = useState<Partial<Record<EditFieldName, string>>>({});
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
-
-	function move(index: number, by: -1 | 1) {
-		setRows((current) => {
-			const next = [...current];
-			const a = next[index];
-			const b = next[index + by];
-
-			if (!a || !b) return current;
-			next[index] = b;
-			next[index + by] = a;
-
-			return next;
-		});
-	}
-
-	function addRow() {
-		const key = crypto.randomUUID();
-
-		focusKey.current = key;
-		setRows((current) => [...current, { key, name: '', kind: 'page' }]);
-	}
 
 	async function save(event: FormEvent) {
 		event.preventDefault();
@@ -82,10 +57,7 @@ export function FlowEditor({
 			access,
 			screens: rows.map((row) => ({ ...(row.id && { id: row.id }), name: row.name, kind: row.kind })),
 		};
-		const others = toEdits(list.flows);
-		const found = existing ? others.findIndex((other) => other.id === existing.id) : -1;
-		const index = found === -1 ? others.length : found;
-		const edits = found === -1 ? [...others, edited] : others.map((other, i) => (i === index ? edited : other));
+		const { edits, index } = mergeEdit(toEdits(list.flows), existing?.id, edited);
 
 		try {
 			const result = await bridge.saveFlows(project.id, edits);
@@ -93,29 +65,11 @@ export function FlowEditor({
 			if (result.ok) return onSaved(result.list);
 
 			// Errors are keyed by position in the whole list; show this flow's.
-			const prefix = `${index}.`;
-			const messages = Object.entries(result.errors);
-			const fieldErrors: Partial<Record<FieldName, string>> = {};
-			const badRows = new Set<string>();
+			const shown = editErrors(result.errors, index, rows.length);
 
-			for (const [key, message] of messages) {
-				if (!key.startsWith(prefix)) continue;
-
-				const local = key.slice(prefix.length);
-				const screen = /^screens\.(\d+)\./.exec(local);
-				const row = screen ? rows[Number(screen[1])] : undefined;
-
-				if (fieldNames.includes(local)) fieldErrors[local as FieldName] = message;
-				else if (screen) {
-					if (row) badRows.add(row.key);
-					setFormError('Every screen needs a name.');
-				}
-			}
-			setErrors(fieldErrors);
-			setInvalid(badRows);
-			if (!Object.keys(fieldErrors).length && !badRows.size) {
-				setFormError(messages[0]?.[1] ?? "The flows couldn't be saved.");
-			}
+			setErrors(shown.fields);
+			setInvalid(new Set([...shown.badRows].map((row) => rows[row]?.key).filter((key) => key !== undefined)));
+			setFormError(shown.formError);
 		} catch (error) {
 			setFormError(errorText(error));
 		}
@@ -157,11 +111,9 @@ export function FlowEditor({
 						rows={rows}
 						invalid={invalid}
 						focusKey={focusKey}
-						onChange={(key, change) =>
-							setRows((current) => current.map((row) => (row.key === key ? { ...row, ...change } : row)))
-						}
+						onChange={change}
 						onMove={move}
-						onRemove={(key) => setRows((current) => current.filter((row) => row.key !== key))}
+						onRemove={remove}
 					/>
 				</div>
 				<Button variant="ghost" onClick={addRow}>

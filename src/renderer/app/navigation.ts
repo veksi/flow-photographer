@@ -1,6 +1,56 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { Project, ProjectList } from '../../shared/types.ts';
+import { useBridge } from '../lib/bridge.tsx';
+import { keys, useProjects, useSetupCheck } from '../lib/queries.ts';
+
 /** What the window shows: setup, a project, the project form (new when `id` is null), or the flow editor (a new flow when `flowId` is null). */
 export type View =
 	| { kind: 'setup' }
 	| { kind: 'project'; id: string }
 	| { kind: 'form'; id: string | null }
 	| { kind: 'flow'; id: string; flowId: string | null };
+
+/**
+ * Which page the window shows. It starts on setup; once the Mac check is all ok and there are projects, it opens the
+ * newest, unless the designer went elsewhere meanwhile (and only once: later visits to setup stay on setup). A page for a
+ * project that is gone (deleted, or never there) falls back to setup.
+ */
+export function useNavigation() {
+	const bridge = useBridge();
+	const client = useQueryClient();
+	const projects = useProjects();
+	const setup = useSetupCheck();
+	const [view, setView] = useState<View>({ kind: 'setup' });
+	const [started, setStarted] = useState(false);
+	const list: Project[] = projects.data?.projects ?? [];
+	const gone =
+		(view.kind === 'project' || view.kind === 'flow') && !!projects.data && !list.some((p) => p.id === view.id);
+	const current: View = gone ? { kind: 'setup' } : view;
+
+	if (!started && setup.data && projects.data) {
+		const newest = projects.data.projects[0];
+
+		setStarted(true);
+		if (newest && view.kind === 'setup' && setup.data.every((item) => item.ok)) {
+			setView({ kind: 'project', id: newest.id });
+		}
+	}
+
+	/** After a project is deleted: Setup is checked again, then the newest project opens if all is ok. */
+	async function openStart() {
+		setView({ kind: 'setup' });
+
+		const items = await client
+			.fetchQuery({ queryKey: keys.setup, queryFn: () => bridge.checkSetup(), staleTime: 0 })
+			.catch(() => null);
+		const newest = client.getQueryData<ProjectList>(keys.projects)?.projects[0];
+
+		// Only if the designer hasn't gone elsewhere while the check ran.
+		if (newest && items?.every((item) => item.ok)) {
+			setView((now) => (now.kind === 'setup' ? { kind: 'project', id: newest.id } : now));
+		}
+	}
+
+	return { view: current, setView, openStart, projects: list, notice: projects.data?.notice ?? null };
+}

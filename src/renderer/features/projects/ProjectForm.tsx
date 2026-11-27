@@ -5,8 +5,10 @@ import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
-import { Field, FieldRow } from '../../ui/Field.tsx';
 import { defaultFolder } from './defaultFolder.ts';
+import { FolderField } from './FolderField.tsx';
+import { TextField } from './TextField.tsx';
+import { useDeleteProject } from './useDeleteProject.ts';
 
 type FieldName = 'name' | 'testAddress' | 'appRepo' | 'e2eRepo' | 'figmaPage' | 'screenshotFolder';
 
@@ -44,48 +46,13 @@ export function ProjectForm({
 	const [saving, setSaving] = useState(false);
 
 	const set = (name: FieldName, value: string) => setValues((current) => ({ ...current, [name]: value }));
-
-	/** A text input; `folder` makes it a folder picker ("Choose…", "Clear"). */
-	function field(
-		name: FieldName,
-		label: string,
-		options: { placeholder?: string; hint?: string; folder?: boolean; required?: boolean }
-	) {
-		const id = `field-${name}`;
-
-		return (
-			<Field label={label} htmlFor={id} hint={options.hint} error={errors[name]}>
-				<FieldRow>
-					<input
-						id={id}
-						value={values[name]}
-						placeholder={options.placeholder}
-						required={options.required}
-						readOnly={options.folder}
-						autoFocus={name === 'name'}
-						onChange={(event) => set(name, event.target.value)}
-					/>
-					{options.folder && (
-						<>
-							<Button
-								variant="ghost"
-								onClick={async () => {
-									const folder = await bridge.pickFolder();
-
-									if (folder) set(name, folder);
-								}}
-							>
-								Choose…
-							</Button>
-							<Button variant="ghost" onClick={() => set(name, '')}>
-								Clear
-							</Button>
-						</>
-					)}
-				</FieldRow>
-			</Field>
-		);
-	}
+	/** What every field takes: its value, how to change it, and the error from a failed save. */
+	const props = (name: FieldName) => ({
+		value: values[name],
+		onChange: (value: string) => set(name, value),
+		error: errors[name],
+	});
+	const remove = useDeleteProject(project, { onDeleted, onFailed: setFormError });
 
 	async function save(event: FormEvent) {
 		event.preventDefault();
@@ -123,42 +90,35 @@ export function ProjectForm({
 		setSaving(false);
 	}
 
-	async function remove(target: Project) {
-		if (!confirm(`Delete ${target.name}? Screenshots and repos stay where they are.`)) return;
-
-		try {
-			await bridge.deleteProject(target.id);
-		} catch (error) {
-			setFormError(messageOf(error));
-
-			return;
-		}
-		client.removeQueries({ queryKey: keys.session(target.id) });
-		client.removeQueries({ queryKey: keys.flows(target.id) });
-		client.removeQueries({ queryKey: keys.scan(target.id) });
-		await client.invalidateQueries({ queryKey: keys.projects });
-		onDeleted();
-	}
-
 	return (
 		<Card>
 			<h1>{project ? `Edit ${project.name}` : 'Add project'}</h1>
 			<form className="grid gap-3.5" onSubmit={(event) => void save(event)}>
-				{field('name', 'Name', { required: true })}
-				{field('testAddress', 'Test environment address', {
-					placeholder: 'https://',
-					hint: 'Where the app runs. The login window opens here.',
-					required: true,
-				})}
-				{field('appRepo', 'App repo', { folder: true, placeholder: 'Optional' })}
-				{field('e2eRepo', 'E2E repo', { folder: true, placeholder: 'Optional' })}
-				{field('figmaPage', 'Figma page', { placeholder: 'https://www.figma.com/design/… (optional)' })}
-				{field('screenshotFolder', 'Screenshot folder', {
-					folder: true,
-					hint: 'Used when there is no Figma page.',
+				<TextField name="name" label="Name" {...props('name')} required autoFocus />
+				<TextField
+					name="testAddress"
+					label="Test environment address"
+					{...props('testAddress')}
+					placeholder="https://"
+					hint="Where the app runs. The login window opens here."
+					required
+				/>
+				<FolderField name="appRepo" label="App repo" {...props('appRepo')} placeholder="Optional" />
+				<FolderField name="e2eRepo" label="E2E repo" {...props('e2eRepo')} placeholder="Optional" />
+				<TextField
+					name="figmaPage"
+					label="Figma page"
+					{...props('figmaPage')}
+					placeholder="https://www.figma.com/design/… (optional)"
+				/>
+				<FolderField
+					name="screenshotFolder"
+					label="Screenshot folder"
+					{...props('screenshotFolder')}
+					hint="Used when there is no Figma page."
 					// Shows the default folder while the field is empty.
-					placeholder: project ? undefined : defaultFolder(values.name),
-				})}
+					placeholder={project ? undefined : defaultFolder(values.name)}
+				/>
 				{formError && <p className="m-0 text-bad">{formError}</p>}
 				<div className="flex flex-wrap items-center gap-2">
 					<Button type="submit" disabled={saving}>
@@ -168,7 +128,7 @@ export function ProjectForm({
 						Cancel
 					</Button>
 					{project && (
-						<Button variant="danger" onClick={() => void remove(project)}>
+						<Button variant="danger" onClick={() => void remove()}>
 							Delete project
 						</Button>
 					)}

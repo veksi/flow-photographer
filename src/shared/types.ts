@@ -75,6 +75,12 @@ export interface Project {
 	session: Session | null;
 }
 
+/** The saved projects, newest first, and a notice when the list file had damaged entries. */
+export interface ProjectList {
+	projects: Project[];
+	notice: string | null;
+}
+
 /** What the form sends. A missing or empty optional field means "none". */
 export interface ProjectInput {
 	/** Set when editing. */

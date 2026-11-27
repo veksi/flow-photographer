@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
-import type { Project, ProjectInput, SaveResult, Session } from '../shared/types.ts';
+import type { Project, ProjectInput, ProjectList, SaveResult, Session } from '../shared/types.ts';
 import { hostKey } from './login-page.ts';
 
 /**
@@ -190,7 +190,7 @@ export function createProjectStore({ dataDir, picturesDir }: { dataDir: string; 
 		return projects;
 	}
 
-	async function listProjects(): Promise<{ projects: Project[]; notice: string | null }> {
+	async function listProjects(): Promise<ProjectList> {
 		try {
 			const projects = await exclusive(readProjects);
 			const notice = damagedNotice;

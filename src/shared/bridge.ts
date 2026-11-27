@@ -7,6 +7,7 @@ import type {
 	LoginEvent,
 	Project,
 	ProjectInput,
+	ProjectList,
 	SaveFlowsResult,
 	SaveResult,
 	ScanEvent,
@@ -45,7 +46,7 @@ export interface FlowBridge {
 	checkSetup: () => Promise<SetupItem[]>;
 	checkForUpdate: () => Promise<UpdateStatus>;
 	applyUpdate: () => Promise<ApplyUpdateResult>;
-	listProjects: () => Promise<{ projects: Project[]; notice: string | null }>;
+	listProjects: () => Promise<ProjectList>;
 	saveProject: (input: ProjectInput) => Promise<SaveResult>;
 	deleteProject: (id: string) => Promise<void>;
 	pickFolder: () => Promise<string | null>;
