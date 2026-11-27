@@ -7,7 +7,7 @@ const variants: Record<Variant, string> = {
 	primary: 'border-accent bg-accent text-accent-text hover:brightness-110',
 	secondary: 'border-btn-line bg-transparent text-text hover:bg-card-on',
 	ghost: 'border-transparent bg-transparent text-muted hover:text-text',
-	link: 'border-transparent bg-transparent text-accent underline',
+	link: 'border-transparent bg-transparent text-red-ink underline',
 	// Outlined like a secondary button, with red ink, pushed to the end of its row.
 	danger: 'ml-auto border-btn-line bg-transparent text-red-ink hover:bg-red-tint',
 };
