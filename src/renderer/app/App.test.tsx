@@ -1,9 +1,8 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { FlowList, SetupItem } from '../../shared/types.ts';
 import { keys } from '../lib/queries.ts';
 import { fakeBridge, projectFixture, type FakeBridge } from '../test/fakeBridge.ts';
-import { stubMatchMedia } from '../test/matchMedia.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { App } from './App.tsx';
 
@@ -22,13 +21,8 @@ function bridgeWith(items: SetupItem[], projects = [alpha, beta], notice: string
 const dotOf = (button: HTMLElement) => button.querySelector('[data-tone]');
 
 describe('App', () => {
-	beforeEach(() => {
-		stubMatchMedia();
-	});
-
 	afterEach(() => {
 		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
 	});
 
 	test('opens the newest project when setup is all ok', async () => {
@@ -160,7 +154,7 @@ describe('App', () => {
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
 		await user.click(screen.getByRole('button', { name: 'Edit' }));
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
 		await waitFor(() => expect(bridge.checkSession).toHaveBeenCalledTimes(2));

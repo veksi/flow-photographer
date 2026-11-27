@@ -1,0 +1,48 @@
+import { defaultFolder } from './defaultFolder.ts';
+import { FolderField } from './FolderField.tsx';
+import { FormSection } from './FormSection.tsx';
+import { TextField } from './TextField.tsx';
+
+export type FieldName = 'name' | 'testAddress' | 'appRepo' | 'e2eRepo' | 'figmaPage' | 'screenshotFolder';
+
+/** What every field takes: its value, how to change it, and the error from a failed save. */
+export type FieldProps = (name: FieldName) => { value: string; onChange: (value: string) => void; error?: string };
+
+/** The three panels of the project form. A new project (`isNew`) shows the default folder while the folder is empty. */
+export function FormFields({ props, isNew }: { props: FieldProps; isNew: boolean }) {
+	return (
+		<>
+			<FormSection caption="Basics">
+				<TextField name="name" label="Name" {...props('name')} required autoFocus />
+				<TextField
+					name="testAddress"
+					label="Test environment address"
+					{...props('testAddress')}
+					placeholder="https://"
+					hint="Where the app runs. The login window opens here."
+					required
+				/>
+			</FormSection>
+			<FormSection caption="Code and design">
+				<FolderField name="appRepo" label="App repo" {...props('appRepo')} placeholder="Not set" optional />
+				<FolderField name="e2eRepo" label="E2E repo" {...props('e2eRepo')} placeholder="Not set" optional />
+				<TextField
+					name="figmaPage"
+					label="Figma page"
+					{...props('figmaPage')}
+					placeholder="https://www.figma.com/design/…"
+					optional
+				/>
+			</FormSection>
+			<FormSection caption="Screenshots">
+				<FolderField
+					name="screenshotFolder"
+					label="Screenshot folder"
+					{...props('screenshotFolder')}
+					hint="Used when there is no Figma page."
+					placeholder={isNew ? defaultFolder(props('name').value) : undefined}
+				/>
+			</FormSection>
+		</>
+	);
+}

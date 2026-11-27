@@ -1,4 +1,4 @@
-import { Field, FieldRow } from '../../ui/Field.tsx';
+import { Field, FieldRow, fieldAria } from '../../ui/Field.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
 
 /** A labelled text input for the project form. */
@@ -11,6 +11,7 @@ export function TextField({
 	hint,
 	placeholder,
 	required,
+	optional,
 	autoFocus,
 }: {
 	name: string;
@@ -21,12 +22,13 @@ export function TextField({
 	hint?: string;
 	placeholder?: string;
 	required?: boolean;
+	optional?: boolean;
 	autoFocus?: boolean;
 }) {
 	const id = `field-${name}`;
 
 	return (
-		<Field label={label} htmlFor={id} hint={hint} error={error}>
+		<Field label={label} htmlFor={id} hint={hint} error={error} optional={optional}>
 			<FieldRow>
 				<TextInput
 					id={id}
@@ -35,6 +37,7 @@ export function TextField({
 					required={required}
 					autoFocus={autoFocus}
 					onChange={(event) => onChange(event.target.value)}
+					{...fieldAria(id, { hint, error })}
 				/>
 			</FieldRow>
 		</Field>

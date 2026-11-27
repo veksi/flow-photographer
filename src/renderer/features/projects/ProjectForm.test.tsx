@@ -30,10 +30,10 @@ describe('ProjectForm', () => {
 
 		await user.type(screen.getByLabelText('Name'), 'Shop');
 		await user.type(screen.getByLabelText('Test environment address'), 'ftp://shop.example.com');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByText('Use an http or https address.')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Save project' })).toBeEnabled();
 	});
 
 	test('shows an error that belongs to no field above the buttons', async () => {
@@ -45,7 +45,7 @@ describe('ProjectForm', () => {
 
 		await user.type(screen.getByLabelText('Name'), 'Shop');
 		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByText('Could not save.')).toBeInTheDocument();
 	});
@@ -61,10 +61,10 @@ describe('ProjectForm', () => {
 
 		await user.type(screen.getByLabelText('Name'), 'Shop');
 		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByText('Disk full')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Save project' })).toBeEnabled();
 	});
 
 	test("shows a failure from the main process without Electron's prefix", async () => {
@@ -78,7 +78,7 @@ describe('ProjectForm', () => {
 
 		await user.type(screen.getByLabelText('Name'), 'Shop');
 		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		expect(await screen.findByText('Disk full')).toBeInTheDocument();
 	});
@@ -147,14 +147,69 @@ describe('ProjectForm', () => {
 		expect(screen.getByLabelText('Name')).toHaveFocus();
 		expect(screen.getByLabelText('Test environment address')).toHaveAttribute('placeholder', 'https://');
 		expect(screen.getByText('Where the app runs. The login window opens here.')).toBeInTheDocument();
-		expect(screen.getByLabelText('App repo')).toHaveAttribute('placeholder', 'Optional');
-		expect(screen.getByLabelText('E2E repo')).toHaveAttribute('placeholder', 'Optional');
-		expect(screen.getByLabelText('Figma page')).toHaveAttribute(
-			'placeholder',
-			'https://www.figma.com/design/… (optional)'
-		);
+		expect(screen.getByLabelText('App repo')).toHaveAttribute('placeholder', 'Not set');
+		expect(screen.getByLabelText('E2E repo')).toHaveAttribute('placeholder', 'Not set');
+		expect(screen.getByLabelText('Figma page')).toHaveAttribute('placeholder', 'https://www.figma.com/design/…');
 		expect(screen.getByText('Used when there is no Figma page.')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeInTheDocument();
+	});
+
+	test('says what to fill in and groups the fields under three captions', () => {
+		renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+		expect(screen.getByText('A name and the address of its test environment are enough to start.')).toBeInTheDocument();
+		expect(screen.getByRole('region', { name: 'Basics' })).toContainElement(screen.getByLabelText('Name'));
+		expect(screen.getByRole('region', { name: 'Code and design' })).toContainElement(screen.getByLabelText('App repo'));
+		expect(screen.getByRole('region', { name: 'Screenshots' })).toContainElement(
+			screen.getByLabelText('Screenshot folder')
+		);
+	});
+
+	test('shows "optional" next to the optional fields only', () => {
+		renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+		// App repo, E2E repo and Figma page.
+		expect(screen.getAllByText('optional')).toHaveLength(3);
+		expect(screen.getByText('Name').nextElementSibling).toBeNull();
+	});
+
+	test('names each clear button after its field', () => {
+		renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+		for (const label of ['App repo', 'E2E repo', 'Screenshot folder']) {
+			expect(screen.getByRole('button', { name: `Clear ${label}` })).toBeInTheDocument();
+		}
+	});
+
+	test('titles the form after the project and has no subtitle when editing', () => {
+		renderWithApp(<ProjectForm project={projectFixture({ name: 'Alpha' })} {...handlers()} />);
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Edit Alpha' })).toBeInTheDocument();
+		expect(
+			screen.queryByText('A name and the address of its test environment are enough to start.')
+		).not.toBeInTheDocument();
+	});
+
+	test('links an error to its field', async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({
+				saveProject: vi.fn(async () => ({
+					ok: false as const,
+					errors: { testAddress: 'Use an http or https address.' },
+				})),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await user.type(screen.getByLabelText('Test environment address'), 'ftp://x');
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
+
+		const address = screen.getByLabelText('Test environment address');
+
+		expect(address).toBeInvalid();
+		expect(address).toHaveAccessibleDescription(
+			'Use an http or https address. Where the app runs. The login window opens here.'
+		);
 	});
 
 	test('sends empty optional fields as null', async () => {
@@ -163,7 +218,7 @@ describe('ProjectForm', () => {
 
 		await user.type(screen.getByLabelText('Name'), '  Shop ');
 		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
 		expect(bridge.saveProject).toHaveBeenCalledWith({
@@ -187,7 +242,7 @@ describe('ProjectForm', () => {
 		client.setQueryData(keys.session('alpha'), { state: 'logged-in' });
 		await user.clear(screen.getByLabelText('Name'));
 		await user.type(screen.getByLabelText('Name'), 'Alpha 2');
-		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await user.click(screen.getByRole('button', { name: 'Save project' }));
 
 		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 		expect(bridge.saveProject).toHaveBeenCalledWith({
@@ -202,7 +257,7 @@ describe('ProjectForm', () => {
 		expect(client.getQueryData(keys.session('alpha'))).toBeUndefined();
 	});
 
-	test('Choose… sets the folder, and Clear empties it', async () => {
+	test('Choose… sets the folder, and Clear App repo empties it', async () => {
 		const { bridge, user } = renderWithApp(
 			<ProjectForm project={projectFixture({ appRepo: '/tmp/app' })} {...handlers()} />,
 			{
@@ -217,7 +272,7 @@ describe('ProjectForm', () => {
 		await waitFor(() => expect(app).toHaveValue('/tmp/picked'));
 		expect(bridge.pickFolder).toHaveBeenCalledTimes(1);
 
-		await user.click(screen.getAllByRole('button', { name: 'Clear' })[0]);
+		await user.click(screen.getByRole('button', { name: 'Clear App repo' }));
 		expect(app).toHaveValue('');
 	});
 

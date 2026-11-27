@@ -3,6 +3,7 @@ import type { SetupItem } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
+import { Icon } from '../../ui/Icon.tsx';
 
 /** One line of the setup check. For a missing browser it offers the download; `onInstalled` runs the check again. */
 export function SetupItemRow({ item, onInstalled }: { item: SetupItem; onInstalled: () => Promise<unknown> }) {
@@ -26,18 +27,25 @@ export function SetupItemRow({ item, onInstalled }: { item: SetupItem; onInstall
 	}
 
 	return (
-		<li className="grid grid-cols-[20px_170px_1fr] items-baseline gap-x-2.5 gap-y-1 rounded-lg border border-line px-3 py-2.5">
-			<span className={`font-bold ${item.ok ? 'text-ok' : 'text-bad'}`}>{item.ok ? '✓' : '✕'}</span>
-			<span className="font-semibold">{item.name}</span>
-			<span>{item.detail}</span>
-			{!item.ok && item.fix && <span className="col-start-3 text-muted">{item.fix}</span>}
+		<li
+			className={`flex items-center gap-3.5 px-[18px] py-3.5 not-first:border-t not-first:border-row-line ${item.ok ? '' : 'bg-bad-bg/30'}`}
+		>
+			<span
+				className={`grid size-7 shrink-0 place-items-center rounded-full ${item.ok ? 'bg-ok-bg text-ok-fg' : 'bg-bad-bg text-bad-fg'}`}
+			>
+				<Icon name={item.ok ? 'check' : 'close'} size={item.ok ? 14 : 12} />
+				<span className="sr-only">{item.ok ? 'Ready' : 'Missing'}</span>
+			</span>
+			<span className="grid min-w-0 flex-1 gap-0.5">
+				<span className="font-medium">{item.name}</span>
+				<span className="text-[13px] text-muted">{item.detail}</span>
+				{!item.ok && item.fix && <span className="text-[13px] text-soft">{item.fix}</span>}
+				{status && <span className="text-[13px] text-muted">{status}</span>}
+			</span>
 			{!item.ok && item.action === 'install-browser' && (
-				<>
-					<Button className="col-start-3 justify-self-start" disabled={installing} onClick={() => void install()}>
-						Install
-					</Button>
-					<span className="col-start-3 text-muted">{status}</span>
-				</>
+				<Button size="small" disabled={installing} onClick={() => void install()}>
+					Install
+				</Button>
 			)}
 		</li>
 	);

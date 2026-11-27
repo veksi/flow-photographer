@@ -1,8 +1,7 @@
 import { screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { SetupItem } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
-import { stubMatchMedia } from '../test/matchMedia.ts';
 import { renderWithApp } from '../test/render.tsx';
 import type { View } from './navigation.ts';
 import { Sidebar } from './Sidebar.tsx';
@@ -26,11 +25,6 @@ describe('Sidebar', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		delete document.documentElement.dataset.theme;
-		stubMatchMedia();
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
 	});
 
 	test('lists the projects with their app repo folder or "No app repo"', () => {

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { InstallResult, SetupItem } from '../../../shared/types.ts';
 import { fakeBridge } from '../../test/fakeBridge.ts';
@@ -16,6 +16,29 @@ const browser: SetupItem = {
 };
 
 describe('SetupCheck', () => {
+	test('shows the title, what it is for and the privacy note', async () => {
+		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }) });
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Setup check' })).toBeInTheDocument();
+		expect(screen.getByText('What this Mac needs before Flow Photographer can take screenshots.')).toBeInTheDocument();
+		expect(screen.getByText('Everything stays on this Mac. Logins are never stored by the app.')).toBeInTheDocument();
+	});
+
+	test('shows how many items are ok in the ring', async () => {
+		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git, browser]) }) });
+
+		expect(await screen.findByText('1/2')).toBeInTheDocument();
+	});
+
+	test('marks each item as ready or missing for screen readers', async () => {
+		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git, browser]) }) });
+
+		const rows = await screen.findAllByRole('listitem');
+
+		expect(within(rows[0]).getByText('Ready')).toBeInTheDocument();
+		expect(within(rows[1]).getByText('Missing')).toBeInTheDocument();
+	});
+
 	test('says one thing is missing', async () => {
 		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git, browser]) }) });
 
