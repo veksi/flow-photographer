@@ -54,6 +54,18 @@ describe('SetupCheck', () => {
 		expect(await screen.findByText('2 things are missing. Fix them, then press Check again.')).toBeInTheDocument();
 	});
 
+	test('colours the lead red while something is missing and green when all is ready', async () => {
+		const { unmount } = renderWithApp(<SetupCheck />, {
+			bridge: fakeBridge({ checkSetup: vi.fn(async () => [git, browser]) }),
+		});
+
+		expect(await screen.findByText('One thing is missing. Fix it, then press Check again.')).toHaveClass('text-bad-fg');
+		unmount();
+		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }) });
+
+		expect(await screen.findByText('This Mac has everything the app needs.')).toHaveClass('text-ok-fg');
+	});
+
 	test('says the Mac has everything when all is ok', async () => {
 		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }) });
 

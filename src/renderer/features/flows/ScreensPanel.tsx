@@ -68,10 +68,10 @@ export function ScreensPanel({
 					<h2 id={titleId} className="m-0 text-[17px] font-medium">
 						Screens, in order
 					</h2>
-					<span className="text-muted">{`${total} · ${split}`}</span>
+					<span className="text-muted">{split ? `${total} · ${split}` : total}</span>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<label className="flex h-[34px] items-center gap-2 rounded-full focus-within:outline-2 focus-within:outline-accent border border-input-line bg-input px-3 text-muted">
+					<label className="flex h-[34px] items-center gap-2 rounded-full focus-within:outline-2 focus-within:outline-focus border border-input-line bg-input px-3 text-muted">
 						<Icon name="search" size={13} />
 						<input
 							type="search"
@@ -111,7 +111,7 @@ export function ScreensPanel({
 			<button
 				type="button"
 				onClick={add}
-				className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-btn-line bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+				className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-btn-line bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 			>
 				<Icon name="plus" />
 				Add screen

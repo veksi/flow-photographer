@@ -55,6 +55,7 @@
 	--c-out-dot: #b1afa3;
 	--c-env-1: #8ea2ec;
 	--c-accent: #d82828;
+	--c-focus: #8ea2ec;
 }
 
 :root[data-theme='light'] {
@@ -110,6 +111,66 @@
 	--c-out-dot: #8a8778;
 	--c-env-1: #4f63b8;
 	--c-accent: #d82828;
+	--c-focus: #4f63b8;
+}
+
+/* Before `theme.ts` has set `data-theme`, the first paint follows the Mac. Same values as the light block above. */
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme]) {
+		color-scheme: light;
+		--c-page: #f4f6fa;
+		--c-side: #ffffff;
+		--c-panel: #ffffff;
+		--c-card: #ffffff;
+		--c-card-on: #ffffff;
+		--c-line: #e3e7ee;
+		--c-row-line: #edf0f5;
+		--c-input: #f4f6fa;
+		--c-input-line: #e3e7ee;
+		--c-btn-line: #cfd5df;
+		--c-seg: #eef1f6;
+		--c-seg-on: #ffffff;
+		--c-seg-shadow: 0 1px 2px rgba(15, 19, 32, 0.12);
+		--c-text: #0f1320;
+		--c-soft: #3b4354;
+		--c-muted: #5b6475;
+		--c-faint: #6b7486;
+		--c-track: #eef1f6;
+		--c-red-tint: #fde8e8;
+		--c-red-ink: #b01f1f;
+		--c-warn-bg: #fdf6ea;
+		--c-warn-line: #ecd3a6;
+		--c-warn-chip: #f8e6c4;
+		--c-warn-ink: #6b4e22;
+		--c-warn-btn: #6b4e22;
+		--c-warn-btn-ink: #ffffff;
+		--c-page-bar: #4f63b8;
+		--c-state-bar: #c9923f;
+		--c-avatar-bg: #f4f6fa;
+		--c-avatar-line: #e3e7ee;
+		--c-dashed: #c4cad5;
+		--c-ok-fg: #1d6b43;
+		--c-ok-bg: #e5f4ec;
+		--c-ok-dot: #2f8f5b;
+		--c-info-fg: #33489a;
+		--c-info-bg: #e9edfb;
+		--c-info-dot: #4f63b8;
+		--c-warn-fg: #7a5418;
+		--c-warn-pill-bg: #fbf0dc;
+		--c-warn-dot: #c9923f;
+		--c-bad-fg: #a11b1b;
+		--c-bad-bg: #fde8e8;
+		--c-bad-dot: #d82828;
+		--c-neutral-fg: #4b5466;
+		--c-neutral-bg: #eef1f6;
+		--c-neutral-dot: #8a94a6;
+		--c-out-fg: #4d4b40;
+		--c-out-bg: #f1f0ea;
+		--c-out-dot: #8a8778;
+		--c-env-1: #4f63b8;
+		--c-accent: #d82828;
+		--c-focus: #4f63b8;
+	}
 }
 
 /* Each token as a Tailwind colour: `bg-page`, `text-muted`, `border-line`, `bg-ok-bg`, ... */
@@ -164,6 +225,7 @@
 	--color-out-dot: var(--c-out-dot);
 	--color-env-1: var(--c-env-1);
 	--color-accent: var(--c-accent);
+	--color-focus: var(--c-focus);
 	--shadow-seg: var(--c-seg-shadow);
 
 	--font-sans: 'Inter Variable', Helvetica, Arial, sans-serif;

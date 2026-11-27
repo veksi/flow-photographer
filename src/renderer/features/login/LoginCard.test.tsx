@@ -35,6 +35,17 @@ describe('LoginCard', () => {
 		expect(screen.queryByRole('button')).not.toBeInTheDocument();
 	});
 
+	test('keeps the title and the status pill on one row', () => {
+		renderWithApp(<LoginCard project={project} />, {
+			bridge: fakeBridge({ checkSession: vi.fn(() => new Promise<SessionStatus>(() => {})) }),
+		});
+
+		const row = screen.getByRole('heading', { level: 2, name: 'Test environment' }).parentElement?.parentElement;
+
+		expect(row).toContainElement(screen.getByText('Checking…'));
+		expect(row).not.toHaveClass('flex-wrap');
+	});
+
 	test('waits for the designer while a login window is open', async () => {
 		const { bridge, user } = renderWithApp(<LoginCard project={project} />);
 

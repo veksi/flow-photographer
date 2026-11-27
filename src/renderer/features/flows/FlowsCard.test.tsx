@@ -176,6 +176,7 @@ describe('FlowsCard', () => {
 		expect(rowOf('Flow b').getByText('1 screen')).toBeInTheDocument();
 		expect(rowOf('Flow c').getByText('Not sure')).toBeInTheDocument();
 		expect(rowOf('Flow c').getByText('0 screens')).toBeInTheDocument();
+		expect(rowOf('Flow c').queryByText(/pages?\b/)).not.toBeInTheDocument();
 		expect(screen.getByText('Pages')).toBeInTheDocument();
 		expect(screen.getByText('States (modals, errors, empty lists)')).toBeInTheDocument();
 	});

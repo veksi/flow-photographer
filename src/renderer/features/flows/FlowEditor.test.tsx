@@ -227,6 +227,12 @@ describe('FlowEditor', () => {
 		expect(screen.getByText('3 screens · 2 pages · 1 state')).toBeInTheDocument();
 	});
 
+	test('a flow without screens shows just "0 screens"', () => {
+		renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
+
+		expect(screen.getByText('0 screens')).toBeInTheDocument();
+	});
+
 	test('filtering hides rows, but Save sends every screen in order', async () => {
 		const state = { ...screenFixture('s2', 'Empty list'), kind: 'state' as const };
 		const list = listOf(flowFixture('a', [screenFixture('s1', 'Offer list'), state, screenFixture('s3', 'Vehicle')]));

@@ -65,19 +65,21 @@ export function LoginCard({ project }: { project: Project }) {
 	};
 
 	return (
-		<div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3.5">
+		<div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-3.5">
 			<section
 				aria-labelledby={`env-${id}`}
 				className="grid content-start gap-3.5 rounded-[14px] border border-env-1 bg-card-on px-[18px] py-4 shadow-[0_0_0_3px_color-mix(in_srgb,var(--c-env-1)_15%,transparent)]"
 			>
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex items-center gap-2.5">
-						<span aria-hidden="true" className="size-2.5 rounded-[3px] bg-env-1" />
-						<h2 id={`env-${id}`} className="m-0 text-base font-medium whitespace-nowrap">
+				<div className="flex items-center justify-between gap-2">
+					<div className="flex min-w-0 items-center gap-2.5">
+						<span aria-hidden="true" className="size-2.5 flex-none rounded-[3px] bg-env-1" />
+						<h2 id={`env-${id}`} className="m-0 truncate text-base font-medium">
 							Test environment
 						</h2>
 					</div>
-					<Pill tone={pill.tone}>{pill.label}</Pill>
+					<span className="flex-none">
+						<Pill tone={pill.tone}>{pill.label}</Pill>
+					</span>
 				</div>
 				<span className="text-muted wrap-anywhere">{project.testAddress}</span>
 				<p className={`m-0 ${toneClass[view.tone ?? '']}`} aria-live="polite">

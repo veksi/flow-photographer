@@ -23,6 +23,7 @@ export function SetupCheck() {
 		lead = missing
 			? `${missing === 1 ? 'One thing is' : `${missing} things are`} missing. Fix ${missing === 1 ? 'it' : 'them'}, then press Check again.`
 			: 'This Mac has everything the app needs.';
+		tone = missing ? 'text-bad-fg' : 'text-ok-fg';
 	}
 
 	return (

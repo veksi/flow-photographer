@@ -9,14 +9,9 @@ const screens = (pages: number, states: number): Screen[] =>
 	].map(({ id, kind }) => ({ id, name: id, kind, origin: 'scan', edited: false, missing: false }));
 
 describe('screensSummary', () => {
-	test('an empty flow has zero screens and empty bars, not NaN', () => {
-		expect(screensSummary([], 10)).toEqual({
-			total: '0 screens',
-			split: '0 pages · 0 states',
-			pagePct: 0,
-			statePct: 0,
-		});
-		expect(screensSummary([], 0)).toEqual({ total: '0 screens', split: '0 pages · 0 states', pagePct: 0, statePct: 0 });
+	test('an empty flow has zero screens, no split and empty bars, not NaN', () => {
+		expect(screensSummary([], 10)).toEqual({ total: '0 screens', split: '', pagePct: 0, statePct: 0 });
+		expect(screensSummary([], 0)).toEqual({ total: '0 screens', split: '', pagePct: 0, statePct: 0 });
 	});
 
 	test('a flow of only states has no page bar', () => {

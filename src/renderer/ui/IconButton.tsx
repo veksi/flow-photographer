@@ -19,7 +19,7 @@ export function IconButton({
 	return (
 		<button
 			type="button"
-			className={`grid cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent ${sizes[size]} ${className ?? ''}`}
+			className={`grid cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-soft hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent ${sizes[size]} ${className ?? ''}`}
 			{...rest}
 		>
 			<Icon name={icon} size={iconSize} />

@@ -31,7 +31,7 @@ export function Sidebar({
 			className="flex min-h-0 max-w-[264px] flex-[1_1_248px] flex-col gap-[22px] overflow-y-auto border-r border-line bg-side px-3.5 py-5 *:flex-none"
 		>
 			<SidebarHeader />
-			<label className="flex h-[38px] items-center gap-2.5 rounded-[10px] border border-input-line bg-input px-3 text-muted focus-within:outline-2 focus-within:outline-accent">
+			<label className="flex h-[38px] items-center gap-2.5 rounded-[10px] border border-input-line bg-input px-3 text-muted focus-within:outline-2 focus-within:outline-focus">
 				<Icon name="search" size={15} />
 				<input
 					type="search"
@@ -60,7 +60,7 @@ export function Sidebar({
 			<button
 				type="button"
 				onClick={onAddProject}
-				className="flex h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-dash-line bg-transparent text-soft hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+				className="flex h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-dash-line bg-transparent text-soft hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
 			>
 				<Icon name="plus" size={12} />
 				Add project

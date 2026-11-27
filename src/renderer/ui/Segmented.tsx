@@ -52,7 +52,7 @@ export function Segmented<T extends string>({
 						aria-checked={on}
 						tabIndex={on ? 0 : -1}
 						onClick={() => onChange(option.value)}
-						className={`flex-1 cursor-pointer rounded-full whitespace-nowrap border-none px-3 font-medium focus-visible:outline-2 focus-visible:outline-accent ${sizes[size]} ${on ? 'bg-seg-on text-text shadow-seg' : 'bg-transparent text-muted hover:text-text'}`}
+						className={`flex-1 cursor-pointer rounded-full whitespace-nowrap border-none px-3 font-medium focus-visible:outline-2 focus-visible:outline-focus ${sizes[size]} ${on ? 'bg-seg-on text-text shadow-seg' : 'bg-transparent text-muted hover:text-text'}`}
 					>
 						{option.label}
 					</button>

@@ -40,7 +40,7 @@ export function Button({
 	return (
 		<button
 			type={type}
-			className={`inline-flex cursor-pointer items-center justify-center gap-2 border font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${form} ${variants[variant]} ${className ?? ''}`}
+			className={`inline-flex cursor-pointer items-center justify-center gap-2 border font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 ${form} ${variants[variant]} ${className ?? ''}`}
 			{...rest}
 		/>
 	);

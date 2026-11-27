@@ -8,7 +8,7 @@ import type { ComponentProps } from 'react';
 type Variant = 'box' | 'inline' | 'bare';
 
 const shared = 'min-w-0 flex-1 text-text placeholder:text-muted';
-const ring = 'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent';
+const ring = 'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 const variants: Record<Variant, string> = {
 	box: `h-10 rounded-[10px] border border-input-line bg-input px-3.5 text-[15px] read-only:text-muted focus-visible:border-btn-line ${ring} aria-invalid:border-bad-fg`,
 	inline: `h-[34px] rounded-lg border border-transparent bg-transparent px-2.5 text-sm hover:border-input-line ${ring} aria-invalid:border-bad-fg aria-invalid:bg-panel`,
