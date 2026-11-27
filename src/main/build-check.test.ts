@@ -71,6 +71,67 @@ test('ensureBuilt builds when needed and reports the last error line on failure'
 	});
 });
 
+/** The shape of a real `vite build` failure's stderr (trimmed): colours, a header, the message, stack frames, a dumped object. */
+const viteFailure = [
+	'\u001b[31m✗\u001b[39m Build failed in 40ms',
+	'\u001b[31merror during build:',
+	'\u001b[31mBuild failed with 1 error:',
+	'',
+	"\u001b[31m[UNRESOLVED_IMPORT] \u001b[0mCould not resolve './missing.ts' in main.ts",
+	'   \u001b[38;5;246m╭─\u001b[0m\u001b[38;5;246m[\u001b[0m main.ts:1:8 \u001b[38;5;246m]\u001b[0m',
+	' \u001b[38;5;240m  │\u001b[0m Module not found.',
+	'\u001b[31m',
+	'    at aggregateBindingErrorsIntoJsError (file:///app/node_modules/rolldown/dist/shared/error.mjs:50:18)',
+	'    at async buildEnvironment (file:///app/node_modules/vite/dist/node/chunks/node.js:34787:66)',
+	'    at async CAC.<anonymous> (file:///app/node_modules/vite/dist/node/cli.js:789:3) {',
+	'  errors: [Getter/Setter]',
+	'}\u001b[39m',
+	'',
+].join('\n');
+
+test('ensureBuilt reports the build error from a real Vite failure, without colour codes, stack frames or a lone brace', async () => {
+	await withTempRoot(null, async (root) => {
+		const shown: string[] = [];
+		const result = await ensureBuilt({
+			appRoot: root,
+			head: async () => 'abc',
+			build: async () => ({ ok: false, code: 1, stdout: '', stderr: viteFailure }),
+			show: (html) => shown.push(html),
+		});
+
+		assert.deepEqual(result, { ok: false, message: "[UNRESOLVED_IMPORT] Could not resolve './missing.ts' in main.ts" });
+		assert.ok(!(result.ok === false && result.message.includes('\u001b')));
+		assert.match(shown[1] ?? '', /Could not resolve/);
+	});
+});
+
+test('ensureBuilt prefers a line that looks like an error, and skips stack frames and braces in the fallback', async () => {
+	await withTempRoot(null, async (root) => {
+		const base = { appRoot: root, head: async () => 'abc', show: () => {} };
+		const withError = await ensureBuilt({
+			...base,
+			build: async () => ({
+				ok: false,
+				code: 1,
+				stdout: '',
+				stderr: 'starting\nSyntaxError: Unexpected token\n  at x (y:1:2)\n}\n',
+			}),
+		});
+		const noError = await ensureBuilt({
+			...base,
+			build: async () => ({ ok: false, code: 1, stdout: '', stderr: 'it broke\n  at x (y:1:2)\n}\n' }),
+		});
+
+		assert.deepEqual(withError, { ok: false, message: 'SyntaxError: Unexpected token' });
+		assert.deepEqual(noError, { ok: false, message: 'it broke' });
+	});
+});
+
+test('buildingPage tells a failed build to quit and reopen the app, and only a failed one', () => {
+	assert.match(buildingPage('x', true), /Quit the app and open it again to retry\./);
+	assert.ok(!buildingPage('x', false).includes('Quit the app'));
+});
+
 test('ensureBuilt falls back to the last stdout line, then to a general message', async () => {
 	await withTempRoot(null, async (root) => {
 		const base = { appRoot: root, head: async () => 'abc', show: () => {} };

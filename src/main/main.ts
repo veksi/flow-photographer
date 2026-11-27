@@ -206,7 +206,7 @@ app.on('activate', () => {
 function createBuildWindow() {
 	const window = new BrowserWindow({
 		width: 420,
-		height: 180,
+		height: 200,
 		title: appName,
 		resizable: false,
 		minimizable: false,
@@ -227,6 +227,8 @@ async function head() {
 }
 
 let buildWindow: BrowserWindow | null = null;
+/** True once the build page shows a failure: closing it then quits the app, since a restart is the way to retry. */
+let buildFailed = false;
 
 /** Shows a page in the small build window, opening a new one if the designer closed the last. */
 function showInBuildWindow(html: string) {
@@ -235,6 +237,7 @@ function showInBuildWindow(html: string) {
 
 		window.once('closed', () => {
 			if (buildWindow === window) buildWindow = null;
+			if (buildFailed) app.quit();
 		});
 		buildWindow = window;
 	}
@@ -260,7 +263,11 @@ async function launch() {
 		});
 
 		// A failed build leaves the error on screen and the app window unopened.
-		if (!built.ok) return;
+		if (!built.ok) {
+			buildFailed = true;
+
+			return;
+		}
 	}
 
 	windowsAllowed = true;
@@ -275,6 +282,7 @@ async function start() {
 	} catch (error) {
 		// Anything that goes wrong before the app window opens is shown, not lost.
 		windowsAllowed = false;
+		buildFailed = true;
 		showInBuildWindow(buildingPage(error instanceof Error ? error.message : String(error), true));
 	}
 }

@@ -69,17 +69,36 @@ p { margin: 0; color: #6e6e73; overflow-wrap: anywhere; }
 </head>
 <body>
 <h1>${heading}</h1>
-<p>${escapeHtml(message)}</p>
+<p>${escapeHtml(message)}</p>${failed ? '\n<p>Quit the app and open it again to retry.</p>' : ''}
 </body>
 </html>
 `;
 }
 
-function lastLine(text: string): string | undefined {
+const ansiCodes = /\u001b\[[0-9;]*[A-Za-z]/g;
+
+/** What a build tool prints around its message: stack frames, a dumped object's braces, "Build failed with 1 error:". */
+const noise = /^(at\s|[{}[\]();,]*$|Build failed with \d+ errors?:?$)/;
+
+/** The lines of a build's output a designer could read: no colour codes, no blanks, no stack frames or lone braces. */
+function readableLines(text: string): string[] {
 	return text
+		.replace(ansiCodes, '')
 		.split('\n')
 		.map((line) => line.trim())
-		.findLast((line) => line !== '');
+		.filter((line) => line !== '' && !noise.test(line));
+}
+
+/**
+ * The line that says what went wrong. A real Vite failure ends in a dumped error object, so the last line is useless:
+ * prefer the first line after "error during build:", then the first line that looks like an error, then the last line.
+ */
+export function buildErrorLine(text: string): string | undefined {
+	const lines = readableLines(text);
+	const marker = lines.findIndex((line) => line.includes('error during build:'));
+	const afterMarker = marker === -1 ? undefined : lines[marker + 1];
+
+	return afterMarker ?? lines.find((line) => /error/i.test(line)) ?? lines.at(-1);
 }
 
 /**
@@ -97,7 +116,7 @@ export async function ensureBuilt(options: EnsureBuiltOptions): Promise<EnsureBu
 
 	if (result.ok) return { ok: true };
 
-	const message = lastLine(result.stderr) ?? lastLine(result.stdout) ?? failedMessage;
+	const message = buildErrorLine(result.stderr) ?? buildErrorLine(result.stdout) ?? failedMessage;
 
 	options.show(buildingPage(message, true));
 
