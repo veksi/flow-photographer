@@ -14,7 +14,7 @@ export type View =
 /**
  * Which page the window shows. It starts on setup; once the Mac check is all ok and there are projects, it opens the
  * newest, unless the designer went elsewhere meanwhile (and only once: later visits to setup stay on setup). A page for a
- * project that is gone (deleted, or never there) falls back to setup.
+ * project that is gone (deleted, or never there), the edit form included, falls back to setup.
  */
 export function useNavigation() {
 	const bridge = useBridge();
@@ -24,8 +24,7 @@ export function useNavigation() {
 	const [view, setView] = useState<View>({ kind: 'setup' });
 	const [started, setStarted] = useState(false);
 	const list: Project[] = projects.data?.projects ?? [];
-	const gone =
-		(view.kind === 'project' || view.kind === 'flow') && !!projects.data && !list.some((p) => p.id === view.id);
+	const gone = view.kind !== 'setup' && !!view.id && !!projects.data && !list.some((p) => p.id === view.id);
 	const current: View = gone ? { kind: 'setup' } : view;
 
 	if (!started && setup.data && projects.data) {

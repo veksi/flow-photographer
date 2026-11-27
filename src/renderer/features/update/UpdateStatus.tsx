@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import type { UpdateStatus as UpdateStatusValue } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { useUpdateStatus } from '../../lib/queries.ts';
@@ -19,6 +20,17 @@ export function UpdateStatus() {
 	const status = useUpdateStatus();
 	// On success the app restarts, so only a failure comes back here.
 	const apply = useMutation({ mutationFn: () => bridge.applyUpdate() });
+	const { reset, isPending } = apply;
+	const applying = useRef(false);
+
+	useEffect(() => {
+		applying.current = isPending;
+	});
+	// A later check says more than an earlier failure: the failure message goes when new status arrives (not while applying).
+	useEffect(() => {
+		if (!applying.current) reset();
+	}, [status.dataUpdatedAt, reset]);
+
 	let label = 'Checking for updates…';
 	let canUpdate = false;
 

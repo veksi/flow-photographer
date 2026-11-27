@@ -2,15 +2,16 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Fragment } from 'react';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import type { LoginStatus } from '../../lib/loginStatus.ts';
 import { keys } from '../../lib/queries.ts';
 import { errorText, timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
-import { useLoginStatus, type LoginStatus } from './loginStatus.ts';
+import { useLoginStatus } from './loginStatus.ts';
 
 type Tone = '' | 'ok' | 'bad';
 
-type View = {
+type CardState = {
 	text: string;
 	tone?: Tone;
 	detail?: string;
@@ -20,7 +21,7 @@ type View = {
 const messageOf = (status: LoginStatus) => ('message' in status ? status.message : undefined);
 
 /** What the card says for a status: the line, its colour, an optional detail and which buttons go with it. */
-function describe(status: LoginStatus | undefined, project: Project): View {
+function describe(status: LoginStatus | undefined, project: Project): CardState {
 	const state = status?.state ?? 'checking';
 
 	if (!status || state === 'checking') return { text: 'Checking the saved login…', buttons: [] };

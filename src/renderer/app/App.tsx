@@ -66,7 +66,7 @@ export function App() {
 						)}
 						{view.kind === 'form' && (
 							<ProjectForm
-								key={editing?.id ?? 'new'}
+								key={view.id ?? 'new'}
 								project={editing ?? null}
 								onSaved={(project) => setView({ kind: 'project', id: project.id })}
 								onCancel={() => setView(view.id ? { kind: 'project', id: view.id } : { kind: 'setup' })}

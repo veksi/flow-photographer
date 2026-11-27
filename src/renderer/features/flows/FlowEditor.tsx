@@ -5,8 +5,8 @@ import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { Field } from '../../ui/Field.tsx';
-import { Select } from '../../ui/Select.tsx';
-import { accessLabels, accessValues } from './accessLabels.ts';
+import { TextInput } from '../../ui/TextInput.tsx';
+import { AccessSelect } from './AccessSelect.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
 import { mergeEdit } from './mergeEdit.ts';
 import { ScreenRows } from './ScreenRows.tsx';
@@ -81,10 +81,10 @@ export function FlowEditor({
 			<h1>{existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}</h1>
 			<form className="grid gap-3.5" onSubmit={(event) => void save(event)}>
 				<Field label="Name" htmlFor="flow-name" error={errors.name}>
-					<input id="flow-name" value={name} autoFocus onChange={(event) => setName(event.target.value)} />
+					<TextInput id="flow-name" value={name} autoFocus onChange={(event) => setName(event.target.value)} />
 				</Field>
 				<Field label="Starts at (path)" htmlFor="flow-start" error={errors.start}>
-					<input
+					<TextInput
 						id="flow-start"
 						value={start}
 						placeholder="/offers/new"
@@ -92,18 +92,7 @@ export function FlowEditor({
 					/>
 				</Field>
 				<Field label="Login" htmlFor="flow-access" error={errors.access}>
-					<Select
-						id="flow-access"
-						className="justify-self-start"
-						value={access}
-						onChange={(event) => setAccess(event.target.value as Access)}
-					>
-						{accessValues.map((value) => (
-							<option key={value} value={value}>
-								{accessLabels[value]}
-							</option>
-						))}
-					</Select>
+					<AccessSelect id="flow-access" className="justify-self-start" value={access} onChange={setAccess} />
 				</Field>
 				<div className="grid gap-1">
 					<span className="font-semibold">Screens, in order</span>

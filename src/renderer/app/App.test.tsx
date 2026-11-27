@@ -191,6 +191,45 @@ describe('App', () => {
 		expect(await screen.findByText('No projects yet.')).toBeInTheDocument();
 	});
 
+	test("an event for a project that was just deleted shows nothing and doesn't change the view", async () => {
+		vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+		const bridge = bridgeWith([ok]);
+		const { user } = renderWithApp(<App />, { bridge });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+		await screen.findByRole('heading', { level: 1, name: 'Beta' });
+
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'scanning', message: 'Still going…' }));
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done' }));
+		await act(async () => bridge.emitLogin({ projectId: 'alpha', state: 'waiting' }));
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Beta' })).toBeInTheDocument();
+		expect(screen.queryByText('Still going…')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Alpha' })).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Beta' })).toHaveAttribute('aria-current', 'page');
+	});
+
+	test('the form of a project that disappears falls back to setup instead of becoming Add project', async () => {
+		const bridge = bridgeWith([ok]);
+		const { client, user } = renderWithApp(<App />, { bridge });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		expect(screen.getByRole('heading', { level: 1, name: 'Edit Alpha' })).toBeInTheDocument();
+
+		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: keys.projects });
+		});
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Setup check' })).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { level: 1, name: 'Add project' })).not.toBeInTheDocument();
+	});
+
 	test('shows the projects notice', async () => {
 		renderWithApp(<App />, { bridge: bridgeWith([ok], [alpha], 'Could not read one project.') });
 

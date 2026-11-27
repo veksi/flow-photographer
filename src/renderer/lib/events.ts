@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginEvent, ScanEvent } from '../../shared/types.ts';
-import type { LoginStatus } from '../features/login/loginStatus.ts';
+import type { LoginStatus } from './loginStatus.ts';
 import { checkSession, keys } from './queries.ts';
 
 async function onLoginEvent(client: QueryClient, bridge: FlowBridge, event: LoginEvent) {

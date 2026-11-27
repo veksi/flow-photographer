@@ -67,6 +67,38 @@ describe('ProjectForm', () => {
 		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 	});
 
+	test("shows a failure from the main process without Electron's prefix", async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({
+				saveProject: vi.fn(async () => {
+					throw new Error("Error invoking remote method 'projects:save': Error: Disk full");
+				}),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText('Disk full')).toBeInTheDocument();
+	});
+
+	test("shows a failed delete without Electron's prefix", async () => {
+		vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+		const { user } = renderWithApp(<ProjectForm project={projectFixture()} {...handlers()} />, {
+			bridge: fakeBridge({
+				deleteProject: vi.fn(async () => {
+					throw new Error("Error invoking remote method 'projects:delete': Error: Locked");
+				}),
+			}),
+		});
+
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+
+		expect(await screen.findByText('Locked')).toBeInTheDocument();
+	});
+
 	test('keeps what the designer typed when an event arrives', async () => {
 		const { bridge, client, user } = renderWithApp(
 			<>

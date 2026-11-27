@@ -1,6 +1,7 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { ApplyUpdateResult, UpdateStatus as UpdateStatusValue } from '../../../shared/types.ts';
+import { keys } from '../../lib/queries.ts';
 import { fakeBridge } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { UpdateStatus } from './UpdateStatus.tsx';
@@ -67,5 +68,29 @@ describe('UpdateStatus', () => {
 
 		expect(await screen.findByText('Pull failed.')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Update and restart' })).toBeEnabled();
+	});
+
+	test('replaces the failure message with the result of a later check', async () => {
+		const checkForUpdate = vi
+			.fn<() => Promise<UpdateStatusValue>>()
+			.mockResolvedValueOnce({ state: 'available', behind: 3 })
+			.mockResolvedValue({ state: 'up-to-date' });
+		const { client, user } = renderWithApp(<UpdateStatus />, {
+			bridge: fakeBridge({
+				checkForUpdate,
+				applyUpdate: vi.fn(async () => ({ ok: false, updated: false, message: 'Pull failed.' })),
+			}),
+		});
+
+		await user.click(await screen.findByRole('button', { name: 'Update and restart' }));
+		expect(await screen.findByText('Pull failed.')).toBeInTheDocument();
+
+		await act(async () => {
+			await client.refetchQueries({ queryKey: keys.update });
+		});
+
+		expect(await screen.findByText('Up to date')).toBeInTheDocument();
+		expect(screen.queryByText('Pull failed.')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button')).not.toBeInTheDocument();
 	});
 });

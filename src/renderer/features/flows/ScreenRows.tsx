@@ -1,5 +1,6 @@
 import { Button } from '../../ui/Button.tsx';
 import { Select } from '../../ui/Select.tsx';
+import { TextInput } from '../../ui/TextInput.tsx';
 
 /** A screen being edited. `key` identifies the row while it moves; `id` is missing for a screen the designer added. */
 export interface ScreenRow {
@@ -31,7 +32,7 @@ export function ScreenRows({
 		<ol className="m-0 grid gap-1.5 pl-6">
 			{rows.map((row, index) => (
 				<li key={row.key} className="flex items-center gap-1.5">
-					<input
+					<TextInput
 						ref={(input) => {
 							if (input && focusKey.current === row.key) {
 								focusKey.current = null;
@@ -43,7 +44,6 @@ export function ScreenRows({
 						aria-label="Screen name"
 						aria-invalid={invalid.has(row.key) || undefined}
 						onChange={(event) => onChange(row.key, { name: event.target.value })}
-						className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 py-[5px] text-text aria-invalid:border-bad"
 					/>
 					<Select
 						aria-label="Page or state"

@@ -1,13 +1,5 @@
-import type { SessionStatus } from '../../../shared/types.ts';
+import type { LoginStatus } from '../../lib/loginStatus.ts';
 import { useSession } from '../../lib/queries.ts';
-
-/** A session status, plus the states only the window knows: a check running, a login window open, a login that timed out or failed. */
-export type LoginStatus =
-	| SessionStatus
-	| { state: 'checking' }
-	| { state: 'waiting' }
-	| { state: 'timed-out' }
-	| { state: 'error'; message?: string };
 
 /**
  * The project's login status; `checking` while a check runs. Pass `enabled: false` to read what is cached without starting

@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
-/** A labelled input with an optional hint under it and the error from a failed save. Inputs inside get the window's input look. */
+/** A labelled input with an optional hint under it and the error from a failed save. */
 export function Field({
 	label,
 	htmlFor,
@@ -15,7 +15,7 @@ export function Field({
 	children: ReactNode;
 }) {
 	return (
-		<div className="grid gap-1 [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-lg [&_input]:border [&_input]:border-line [&_input]:bg-bg [&_input]:px-2.5 [&_input]:py-1.5 [&_input]:text-text [&_input]:read-only:text-muted">
+		<div className="grid gap-1">
 			<label htmlFor={htmlFor} className="font-semibold">
 				{label}
 			</label>

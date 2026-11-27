@@ -1,6 +1,6 @@
 import { QueryClient, skipToken, useQuery } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { LoginStatus } from '../features/login/loginStatus.ts';
+import type { LoginStatus } from './loginStatus.ts';
 import type { ScanEvent } from '../../shared/types.ts';
 import { useBridge } from './bridge.tsx';
 import { errorText } from './text.ts';
@@ -49,6 +49,7 @@ export function useUpdateStatus() {
 		queryKey: keys.update,
 		queryFn: () => bridge.checkForUpdate(),
 		refetchInterval: updateCheckMs,
+		refetchIntervalInBackground: true,
 	});
 }
 

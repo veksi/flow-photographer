@@ -1,7 +1,7 @@
 import type { Access, Flow, FlowEdit, FlowList } from '../../../shared/types.ts';
 import { Button } from '../../ui/Button.tsx';
-import { Select } from '../../ui/Select.tsx';
-import { accessLabels, accessValues } from './accessLabels.ts';
+import { accessLabels } from './accessLabels.ts';
+import { AccessSelect } from './AccessSelect.tsx';
 import { toEdits } from './toEdits.ts';
 
 const chipBase = 'rounded-full border px-2 py-px text-xs';
@@ -57,13 +57,7 @@ export function FlowItem({
 			<div className="grid gap-2.5 pr-3 pb-3 pl-[30px]">
 				<label className="flex items-center gap-2">
 					Starts
-					<Select value={flow.access} onChange={(event) => changeAccess(event.target.value as Access)}>
-						{accessValues.map((value) => (
-							<option key={value} value={value}>
-								{accessLabels[value]}
-							</option>
-						))}
-					</Select>
+					<AccessSelect value={flow.access} onChange={changeAccess} />
 				</label>
 				{count ? (
 					<ol className="m-0 grid list-decimal gap-1 pl-5">

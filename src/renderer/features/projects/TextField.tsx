@@ -1,4 +1,5 @@
 import { Field, FieldRow } from '../../ui/Field.tsx';
+import { TextInput } from '../../ui/TextInput.tsx';
 
 /** A labelled text input for the project form. */
 export function TextField({
@@ -27,7 +28,7 @@ export function TextField({
 	return (
 		<Field label={label} htmlFor={id} hint={hint} error={error}>
 			<FieldRow>
-				<input
+				<TextInput
 					id={id}
 					value={value}
 					placeholder={placeholder}

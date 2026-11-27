@@ -75,6 +75,8 @@ p { margin: 0; color: #6e6e73; overflow-wrap: anywhere; }
 `;
 }
 
+// ANSI colour codes start with the escape character on purpose.
+// oxlint-disable-next-line no-control-regex
 const ansiCodes = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /** What a build tool prints around its message: stack frames, a dumped object's braces, "Build failed with 1 error:". */

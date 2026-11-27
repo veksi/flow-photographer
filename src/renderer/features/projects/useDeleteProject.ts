@@ -2,8 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+import { errorText } from '../../lib/text.ts';
 
 /**
  * Deleting `project`: asks first, then deletes it and drops everything the window holds for it. `onFailed` gets the
@@ -22,7 +21,7 @@ export function useDeleteProject(
 		try {
 			await bridge.deleteProject(project.id);
 		} catch (error) {
-			onFailed(messageOf(error));
+			onFailed(errorText(error));
 
 			return;
 		}

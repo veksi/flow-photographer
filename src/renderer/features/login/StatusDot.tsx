@@ -1,4 +1,4 @@
-import type { LoginStatus } from './loginStatus.ts';
+import type { LoginStatus } from '../../lib/loginStatus.ts';
 import { dotTone } from './loginStatus.ts';
 
 const tones = { ok: 'bg-ok', bad: 'bg-bad', none: 'bg-muted' };

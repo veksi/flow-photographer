@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { Project, ProjectInput } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
+import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { defaultFolder } from './defaultFolder.ts';
@@ -13,8 +14,6 @@ import { useDeleteProject } from './useDeleteProject.ts';
 type FieldName = 'name' | 'testAddress' | 'appRepo' | 'e2eRepo' | 'figmaPage' | 'screenshotFolder';
 
 const fieldNames: FieldName[] = ['name', 'testAddress', 'appRepo', 'e2eRepo', 'figmaPage', 'screenshotFolder'];
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The project form, for adding (project null) or editing. What the designer types lives here, so a project reload or an
@@ -85,7 +84,7 @@ export function ProjectForm({
 			}
 			setErrors(fieldErrors);
 		} catch (error) {
-			setFormError(messageOf(error));
+			setFormError(errorText(error));
 		}
 		setSaving(false);
 	}

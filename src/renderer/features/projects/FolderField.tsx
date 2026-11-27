@@ -1,6 +1,7 @@
 import { useBridge } from '../../lib/bridge.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Field, FieldRow } from '../../ui/Field.tsx';
+import { TextInput } from '../../ui/TextInput.tsx';
 
 /** A labelled folder picker for the project form: the folder is chosen with "Choose…" (or typed away with "Clear"). */
 export function FolderField({
@@ -26,7 +27,7 @@ export function FolderField({
 	return (
 		<Field label={label} htmlFor={id} hint={hint} error={error}>
 			<FieldRow>
-				<input
+				<TextInput
 					id={id}
 					value={value}
 					placeholder={placeholder}
