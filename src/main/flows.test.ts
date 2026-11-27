@@ -12,7 +12,7 @@ import { mergeScan } from './merge-scan.ts';
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
 
-const empty: FlowList = { scannedAt: null, dismissed: [], flows: [] };
+const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] };
 
 const firstScan: ScannedFlow[] = [
 	{
@@ -91,6 +91,58 @@ test('parseScanResult caps sizes and trims text', () => {
 	assert.equal(result.flows.length, 40);
 	assert.equal(result.flows[0]?.screens.length, 15);
 	assert.equal(result.flows[0]?.name, 'Flow 0');
+});
+
+test('parseScanResult reads similarTo and drops one that does not fit, keeping the item', () => {
+	const parse = (similarTo: unknown, screenSimilarTo: unknown = undefined) =>
+		parseScanResult(
+			JSON.stringify({
+				structured_output: {
+					flows: [
+						{
+							name: 'Sign',
+							start: '/sign',
+							access: 'unknown',
+							similarTo,
+							screens: [{ name: 'Pad', kind: 'page', similarTo: screenSimilarTo }],
+						},
+					],
+				},
+			})
+		);
+	const flow = (similarTo: unknown, screenSimilarTo?: unknown) => {
+		const result = parse(similarTo, screenSimilarTo);
+
+		assert.ok(result.ok);
+
+		return result.flows[0];
+	};
+
+	assert.deepEqual(flow({ id: ' old ', reason: ' It moved. ' }, { id: 'pad', reason: 'Same pad.' }), {
+		name: 'Sign',
+		start: '/sign',
+		access: 'unknown',
+		similarTo: { id: 'old', reason: 'It moved.' },
+		screens: [{ name: 'Pad', kind: 'page', similarTo: { id: 'pad', reason: 'Same pad.' } }],
+	});
+	assert.equal(flow({ id: 'old', reason: 'x'.repeat(300) })?.similarTo?.reason.length, 200);
+
+	for (const bad of [
+		'old',
+		7,
+		null,
+		[],
+		{ id: 'old' },
+		{ reason: 'It moved.' },
+		{ id: '', reason: 'x' },
+		{ id: 'a', reason: ' ' },
+	]) {
+		const kept = flow(bad, bad);
+
+		assert.equal(kept?.name, 'Sign', JSON.stringify(bad));
+		assert.ok(!('similarTo' in (kept ?? {})), JSON.stringify(bad));
+		assert.ok(!('similarTo' in (kept?.screens[0] ?? {})), JSON.stringify(bad));
+	}
 });
 
 test('the store saves, edits and removes a project list', async () => {
@@ -323,6 +375,7 @@ test('files from before states existed read as active', async () => {
 		['active', null, null, false]
 	);
 	assert.deepEqual(list.dismissed, ['gone']);
+	assert.deepEqual([list.conflicts, list.resolved], [[], []]);
 });
 
 test('saveEdits refuses bad input', async () => {

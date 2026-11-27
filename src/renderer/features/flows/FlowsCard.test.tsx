@@ -26,7 +26,13 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	...overrides,
 });
 
-const listOf = (...flows: Flow[]): FlowList => ({ scannedAt: '2026-11-01T10:00:00.000Z', dismissed: [], flows });
+const listOf = (...flows: Flow[]): FlowList => ({
+	scannedAt: '2026-11-01T10:00:00.000Z',
+	dismissed: [],
+	conflicts: [],
+	resolved: [],
+	flows,
+});
 /** Active `a` and `b`, ignored `c` and deleted `d`. */
 const hiddenList = (first: Flow = flowFixture('a')) =>
 	listOf(
@@ -549,7 +555,9 @@ describe('FlowsCard', () => {
 		unmount();
 
 		renderWithApp(<Harness project={withRepo} />, {
-			bridge: fakeBridge({ getFlows: vi.fn(async () => ({ scannedAt: null, dismissed: [], flows: [] })) }),
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () => ({ scannedAt: null, dismissed: [], conflicts: [], resolved: [], flows: [] })),
+			}),
 		});
 
 		expect(await screen.findByRole('button', { name: 'Scan project' })).toBeEnabled();

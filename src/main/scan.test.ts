@@ -23,6 +23,8 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 		{
 			scannedAt: null,
 			dismissed: ['old'],
+			conflicts: [],
+			resolved: [],
 			flows: [
 				{
 					id: 'log-in',
@@ -70,9 +72,19 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 	assert.match(String(args[1]), /"log-in"/);
 	assert.match(String(args[1]), /"form"/);
 	assert.match(String(args[1]), /Never open \.env files/);
+
+	// A flow or screen may name the hidden item it duplicates; the answer needs both parts of it.
+	const similar = { type: 'object', properties: { id: { type: 'string' }, reason: { type: 'string' } } };
+	const schemaFlow = JSON.parse(String(after('--json-schema'))).properties.flows.items;
+
+	assert.deepEqual(flow.similarTo, { ...similar, required: ['id', 'reason'] });
+	assert.deepEqual(flow.screens.items.properties.similarTo, { ...similar, required: ['id', 'reason'] });
+	assert.ok(!schemaFlow.required.includes('similarTo'));
+	assert.ok(!flow.screens.items.required.includes('similarTo'));
+	assert.match(String(args[1]), /similarTo/);
 });
 
-const emptyList: FlowList = { scannedAt: null, dismissed: [], flows: [] };
+const emptyList: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] };
 
 test('the prompt lists hidden flows and deleted screens, and says not to return them', () => {
 	const screen = { origin: 'scan', edited: false, missing: false } as const;
@@ -91,6 +103,8 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 			{
 				scannedAt: null,
 				dismissed: ['old'],
+				conflicts: [],
+				resolved: [],
 				flows: [
 					{
 						...flow,
@@ -300,6 +314,41 @@ test('a second scan with nothing new says so', async () => {
 	assert.equal(events.at(-1)?.message, 'Found 2 flows.');
 	await manager.start(project.id);
 	assert.equal(events.at(-1)?.message, 'Nothing new.');
+});
+
+test('a scan with a suspected duplicate says so', async () => {
+	const logIn = { id: 'log-in', name: 'Log in', start: '/login', access: 'unknown', screens: [] };
+	const answers = [
+		[logIn],
+		[
+			logIn,
+			{
+				id: 'sign-in',
+				name: 'Sign in',
+				start: '/sign-in',
+				access: 'unknown',
+				screens: [],
+				similarTo: { id: 'log-in', reason: 'The same page.' },
+			},
+		],
+	];
+	const { project, flows, events, manager } = await setup({ runClaude: async () => answer(answers.shift() ?? []) });
+
+	await manager.start(project.id);
+
+	const [first] = (await flows.get(project.id)).flows;
+
+	assert.ok(first);
+	assert.ok(
+		(
+			await flows.saveEdits(project.id, [
+				{ id: first.id, name: first.name, start: first.start, access: first.access, state: 'deleted', screens: [] },
+			])
+		).ok
+	);
+	await manager.start(project.id);
+	assert.equal(events.at(-1)?.message, 'Nothing new. 1 possible duplicate to review.');
+	assert.equal((await flows.get(project.id)).conflicts.length, 1);
 });
 
 test('cancelling during the access check closes its browser at once', async () => {

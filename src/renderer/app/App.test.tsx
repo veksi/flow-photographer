@@ -261,6 +261,8 @@ describe('App', () => {
 		const flowList: FlowList = {
 			scannedAt: null,
 			dismissed: [],
+			conflicts: [],
+			resolved: [],
 			flows: [
 				{
 					id: 'cart',

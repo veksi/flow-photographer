@@ -3,6 +3,7 @@ import path from 'node:path';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type {
 	Access,
+	Conflict,
 	Flow,
 	FlowEdit,
 	FlowList,
@@ -10,6 +11,7 @@ import type {
 	ScannedFlow,
 	ScannedScreen,
 	Screen,
+	Similar,
 } from '../shared/types.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan } from './merge-scan.ts';
@@ -36,10 +38,19 @@ export type FlowStore = ReturnType<typeof createFlowStore>;
 export const maxFlows = 40;
 export const maxScreens = 15;
 const maxName = 120;
+const maxReason = 200;
 
-const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [] });
+const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] });
 
-const text = (value: unknown): string => (typeof value === 'string' ? value.trim().slice(0, maxName) : '');
+const text = (value: unknown, max = maxName): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+/** The hidden item Claude says a scanned item duplicates: kept only with both an id and a reason. */
+function similar(value: any): { similarTo: Similar } | undefined {
+	const id = text(value?.id);
+	const reason = text(value?.reason, maxReason);
+
+	return id && reason ? { similarTo: { id, reason } } : undefined;
+}
 
 /**
  * Reads `claude -p --output-format json` output and checks the suggested flows. Text is trimmed
@@ -80,9 +91,21 @@ export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[
 			if (!screenName || !screenKinds.includes(screen?.kind)) {
 				return { ok: false, message: `Claude's answer had a screen that doesn't fit in ${name}.` };
 			}
-			screens.push({ ...(text(screen.id) && { id: text(screen.id) }), name: screenName, kind: screen.kind });
+			screens.push({
+				...(text(screen.id) && { id: text(screen.id) }),
+				name: screenName,
+				kind: screen.kind,
+				...similar(screen.similarTo),
+			});
 		}
-		parsed.push({ ...(text(flow.id) && { id: text(flow.id) }), name, start, access: flow.access, screens });
+		parsed.push({
+			...(text(flow.id) && { id: text(flow.id) }),
+			name,
+			start,
+			access: flow.access,
+			screens,
+			...similar(flow.similarTo),
+		});
 	}
 
 	return { ok: true, flows: parsed };
@@ -207,16 +230,32 @@ function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 		};
 	});
 
-	return { ...list, flows: keepUnsent(list.flows, sent) };
+	const flows = keepUnsent(list.flows, sent);
+
+	return { ...list, flows, conflicts: list.conflicts.filter((conflict) => stillHidden(conflict, flows)) };
 }
 
 /**
- * A stored list with the fields lists had before states existed filled in: flows are active, and
- * screens are not deleted.
+ * Whether the item a conflict is about is still hidden, so the conflict stands. A screen conflict
+ * also needs its flow to be active: a flow that is hidden takes no new screens.
+ */
+function stillHidden(conflict: Conflict, flows: Flow[]): boolean {
+	if (conflict.kind === 'flow') return flows.some((flow) => flow.id === conflict.hiddenId && flow.state !== 'active');
+
+	const flow = flows.find((other) => other.id === conflict.flowId);
+
+	return flow?.state === 'active' && flow.screens.some((screen) => screen.id === conflict.hiddenId && screen.deleted);
+}
+
+/**
+ * A stored list with the fields lists had before states existed filled in: flows are active,
+ * screens are not deleted, and there are no conflicts and nothing dropped.
  */
 function withDefaults(list: FlowList): FlowList {
 	return {
 		...list,
+		conflicts: Array.isArray(list.conflicts) ? list.conflicts : [],
+		resolved: Array.isArray(list.resolved) ? list.resolved : [],
 		flows: list.flows.map((flow) => ({
 			...flow,
 			state: flowStates.includes(flow.state) ? flow.state : 'active',

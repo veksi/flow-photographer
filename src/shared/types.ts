@@ -55,6 +55,16 @@ export interface FlowList {
 	/** Ids of flows deleted before deleted flows stayed in the list; rescans don't add them back. */
 	dismissed: string[];
 	flows: Flow[];
+	/** New items a scan found that look like hidden ones, held back until the designer decides. */
+	conflicts: Conflict[];
+	/** Keys of the held-back items the designer chose to drop; a scan drops them again without asking. */
+	resolved: string[];
+}
+
+/** The hidden item a scanned one may duplicate, as Claude sees it. */
+export interface Similar {
+	id: string;
+	reason: string;
 }
 
 /** What a scan suggests. `id` is missing for new items. */
@@ -62,6 +72,7 @@ export interface ScannedScreen {
 	id?: string;
 	name: string;
 	kind: ScreenKind;
+	similarTo?: Similar;
 }
 
 export interface ScannedFlow {
@@ -70,7 +81,25 @@ export interface ScannedFlow {
 	start: string;
 	access: Access;
 	screens: ScannedScreen[];
+	similarTo?: Similar;
 }
+
+/**
+ * A scanned item held back because it looks like a hidden one. `id` is the item's key (see `flowKey`
+ * and `screenKey` in `merge-scan.ts`); `item` carries the id the merge gave it and no `similarTo`.
+ * `from` says who spotted it: Claude's `similarTo` or the app's own check.
+ */
+export type Conflict =
+	| { id: string; kind: 'flow'; item: ScannedFlow; hiddenId: string; reason: string; from: 'claude' | 'app' }
+	| {
+			id: string;
+			kind: 'screen';
+			flowId: string;
+			item: ScannedScreen;
+			hiddenId: string;
+			reason: string;
+			from: 'claude' | 'app';
+	  };
 
 /** What the editor sends for a screen. `id` is missing for a new one. A screen left out of a save is kept as it is. */
 export interface ScreenEdit {

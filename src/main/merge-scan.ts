@@ -1,4 +1,4 @@
-import type { Flow, FlowList, ScannedFlow, ScannedScreen, Screen } from '../shared/types.ts';
+import type { Conflict, Flow, FlowList, ScannedFlow, ScannedScreen, Screen, Similar } from '../shared/types.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 
 /** What a list may hold in all: scans add to it and keep what they no longer find. */
@@ -13,6 +13,53 @@ export interface ScanSummary {
 	/** New flows dropped because the list is full. */
 	leftOut: number;
 	conflicts: number;
+}
+
+/** The key of a scanned flow in `Conflict.id` and `FlowList.resolved`: its id and start, so a changed item is a new one. */
+export function flowKey(id: string, start: string): string {
+	return JSON.stringify(['flow', id, start]);
+}
+
+export function screenKey(flowId: string, id: string, name: string): string {
+	return JSON.stringify(['screen', flowId, id, name]);
+}
+
+/** A start path as the app compares it: trimmed, without trailing slashes (`/` stays `/`). */
+const normalizedPath = (start: string) => start.trim().replace(/\/+$/, '') || '/';
+
+const normalizedName = (name: string) => name.trim().toLowerCase();
+
+/** A scanned flow or screen without its `similarTo`. */
+function withoutSimilar<T extends { similarTo?: Similar }>({
+	similarTo: _similarTo,
+	...item
+}: T): Omit<T, 'similarTo'> {
+	return item;
+}
+
+/** The hidden item a new scanned item may duplicate, and who says so. */
+interface Suspicion {
+	hiddenId: string;
+	reason: string;
+	from: 'claude' | 'app';
+}
+
+/**
+ * Claude's `similarTo` when it names one of the `hidden` items, else the app's own match (`same`,
+ * the first hidden item that looks the same) with the reason `appReason`. A `similarTo` that names
+ * anything else is ignored.
+ */
+function suspicion(
+	similarTo: ScannedFlow['similarTo'],
+	hidden: { id: string }[],
+	same: { id: string } | undefined,
+	appReason: string
+): Suspicion | null {
+	if (similarTo && hidden.some((item) => item.id === similarTo.id)) {
+		return { hiddenId: similarTo.id, reason: similarTo.reason, from: 'claude' };
+	}
+
+	return same ? { hiddenId: same.id, reason: appReason, from: 'app' } : null;
 }
 
 export function newScreen(item: ScannedScreen, id: string): Screen {
@@ -46,20 +93,51 @@ export function newFlow(item: ScannedFlow, id: string, addedAt: string | null): 
  * does not return them), then the new ones. A hidden flow (`active` false) takes no new screens, and
  * neither it nor a deleted screen has its mark changed.
  *
+ * A new screen that looks like a deleted one of the flow is held back as a conflict instead, unless
+ * the designer already dropped it (`resolved`).
+ *
  * A scanned screen without an id is the one its name names, so a rescan finds it again; a repeat
  * within one scan gets `-2`, `-3`, …
  */
-function mergeScreens(existing: Screen[], scanned: ScannedScreen[], active: boolean) {
+function mergeScreens(flow: Flow, scanned: ScannedScreen[], resolved: Set<string>) {
+	const existing = flow.screens;
+	const active = flow.state === 'active';
+	const deleted = existing.filter((screen) => screen.deleted);
 	const known = new Set(existing.map((screen) => screen.id));
 	const seen = new Set<string>();
 	const found = new Set<string>();
 	const added: Screen[] = [];
+	const conflicts: Conflict[] = [];
 
 	for (const item of scanned) {
 		const id = uniqueId(item.id || slug(item.name), seen);
 
-		if (known.has(id)) found.add(id);
-		else if (active && existing.length + added.length < maxStoredScreens) added.push(newScreen(item, id));
+		if (known.has(id)) {
+			found.add(id);
+			continue;
+		}
+		if (!active) continue;
+
+		const name = normalizedName(item.name);
+		const suspected = suspicion(
+			item.similarTo,
+			deleted,
+			deleted.find((screen) => normalizedName(screen.name) === name),
+			'Same name'
+		);
+		const key = screenKey(flow.id, id, item.name);
+
+		if (suspected) {
+			if (!resolved.has(key)) {
+				conflicts.push({
+					id: key,
+					kind: 'screen',
+					flowId: flow.id,
+					item: { ...withoutSimilar(item), id },
+					...suspected,
+				});
+			}
+		} else if (existing.length + added.length < maxStoredScreens) added.push(newScreen(item, id));
 	}
 
 	return {
@@ -70,6 +148,7 @@ function mergeScreens(existing: Screen[], scanned: ScannedScreen[], active: bool
 			...added,
 		],
 		added: added.length,
+		conflicts,
 	};
 }
 
@@ -83,6 +162,13 @@ function mergeScreens(existing: Screen[], scanned: ScannedScreen[], active: bool
  * not on a deleted screen. The one thing it fills in is the access of an active flow that is still "Not sure"
  * and that the designer did not set.
  *
+ * A new flow or screen that looks like a hidden one (an ignored or deleted flow, a deleted screen of
+ * the same active flow) is not added. It becomes a pending conflict instead, unless the designer
+ * already dropped that very item (`list.resolved`). `conflicts` is rebuilt on every scan: it holds
+ * only what this scan found. Claude says what looks alike with `similarTo`; the app adds two checks
+ * of its own, the same start path for a flow and the same name for a screen. A scanned item whose id
+ * is a hidden item's id is that item, not a conflict.
+ *
  * A scanned flow without an id is the one its name names; a repeat within one scan gets `-2`,
  * `-3`, … The list stops growing at 500 flows, and `summary.leftOut` counts the flows that did not fit.
  */
@@ -95,7 +181,10 @@ export function mergeScan(
 	const dismissed = new Set(list.dismissed);
 	const seen = new Set<string>();
 	const found = new Map<string, ScannedFlow>();
+	const resolved = new Set(list.resolved);
+	const hiddenFlows = list.flows.filter((flow) => flow.state !== 'active');
 	const added: Flow[] = [];
+	const conflicts: Conflict[] = [];
 	const addedAt = list.scannedAt === null ? null : now;
 	let leftOut = 0;
 	let screensAdded = 0;
@@ -103,9 +192,31 @@ export function mergeScan(
 	for (const item of scanned) {
 		const id = uniqueId(item.id || slug(item.name), seen);
 
-		if (known.has(id)) found.set(id, item);
-		else if (dismissed.has(id)) continue;
-		else if (list.flows.length + added.length < maxStoredFlows) added.push(newFlow(item, id, addedAt));
+		if (known.has(id)) {
+			found.set(id, item);
+			continue;
+		}
+		if (dismissed.has(id)) continue;
+
+		const start = normalizedPath(item.start);
+		const suspected = suspicion(
+			item.similarTo,
+			hiddenFlows,
+			hiddenFlows.find((flow) => normalizedPath(flow.start) === start),
+			'Same start path'
+		);
+		const key = flowKey(id, item.start);
+
+		if (suspected) {
+			if (!resolved.has(key)) {
+				conflicts.push({
+					id: key,
+					kind: 'flow',
+					item: { ...withoutSimilar(item), id, screens: item.screens.map(withoutSimilar) },
+					...suspected,
+				});
+			}
+		} else if (list.flows.length + added.length < maxStoredFlows) added.push(newFlow(item, id, addedAt));
 		else leftOut++;
 	}
 
@@ -118,9 +229,10 @@ export function mergeScan(
 			active &&
 			flow.access === 'unknown' &&
 			flow.accessFrom !== 'designer';
-		const merged = mergeScreens(flow.screens, item?.screens ?? [], active);
+		const merged = mergeScreens(flow, item?.screens ?? [], resolved);
 
 		screensAdded += merged.added;
+		conflicts.push(...merged.conflicts);
 
 		return {
 			...flow,
@@ -132,7 +244,13 @@ export function mergeScan(
 	});
 
 	return {
-		list: { scannedAt: now, dismissed: list.dismissed, flows: [...flows, ...added] },
-		summary: { flows: added.length, screens: screensAdded, leftOut, conflicts: 0 },
+		list: {
+			scannedAt: now,
+			dismissed: list.dismissed,
+			flows: [...flows, ...added],
+			conflicts,
+			resolved: list.resolved,
+		},
+		summary: { flows: added.length, screens: screensAdded, leftOut, conflicts: conflicts.length },
 	};
 }

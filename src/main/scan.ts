@@ -27,6 +27,13 @@ const scanTimeoutMs = 15 * 60_000;
 /** Files Claude may never read or search: secrets, keys and saved logins. */
 const deniedFiles = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.auth/**'];
 
+/** The hidden item a new flow or screen looks like. Optional on the item; both parts are required when given. */
+const similarTo = {
+	type: 'object',
+	properties: { id: { type: 'string' }, reason: { type: 'string' } },
+	required: ['id', 'reason'],
+};
+
 const schema = {
 	type: 'object',
 	properties: {
@@ -39,6 +46,7 @@ const schema = {
 					name: { type: 'string' },
 					start: { type: 'string' },
 					access: { enum: accessValues },
+					similarTo,
 					screens: {
 						type: 'array',
 						items: {
@@ -47,6 +55,7 @@ const schema = {
 								id: { type: 'string' },
 								name: { type: 'string' },
 								kind: { enum: screenKinds },
+								similarTo,
 							},
 							required: ['id', 'name', 'kind'],
 						},
@@ -93,7 +102,11 @@ Rules: only read files. Never open .env files, keys or credentials. Return at mo
 Existing list (JSON):
 ${JSON.stringify(existing)}
 
-Do not return flows whose state is ignored or deleted, nor screens marked deleted: the designer hid them. Do not return these flow ids, which the designer deleted earlier: ${JSON.stringify(list.dismissed)}`;
+Do not return flows whose state is ignored or deleted, nor screens marked deleted: the designer hid them.
+
+Compare each flow and screen that is NOT in the existing list with the hidden ones: the ignored or deleted flows, and the deleted screens of the flow it belongs to. When a new one looks like the same thing as a hidden one (the same purpose, the same page, a renamed route), return it anyway and set its similarTo to the hidden item's id and a one-line reason, such as {"id": "sign", "reason": "The same signing page under a new route."}. Leave similarTo out when it is not alike. Never set similarTo to an id that is not hidden.
+
+Do not return these flow ids, which the designer deleted earlier: ${JSON.stringify(list.dismissed)}`;
 }
 
 /**
