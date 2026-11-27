@@ -14,8 +14,8 @@ function describeUpdate(status: UpdateStatusValue) {
 	return status.message ?? 'Could not check for updates';
 }
 
-/** The top bar's update line: whether a newer version exists, and the button to install it. */
-export function UpdateStatus() {
+/** The sidebar's update line after the version: whether a newer version exists, and the button to install it. */
+export function UpdateStatus({ version }: { version?: string }) {
 	const bridge = useBridge();
 	const status = useUpdateStatus();
 	// On success the app restarts, so only a failure comes back here.
@@ -51,10 +51,13 @@ export function UpdateStatus() {
 	}
 
 	return (
-		<div className="flex items-center gap-3" aria-live="polite">
-			<span className="text-muted">{label}</span>
+		<div className="flex flex-col items-start gap-2" aria-live="polite">
+			<span className="text-[11px] leading-[14px] text-muted">
+				{version && `${version} · `}
+				<span>{label}</span>
+			</span>
 			{canUpdate && (
-				<Button disabled={apply.isPending} onClick={() => apply.mutate()}>
+				<Button size="small" disabled={apply.isPending} onClick={() => apply.mutate()}>
 					Update and restart
 				</Button>
 			)}

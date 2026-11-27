@@ -18,7 +18,7 @@ pnpm install-launcher
 
 `pnpm install-launcher` adds **Flow Photographer** to `~/Applications`, so you can open it from Spotlight or the Dock. The first start downloads Electron's runtime, which takes a minute.
 
-The app checks your Mac on start and says what is missing. The first time, it offers to download the browser it uses for logging in (Chromium, about 150 MB). **Update and restart** in the top bar appears when a newer version is on GitHub: the app pulls it, reinstalls dependencies when they changed, and restarts. It never discards local changes or commits.
+The app checks your Mac on start and says what is missing. The first time, it offers to download the browser it uses for logging in (Chromium, about 150 MB). **Update and restart** in the sidebar appears when a newer version is on GitHub: the app pulls it, reinstalls dependencies when they changed, and restarts. It never discards local changes or commits.
 
 ## Projects and logging in
 
@@ -69,6 +69,6 @@ node scripts/login-test-site.ts            # a local site with a login form, for
 - `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries and events).
 - `scripts/`: small TypeScript scripts, run with node.
 
-The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the top bar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.
+The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the sidebar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.
 
 Dependencies are pinned to exact versions at least 7 days old (`pnpm-workspace.yaml`), and no dependency may run an install script.

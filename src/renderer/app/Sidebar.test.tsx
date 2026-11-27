@@ -1,0 +1,119 @@
+import { screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { SetupItem } from '../../shared/types.ts';
+import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
+import { stubMatchMedia } from '../test/matchMedia.ts';
+import { renderWithApp } from '../test/render.tsx';
+import type { View } from './navigation.ts';
+import { Sidebar } from './Sidebar.tsx';
+
+const alpha = projectFixture({ id: 'alpha', name: 'Alpha', appRepo: '/Users/me/work/alpha-app' });
+const beta = projectFixture({ id: 'beta', name: 'Beta' });
+const setupItems: SetupItem[] = [
+	{ id: 'git', name: 'Git', ok: true, detail: 'git 2.50' },
+	{ id: 'node', name: 'Node', ok: true, detail: 'v24' },
+	{ id: 'claude', name: 'Claude', ok: false, detail: 'Not found' },
+];
+
+function renderSidebar(view: View = { kind: 'project', id: 'alpha' }, projects = [alpha, beta]) {
+	const handlers = { onOpenProject: vi.fn(), onAddProject: vi.fn(), onOpenSetup: vi.fn() };
+	const bridge = fakeBridge({ checkSetup: vi.fn(async () => setupItems) });
+
+	return { ...renderWithApp(<Sidebar projects={projects} view={view} {...handlers} />, { bridge }), ...handlers };
+}
+
+describe('Sidebar', () => {
+	beforeEach(() => {
+		localStorage.clear();
+		delete document.documentElement.dataset.theme;
+		stubMatchMedia();
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test('lists the projects with their app repo folder or "No app repo"', () => {
+		renderSidebar();
+
+		expect(screen.getByText('alpha-app')).toBeInTheDocument();
+		expect(screen.getByText('No app repo')).toBeInTheDocument();
+	});
+
+	test('marks the current project', () => {
+		renderSidebar();
+
+		expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAttribute('aria-current', 'page');
+		expect(screen.getByRole('button', { name: 'Beta' })).not.toHaveAttribute('aria-current');
+	});
+
+	test('opens a project, Add project and Setup', async () => {
+		const { user, onOpenProject, onAddProject, onOpenSetup } = renderSidebar();
+
+		await user.click(screen.getByRole('button', { name: 'Beta' }));
+		await user.click(screen.getByRole('button', { name: 'Add project' }));
+		await user.click(screen.getByRole('button', { name: 'Setup' }));
+
+		expect(onOpenProject).toHaveBeenCalledWith('beta');
+		expect(onAddProject).toHaveBeenCalledTimes(1);
+		expect(onOpenSetup).toHaveBeenCalledTimes(1);
+	});
+
+	test('filters the projects by name, ignoring case', async () => {
+		const { user } = renderSidebar();
+
+		await user.type(screen.getByRole('searchbox', { name: 'Search projects' }), 'BET');
+
+		expect(screen.getByRole('button', { name: 'Beta' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Alpha' })).not.toBeInTheDocument();
+	});
+
+	test('says so when no project matches, and when there are none at all', async () => {
+		const { user, unmount } = renderSidebar();
+
+		await user.type(screen.getByRole('searchbox', { name: 'Search projects' }), 'zzz');
+
+		expect(screen.getByText('No projects match.')).toBeInTheDocument();
+		expect(screen.queryByText('No projects yet.')).not.toBeInTheDocument();
+
+		unmount();
+		renderSidebar({ kind: 'setup' }, []);
+
+		expect(screen.getByText('No projects yet.')).toBeInTheDocument();
+		expect(screen.queryByText('No projects match.')).not.toBeInTheDocument();
+	});
+
+	test('shows how many setup checks pass', async () => {
+		renderSidebar();
+
+		expect(await screen.findByText('2 of 3 ready')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Setup' })).toHaveAccessibleDescription('2 of 3 ready');
+	});
+
+	test('shows the version and update line in the header', async () => {
+		renderSidebar();
+
+		const line = (await screen.findByText('Up to date')).parentElement;
+
+		expect(line).toHaveTextContent('v0.1.0 · Up to date');
+		expect(screen.getByText('Flow Photographer')).toBeInTheDocument();
+	});
+
+	test('the theme switch sets data-theme and offers Dark, Light and System', async () => {
+		const { user } = renderSidebar();
+		const group = screen.getByRole('radiogroup', { name: 'Theme' });
+
+		expect(
+			within(group)
+				.getAllByRole('radio')
+				.map((radio) => radio.textContent)
+		).toEqual(['Dark', 'Light', 'System']);
+
+		await user.click(within(group).getByRole('radio', { name: 'Dark' }));
+		expect(document.documentElement.dataset.theme).toBe('dark');
+
+		await user.click(within(group).getByRole('radio', { name: 'Light' }));
+		expect(document.documentElement.dataset.theme).toBe('light');
+		expect(within(group).getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true');
+	});
+});

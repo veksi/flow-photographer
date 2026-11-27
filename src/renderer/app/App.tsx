@@ -9,9 +9,8 @@ import { keys } from '../lib/queries.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { useNavigation } from './navigation.ts';
 import { Sidebar } from './Sidebar.tsx';
-import { TopBar } from './TopBar.tsx';
 
-/** The window: top bar, sidebar, and the page for the current view. */
+/** The window: the sidebar, and the page for the current view. */
 export function App() {
 	const client = useQueryClient();
 	const { view, setView, openStart, projects, notice } = useNavigation();
@@ -35,59 +34,56 @@ export function App() {
 	}
 
 	return (
-		<div className="flex h-screen flex-col bg-bg text-text">
-			<TopBar />
-			<div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
-				<Sidebar
-					projects={projects}
-					view={view}
-					onOpenProject={(id) => setView({ kind: 'project', id })}
-					onAddProject={() => setView({ kind: 'form', id: null })}
-					onOpenSetup={() => setView({ kind: 'setup' })}
-				/>
-				<main className="grid content-start gap-4 overflow-y-auto p-5">
-					{notice && <Notice>{notice}</Notice>}
-					<div className="grid content-start gap-4" aria-live="polite">
-						{view.kind === 'setup' && <SetupCheck />}
-						{currentProject && (
-							<ProjectPage
-								key={currentProject.id}
-								project={currentProject}
-								onEdit={() => setView({ kind: 'form', id: currentProject.id })}
-								flowsSlot={
-									<FlowsCard
-										project={currentProject}
-										openFlows={openFlows}
-										onToggle={toggleFlow}
-										onEditFlow={(flowId) => setView({ kind: 'flow', id: currentProject.id, flowId })}
-									/>
-								}
-							/>
-						)}
-						{view.kind === 'form' && (
-							<ProjectForm
-								key={view.id ?? 'new'}
-								project={editing ?? null}
-								onSaved={(project) => setView({ kind: 'project', id: project.id })}
-								onCancel={() => setView(view.id ? { kind: 'project', id: view.id } : { kind: 'setup' })}
-								onDeleted={() => void openStart()}
-							/>
-						)}
-						{view.kind === 'flow' && flowProject && (
-							<FlowEditorPage
-								key={`${view.id}:${view.flowId ?? 'new'}`}
-								project={flowProject}
-								flowId={view.flowId}
-								onSaved={(saved) => {
-									client.setQueryData(keys.flows(flowProject.id), saved);
-									setView({ kind: 'project', id: flowProject.id });
-								}}
-								onCancel={() => setView({ kind: 'project', id: flowProject.id })}
-							/>
-						)}
-					</div>
-				</main>
-			</div>
+		<div className="flex h-screen bg-page text-text">
+			<Sidebar
+				projects={projects}
+				view={view}
+				onOpenProject={(id) => setView({ kind: 'project', id })}
+				onAddProject={() => setView({ kind: 'form', id: null })}
+				onOpenSetup={() => setView({ kind: 'setup' })}
+			/>
+			<main className="grid min-w-0 flex-[999_1_560px] content-start gap-6 overflow-y-auto px-9 pt-7 pb-12">
+				{notice && <Notice>{notice}</Notice>}
+				<div className="grid content-start gap-6" aria-live="polite">
+					{view.kind === 'setup' && <SetupCheck />}
+					{currentProject && (
+						<ProjectPage
+							key={currentProject.id}
+							project={currentProject}
+							onEdit={() => setView({ kind: 'form', id: currentProject.id })}
+							flowsSlot={
+								<FlowsCard
+									project={currentProject}
+									openFlows={openFlows}
+									onToggle={toggleFlow}
+									onEditFlow={(flowId) => setView({ kind: 'flow', id: currentProject.id, flowId })}
+								/>
+							}
+						/>
+					)}
+					{view.kind === 'form' && (
+						<ProjectForm
+							key={view.id ?? 'new'}
+							project={editing ?? null}
+							onSaved={(project) => setView({ kind: 'project', id: project.id })}
+							onCancel={() => setView(view.id ? { kind: 'project', id: view.id } : { kind: 'setup' })}
+							onDeleted={() => void openStart()}
+						/>
+					)}
+					{view.kind === 'flow' && flowProject && (
+						<FlowEditorPage
+							key={`${view.id}:${view.flowId ?? 'new'}`}
+							project={flowProject}
+							flowId={view.flowId}
+							onSaved={(saved) => {
+								client.setQueryData(keys.flows(flowProject.id), saved);
+								setView({ kind: 'project', id: flowProject.id });
+							}}
+							onCancel={() => setView({ kind: 'project', id: flowProject.id })}
+						/>
+					)}
+				</div>
+			</main>
 		</div>
 	);
 }

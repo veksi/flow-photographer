@@ -20,3 +20,8 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 	return days === 1 ? 'yesterday' : `${days} days ago`;
 }
+
+/** The last folder of a path: "/Users/me/work/app/" is "app". */
+export function folderName(path: string): string {
+	return path.split('/').filter(Boolean).at(-1) ?? path;
+}

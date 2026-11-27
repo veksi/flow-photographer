@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { errorText, timeAgo } from './text.ts';
+import { errorText, folderName, timeAgo } from './text.ts';
 
 describe('errorText', () => {
 	test("strips Electron's remote method prefix", () => {
@@ -27,5 +27,13 @@ describe('timeAgo', () => {
 		['4 days', 4 * day, '4 days ago'],
 	])('%s ago reads %s', (_label, ms, text) => {
 		expect(timeAgo(ago(ms), now)).toBe(text);
+	});
+});
+
+describe('folderName', () => {
+	test('is the last folder of a path, with or without a trailing slash', () => {
+		expect(folderName('/Users/me/work/app')).toBe('app');
+		expect(folderName('/Users/me/work/app/')).toBe('app');
+		expect(folderName('app')).toBe('app');
 	});
 });

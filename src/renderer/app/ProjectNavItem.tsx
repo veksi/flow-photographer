@@ -1,6 +1,8 @@
+import { useId } from 'react';
 import type { Project } from '../../shared/types.ts';
 import { useLoginStatus } from '../features/login/loginStatus.ts';
 import { StatusDot } from '../features/login/StatusDot.tsx';
+import { folderName } from '../lib/text.ts';
 import { NavButton } from './NavButton.tsx';
 
 /** A project in the sidebar, with the dot for its saved login. The dot only shows what is already known: the sidebar never starts a check. */
@@ -14,12 +16,32 @@ export function ProjectNavItem({
 	onOpen: () => void;
 }) {
 	const status = useLoginStatus(project.id, false);
+	const metaId = useId();
+	const tile = current ? 'border-transparent bg-red-tint text-red-ink' : 'border-avatar-line bg-avatar-bg text-soft';
 
 	return (
 		<li>
-			<NavButton current={current} onClick={onOpen}>
+			{/* The label keeps the button's name to the project name; the meta line is its description. */}
+			<NavButton
+				current={current}
+				onClick={onOpen}
+				className="py-2"
+				aria-label={project.name}
+				aria-describedby={metaId}
+			>
+				<span
+					aria-hidden="true"
+					className={`grid size-[30px] flex-none place-items-center rounded-lg border text-[13px] font-bold ${tile}`}
+				>
+					{Array.from(project.name.trim())[0]?.toUpperCase()}
+				</span>
+				<span className="flex min-w-0 flex-1 flex-col">
+					<span className="truncate font-medium">{project.name}</span>
+					<span id={metaId} className="truncate text-xs leading-4 text-muted">
+						{project.appRepo ? folderName(project.appRepo) : 'No app repo'}
+					</span>
+				</span>
 				<StatusDot status={status} />
-				{project.name}
 			</NavButton>
 		</li>
 	);

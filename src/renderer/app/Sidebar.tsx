@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import type { Project } from '../../shared/types.ts';
-import { Button } from '../ui/Button.tsx';
-import { NavButton } from './NavButton.tsx';
+import { Icon } from '../ui/Icon.tsx';
 import type { View } from './navigation.ts';
 import { ProjectNavItem } from './ProjectNavItem.tsx';
+import { SidebarFooter } from './SidebarFooter.tsx';
+import { SidebarHeader } from './SidebarHeader.tsx';
 
 export function Sidebar({
 	projects,
@@ -17,29 +19,54 @@ export function Sidebar({
 	onAddProject: () => void;
 	onOpenSetup: () => void;
 }) {
+	// The search only narrows the list: the page being shown, and its highlight, don't depend on it.
+	const [search, setSearch] = useState('');
+	const needle = search.trim().toLowerCase();
+	const shown = needle ? projects.filter((project) => project.name.toLowerCase().includes(needle)) : projects;
+
 	return (
 		<aside
 			aria-label="Projects"
-			className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r border-line p-5 *:flex-none"
+			className="flex min-h-0 max-w-[264px] flex-[1_1_248px] flex-col gap-[22px] overflow-y-auto border-r border-line bg-side px-3.5 py-5 *:flex-none"
 		>
-			<h2>Projects</h2>
-			<ul className="m-0 grid list-none gap-0.5 p-0">
-				{projects.map((project) => (
-					<ProjectNavItem
-						key={project.id}
-						project={project}
-						current={view.kind !== 'setup' && view.id === project.id}
-						onOpen={() => onOpenProject(project.id)}
-					/>
-				))}
-			</ul>
-			{projects.length === 0 && <p className="my-3.5 text-muted">No projects yet.</p>}
-			<Button variant="ghost" onClick={onAddProject}>
+			<SidebarHeader />
+			<label className="flex h-[38px] items-center gap-2.5 rounded-[10px] border border-input-line bg-input px-3 text-muted focus-within:outline-2 focus-within:outline-accent">
+				<Icon name="search" size={15} />
+				<input
+					type="search"
+					aria-label="Search projects"
+					placeholder="Search projects"
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+					className="min-w-0 flex-1 border-none bg-transparent text-text outline-none placeholder:text-muted"
+				/>
+			</label>
+			<div className="grid gap-1">
+				<h2 className="m-0 px-2.5 pb-1.5 text-[11px] leading-[14px] font-medium tracking-[0.6px] text-faint uppercase">
+					Projects
+				</h2>
+				<ul className="m-0 grid list-none gap-1 p-0">
+					{shown.map((project) => (
+						<ProjectNavItem
+							key={project.id}
+							project={project}
+							current={view.kind !== 'setup' && view.id === project.id}
+							onOpen={() => onOpenProject(project.id)}
+						/>
+					))}
+				</ul>
+				{projects.length === 0 && <p className="m-0 px-2.5 text-muted">No projects yet.</p>}
+				{projects.length > 0 && shown.length === 0 && <p className="m-0 px-2.5 text-muted">No projects match.</p>}
+			</div>
+			<button
+				type="button"
+				onClick={onAddProject}
+				className="flex h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-dash-line bg-transparent text-soft hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+			>
+				<Icon name="plus" size={12} />
 				Add project
-			</Button>
-			<NavButton className="mt-auto" current={view.kind === 'setup'} onClick={onOpenSetup}>
-				Setup
-			</NavButton>
+			</button>
+			<SidebarFooter setupCurrent={view.kind === 'setup'} onOpenSetup={onOpenSetup} />
 		</aside>
 	);
 }

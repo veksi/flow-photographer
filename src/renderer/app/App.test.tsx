@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FlowList, SetupItem } from '../../shared/types.ts';
 import { keys } from '../lib/queries.ts';
 import { fakeBridge, projectFixture, type FakeBridge } from '../test/fakeBridge.ts';
+import { stubMatchMedia } from '../test/matchMedia.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { App } from './App.tsx';
 
@@ -21,8 +22,13 @@ function bridgeWith(items: SetupItem[], projects = [alpha, beta], notice: string
 const dotOf = (button: HTMLElement) => button.querySelector('[data-tone]');
 
 describe('App', () => {
+	beforeEach(() => {
+		stubMatchMedia();
+	});
+
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 	});
 
 	test('opens the newest project when setup is all ok', async () => {
@@ -236,12 +242,27 @@ describe('App', () => {
 		expect(await screen.findByRole('status')).toHaveTextContent('Could not read one project.');
 	});
 
-	test('shows the version and commit in the top bar', async () => {
+	test('shows the version and update line in the sidebar', async () => {
 		renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 
-		expect(await screen.findByText('v0.1.0 · abc1234')).toBeInTheDocument();
+		expect((await screen.findByText('Up to date')).parentElement).toHaveTextContent('v0.1.0 · Up to date');
 		expect(screen.getByText('Flow Photographer')).toBeInTheDocument();
 	});
+
+	test('searching the sidebar keeps the open project on screen', async () => {
+		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		await user.type(screen.getByRole('searchbox', { name: 'Search projects' }), 'zzz');
+
+		expect(screen.getByText('No projects match.')).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
+
+		await user.clear(screen.getByRole('searchbox', { name: 'Search projects' }));
+
+		expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAttribute('aria-current', 'page');
+	});
+
 	describe('flows', () => {
 		const flowList: FlowList = {
 			scannedAt: null,
