@@ -4,6 +4,7 @@ export type IconName =
 	| 'search'
 	| 'edit'
 	| 'trash'
+	| 'eyeOff'
 	| 'plus'
 	| 'chevronUp'
 	| 'chevronDown'
@@ -28,6 +29,17 @@ const drawings: Record<IconName, Drawing> = {
 	},
 	edit: { box: 16, width: 1.3, shapes: <path d="M10.5 2.5l3 3L5 14H2v-3z" /> },
 	trash: { box: 16, width: 1.3, shapes: <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.8 9.5h6.4L12 4" /> },
+	eyeOff: {
+		box: 16,
+		width: 1.3,
+		shapes: (
+			<>
+				<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+				<circle cx="8" cy="8" r="2" />
+				<path d="M2.5 2.5l11 11" />
+			</>
+		),
+	},
 	plus: { box: 12, width: 1.3, shapes: <path d="M6 0v12M0 6h12" /> },
 	chevronUp: { box: 12, width: 1.4, shapes: <path d="M2 8l4-4 4 4" /> },
 	chevronDown: { box: 12, width: 1.4, shapes: <path d="M2 4l4 4 4-4" /> },

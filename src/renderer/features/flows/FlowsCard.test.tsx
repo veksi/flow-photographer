@@ -27,6 +27,23 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 });
 
 const listOf = (...flows: Flow[]): FlowList => ({ scannedAt: '2026-11-01T10:00:00.000Z', dismissed: [], flows });
+/** Active `a` and `b`, ignored `c` and deleted `d`. */
+const hiddenList = (first: Flow = flowFixture('a')) =>
+	listOf(
+		first,
+		flowFixture('b'),
+		flowFixture('c', { state: 'ignored', hiddenAt: '2026-11-02T10:00:00.000Z' }),
+		flowFixture('d', { state: 'deleted', hiddenAt: '2026-11-03T10:00:00.000Z' })
+	);
+/** What `saveFlows` gets for the flow `id` of `flowFixture` in a new state. */
+const editOf = (id: string, state: Flow['state']) => ({
+	id,
+	name: `Flow ${id}`,
+	start: `/${id}`,
+	access: 'logged-out',
+	state,
+	screens: [{ id: `${id}-home`, name: 'Home', kind: 'page', deleted: false }],
+});
 const withRepo = projectFixture({ appRepo: '/tmp/alpha-app' });
 /** The row of one flow. */
 const rowOf = (name: string) => within(screen.getByText(name).closest('[role="row"]') as HTMLElement);
@@ -225,7 +242,7 @@ describe('FlowsCard', () => {
 		expect(screen.queryByText('Loading flows…')).not.toBeInTheDocument();
 	});
 
-	test('Delete flow asks first and then saves the whole list with the flow marked deleted', async () => {
+	test('Delete flow asks first and sends only that flow as deleted', async () => {
 		const confirm = vi.fn(() => true);
 		const saved = listOf(
 			flowFixture('a', { state: 'deleted', hiddenAt: '2026-11-28T10:00:00.000Z' }),
@@ -243,42 +260,183 @@ describe('FlowsCard', () => {
 		await user.click(rowOf('Flow a').getByRole('button', { name: 'Delete flow' }));
 
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
-		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{
-				id: 'a',
-				name: 'Flow a',
-				start: '/a',
-				access: 'logged-out',
-				state: 'deleted',
-				screens: [{ id: 'a-home', name: 'Home', kind: 'page', deleted: false }],
-			},
-			{
-				id: 'b',
-				name: 'Flow b',
-				start: '/b',
-				access: 'logged-out',
-				state: 'active',
-				screens: [{ id: 'b-home', name: 'Home', kind: 'page', deleted: false }],
-			},
-		]);
+		expect(bridge.saveFlows).toHaveBeenCalledTimes(1);
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [editOf('a', 'deleted')]);
 		await waitFor(() => expect(client.getQueryData(keys.flows('alpha'))).toEqual(saved));
 	});
 
-	test('a deleted or ignored flow is not listed', async () => {
+	test('shows active flows only, and counts only what is not deleted', async () => {
+		const first = flowFixture('a');
+
+		first.screens.push({
+			id: 'a-gone',
+			name: 'Gone',
+			kind: 'page',
+			origin: 'scan',
+			edited: false,
+			missing: false,
+			deleted: true,
+		});
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList(first)) }),
+		});
+
+		await screen.findByText('Flow a');
+
+		expect(screen.getByText('Flow b')).toBeInTheDocument();
+		expect(screen.queryByText('Flow c')).not.toBeInTheDocument();
+		expect(screen.queryByText('Flow d')).not.toBeInTheDocument();
+		expect(screen.getAllByRole('row')).toHaveLength(3);
+		expect(screen.getByText('2 active · 2 screens')).toBeInTheDocument();
+		expect(rowOf('Flow a').getByText('1 screen')).toBeInTheDocument();
+	});
+
+	test('the Show switch appears only when something is hidden', async () => {
+		const { unmount } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+		});
+
+		const group = await screen.findByRole('radiogroup', { name: 'Show' });
+
+		expect(within(group).getByRole('radio', { name: 'Active' })).toBeChecked();
+		expect(within(group).getByRole('radio', { name: 'Hidden · 2' })).not.toBeChecked();
+		unmount();
+
+		renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+		});
+
+		await screen.findByText('Flow a');
+
+		expect(screen.queryByRole('radiogroup', { name: 'Show' })).not.toBeInTheDocument();
+	});
+
+	test('Hidden shows the ignored and deleted flows with their pill and how to bring them back', async () => {
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+		});
+
+		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+
+		expect(screen.queryByText('Flow a')).not.toBeInTheDocument();
+		expect(rowOf('Flow c').getByText('Ignored')).toBeInTheDocument();
+		expect(rowOf('Flow c').getByRole('button', { name: 'Include again' })).toBeInTheDocument();
+		expect(rowOf('Flow d').getByText('Deleted')).toBeInTheDocument();
+		expect(rowOf('Flow d').getByRole('button', { name: 'Restore' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Edit flow' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Ignore flow' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Delete flow' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Flow c' })).not.toBeInTheDocument();
+		expect(screen.getByText('2 active · 2 screens')).toBeInTheDocument();
+	});
+
+	test('Ignore hides the flow without asking', async () => {
+		const confirm = vi.fn(() => true);
+		const { bridge, user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+		});
+
+		vi.stubGlobal('confirm', confirm);
+		await screen.findByText('Flow a');
+		await user.click(rowOf('Flow a').getByRole('button', { name: 'Ignore flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledTimes(1);
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [editOf('a', 'ignored')]);
+		expect(confirm).not.toHaveBeenCalled();
+	});
+
+	test('Restore and Include again save the flow as active', async () => {
+		const { bridge, user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () => hiddenList()),
+				saveFlows: vi.fn(async () => ({ ok: true as const, list: hiddenList() })),
+			}),
+		});
+
+		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+		await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
+		await user.click(rowOf('Flow d').getByRole('button', { name: 'Restore' }));
+
+		expect(bridge.saveFlows).toHaveBeenNthCalledWith(1, 'alpha', [editOf('c', 'active')]);
+		expect(bridge.saveFlows).toHaveBeenNthCalledWith(2, 'alpha', [editOf('d', 'active')]);
+	});
+
+	test('going back to Active is automatic when the last hidden flow is restored', async () => {
+		const saved = listOf(flowFixture('a'), flowFixture('b'), flowFixture('c'));
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({
+				getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('c', { state: 'ignored' }))),
+				saveFlows: vi.fn(async () => ({ ok: true as const, list: saved })),
+			}),
+		});
+
+		await user.click(await screen.findByRole('radio', { name: 'Hidden · 1' }));
+		await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
+
+		expect(await screen.findByText('Flow a')).toBeInTheDocument();
+		expect(screen.getByText('Flow b')).toBeInTheDocument();
+		expect(screen.queryByRole('radiogroup', { name: 'Show' })).not.toBeInTheDocument();
+	});
+
+	test('a flow added by the last Refresh shows New', async () => {
 		renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
 				getFlows: vi.fn(async () =>
-					listOf(flowFixture('a'), flowFixture('b', { state: 'ignored' }), flowFixture('c', { state: 'deleted' }))
+					listOf(flowFixture('a', { addedAt: '2026-11-01T10:00:00.000Z' }), flowFixture('b'))
 				),
 			}),
 		});
 
 		await screen.findByText('Flow a');
 
-		expect(screen.queryByText('Flow b')).not.toBeInTheDocument();
-		expect(screen.queryByText('Flow c')).not.toBeInTheDocument();
-		expect(screen.getAllByRole('row')).toHaveLength(2);
-		expect(screen.getByText('1 active · 1 screen')).toBeInTheDocument();
+		expect(rowOf('Flow a').getByText('New')).toBeInTheDocument();
+		expect(rowOf('Flow b').getByText('Ready')).toBeInTheDocument();
+	});
+
+	test.each([
+		['Ignore flow', 'ignore', 'ignored', false],
+		['Delete flow', 'delete', 'deleted', true],
+	])('%s says why it failed: a rejected save, and a refused one', async (button, verb, past, asks) => {
+		const saveFlows = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Disk full'))
+			.mockResolvedValueOnce({ ok: false as const, errors: {} })
+			.mockResolvedValueOnce({ ok: false as const, errors: { '0.name': 'Give the flow a name.' } });
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))), saveFlows }),
+		});
+
+		if (asks)
+			vi.stubGlobal(
+				'confirm',
+				vi.fn(() => true)
+			);
+		await screen.findByText('Flow a');
+		await user.click(rowOf('Flow a').getByRole('button', { name: button }));
+		expect(await screen.findByRole('status')).toHaveTextContent(`Couldn't ${verb} the flow: Disk full`);
+
+		await user.click(rowOf('Flow a').getByRole('button', { name: button }));
+		expect(await screen.findByText(`The flow couldn't be ${past}.`)).toBeInTheDocument();
+
+		await user.click(rowOf('Flow a').getByRole('button', { name: button }));
+		expect(await screen.findByRole('status')).toHaveTextContent('Give the flow a name.');
+	});
+
+	test('a failed restore says the flow could not be restored', async () => {
+		const saveFlows = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Disk full'))
+			.mockResolvedValueOnce({ ok: false as const, errors: {} });
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
+			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()), saveFlows }),
+		});
+
+		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+		await user.click(rowOf('Flow d').getByRole('button', { name: 'Restore' }));
+		expect(await screen.findByRole('status')).toHaveTextContent("Couldn't restore the flow: Disk full");
+
+		await user.click(rowOf('Flow d').getByRole('button', { name: 'Restore' }));
+		expect(await screen.findByText("The flow couldn't be restored.")).toBeInTheDocument();
 	});
 
 	test('does not delete when the designer says no', async () => {

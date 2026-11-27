@@ -8,16 +8,15 @@ import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Notice } from '../../ui/Notice.tsx';
-import { FlowItem, flowColumns } from './FlowItem.tsx';
+import { Segmented } from '../../ui/Segmented.tsx';
+import { FlowItem, flowColumns, liveScreens } from './FlowItem.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
-import { useDeleteFlow } from './useDeleteFlow.ts';
 import { useFlowScan } from './useFlowScan.ts';
+import { useSetFlowState } from './useSetFlowState.ts';
 
 const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
 
-/** The screens of a flow that were not deleted. */
-const liveScreens = (flow: Flow) => flow.screens.filter((screen) => !screen.deleted).length;
-const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + liveScreens(flow), 0);
+const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + liveScreens(flow).length, 0);
 
 function Summary({ flows }: { flows: Flow[] }) {
 	const screens = screenCount(flows);
@@ -51,16 +50,22 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 	const bridge = useBridge();
 	const client = useQueryClient();
 	const { list, loadError, scan } = useFlowScan(project);
-	const [deleteError, setDeleteError] = useState('');
-	const { deleteFlow } = useDeleteFlow(project.id, {
-		onDeleted: (saved) => {
+	const [saveError, setSaveError] = useState('');
+	const [show, setShow] = useState<'active' | 'hidden'>('active');
+	const { setFlowState } = useSetFlowState(project.id, {
+		onSaved: (saved) => {
 			client.setQueryData(keys.flows(project.id), saved);
-			setDeleteError('');
+			setSaveError('');
+			// The switch goes away with the last hidden flow, so the next one starts on Active.
+			if (saved.flows.every((flow) => flow.state === 'active')) setShow('active');
 		},
-		onFailed: setDeleteError,
+		onFailed: setSaveError,
 	});
 	const active = list?.flows.filter((flow) => flow.state === 'active') ?? [];
-	const largest = Math.max(0, ...active.map(liveScreens));
+	const hidden = list?.flows.filter((flow) => flow.state !== 'active') ?? [];
+	// With nothing hidden there is no switch, so the panel is on Active whatever the switch was set to.
+	const shown = show === 'hidden' && hidden.length ? hidden : active;
+	const largest = Math.max(0, ...shown.map((flow) => liveScreens(flow).length));
 
 	return (
 		<Card aria-labelledby="flows-title" padding="list" className="grid gap-3">
@@ -72,17 +77,31 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 					{list && <Summary flows={active} />}
 				</div>
 				<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
-				<Button variant="secondary" size="small" onClick={() => onEditFlow(null)} disabled={!list}>
-					<Icon name="plus" size={12} />
-					Add flow
-				</Button>
+				<div className="flex items-center gap-2.5">
+					{hidden.length > 0 && (
+						<Segmented
+							label="Show"
+							size="small"
+							options={[
+								{ value: 'active', label: 'Active' },
+								{ value: 'hidden', label: `Hidden · ${hidden.length}` },
+							]}
+							value={shown === hidden ? 'hidden' : 'active'}
+							onChange={setShow}
+						/>
+					)}
+					<Button variant="secondary" size="small" onClick={() => onEditFlow(null)} disabled={!list}>
+						<Icon name="plus" size={12} />
+						Add flow
+					</Button>
+				</div>
 			</div>
-			{deleteError && <Notice>{deleteError}</Notice>}
+			{saveError && <Notice>{saveError}</Notice>}
 			{loadError ? (
 				<Notice>{loadError}</Notice>
 			) : !list ? (
 				<p className="m-0 text-muted">Loading flows…</p>
-			) : !active.length ? (
+			) : !shown.length ? (
 				<p className="m-0 text-muted">
 					No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.
 				</p>
@@ -100,13 +119,16 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 									Actions
 								</span>
 							</div>
-							{active.map((flow) => (
+							{shown.map((flow) => (
 								<FlowItem
 									key={flow.id}
 									flow={flow}
 									max={largest}
+									scannedAt={list.scannedAt}
 									onEdit={() => onEditFlow(flow.id)}
-									onDelete={() => void deleteFlow(list.flows, flow)}
+									onIgnore={() => void setFlowState(flow, 'ignored')}
+									onDelete={() => void setFlowState(flow, 'deleted')}
+									onRestore={() => void setFlowState(flow, 'active')}
 								/>
 							))}
 						</div>

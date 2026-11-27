@@ -430,7 +430,7 @@ describe('FlowEditor', () => {
 		expect(screen.getByText('Scan, renamed by you')).toBeInTheDocument();
 	});
 
-	test('Delete flow asks first, then saves the list with this flow marked deleted and hands it to onSaved', async () => {
+	test('Delete flow asks first, then saves only this flow, marked deleted, and hands the list to onSaved', async () => {
 		const confirm = vi.fn(() => true);
 		const saved = listOf(flowFixture('b', []));
 		const { onSaved } = handlers();
@@ -451,7 +451,6 @@ describe('FlowEditor', () => {
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
 			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', state: 'deleted', screens: [] },
-			{ id: 'b', name: 'Flow b', start: '/b', access: 'logged-out', state: 'active', screens: [] },
 		]);
 		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 		vi.unstubAllGlobals();

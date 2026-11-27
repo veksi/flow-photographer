@@ -9,8 +9,8 @@ import { FlowSidePanel } from './FlowSidePanel.tsx';
 import { mergeEdit } from './mergeEdit.ts';
 import { ScreensPanel } from './ScreensPanel.tsx';
 import { toEdits } from './toEdits.ts';
-import { useDeleteFlow } from './useDeleteFlow.ts';
 import { useScreenRows } from './useScreenRows.ts';
+import { useSetFlowState } from './useSetFlowState.ts';
 
 /**
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
@@ -44,7 +44,7 @@ export function FlowEditor({
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
-	const { deleteFlow, deleting } = useDeleteFlow(project.id, { onDeleted: onSaved, onFailed: setFormError });
+	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
@@ -122,7 +122,11 @@ export function FlowEditor({
 						onRemove={remove}
 					/>
 				</div>
-				<FlowSidePanel flow={existing} busy={busy} onDelete={() => existing && void deleteFlow(list.flows, existing)} />
+				<FlowSidePanel
+					flow={existing}
+					busy={busy}
+					onDelete={() => existing && void setFlowState(existing, 'deleted')}
+				/>
 			</div>
 		</form>
 	);
