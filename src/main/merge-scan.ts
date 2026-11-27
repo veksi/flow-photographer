@@ -43,12 +43,13 @@ export function newFlow(item: ScannedFlow, id: string, addedAt: string | null): 
 
 /**
  * The screens of a flow after a scan: the existing ones as they are (marked missing when the scan
- * does not return them), then the new ones, when the flow takes new screens.
+ * does not return them), then the new ones. A hidden flow (`active` false) takes no new screens, and
+ * neither it nor a deleted screen has its mark changed.
  *
  * A scanned screen without an id is the one its name names, so a rescan finds it again; a repeat
  * within one scan gets `-2`, `-3`, …
  */
-function mergeScreens(existing: Screen[], scanned: ScannedScreen[], takesNew: boolean) {
+function mergeScreens(existing: Screen[], scanned: ScannedScreen[], active: boolean) {
 	const known = new Set(existing.map((screen) => screen.id));
 	const seen = new Set<string>();
 	const found = new Set<string>();
@@ -58,12 +59,14 @@ function mergeScreens(existing: Screen[], scanned: ScannedScreen[], takesNew: bo
 		const id = uniqueId(item.id || slug(item.name), seen);
 
 		if (known.has(id)) found.add(id);
-		else if (takesNew && existing.length + added.length < maxStoredScreens) added.push(newScreen(item, id));
+		else if (active && existing.length + added.length < maxStoredScreens) added.push(newScreen(item, id));
 	}
 
 	return {
 		screens: [
-			...existing.map((screen) => ({ ...screen, missing: screen.origin === 'scan' && !found.has(screen.id) })),
+			...existing.map((screen) =>
+				active && !screen.deleted ? { ...screen, missing: screen.origin === 'scan' && !found.has(screen.id) } : screen
+			),
 			...added,
 		],
 		added: added.length,
@@ -75,8 +78,9 @@ function mergeScreens(existing: Screen[], scanned: ScannedScreen[], takesNew: bo
  *
  * A scan only adds: new flows go at the end, new screens at the end of an active flow. It never
  * changes an existing flow or screen (name, start, kind, order, state) and never adds back what the
- * designer deleted. It marks what it no longer finds as missing, hidden items too, and clears the
- * mark when the item is back. The one thing it fills in is the access of an active flow that is still "Not sure"
+ * designer deleted. It marks what it no longer finds as missing and clears the mark when the item
+ * is back, but changes nothing on a hidden item: not on an ignored or deleted flow and its screens,
+ * not on a deleted screen. The one thing it fills in is the access of an active flow that is still "Not sure"
  * and that the designer did not set.
  *
  * A scanned flow without an id is the one its name names; a repeat within one scan gets `-2`,
@@ -107,19 +111,20 @@ export function mergeScan(
 
 	const flows = list.flows.map((flow): Flow => {
 		const item = found.get(flow.id);
+		const active = flow.state === 'active';
 		const fillsAccess =
 			item !== undefined &&
 			item.access !== 'unknown' &&
-			flow.state === 'active' &&
+			active &&
 			flow.access === 'unknown' &&
 			flow.accessFrom !== 'designer';
-		const merged = mergeScreens(flow.screens, item?.screens ?? [], flow.state === 'active');
+		const merged = mergeScreens(flow.screens, item?.screens ?? [], active);
 
 		screensAdded += merged.added;
 
 		return {
 			...flow,
-			missing: flow.origin === 'scan' && !item,
+			missing: active ? flow.origin === 'scan' && !item : flow.missing,
 			access: fillsAccess ? item.access : flow.access,
 			accessFrom: fillsAccess ? 'scan' : flow.accessFrom,
 			screens: merged.screens,

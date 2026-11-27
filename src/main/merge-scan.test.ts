@@ -45,11 +45,14 @@ const edit = (flow: Flow, change: Partial<FlowEdit> = {}): FlowEdit => ({
 async function base(
 	scan: ScannedFlow[] = [checkout],
 	change?: (flows: Flow[]) => FlowEdit[],
-	dismissed: string[] = []
+	dismissed: string[] = [],
+	/** More scans before the designer's changes, as the lists the scan returns. */
+	laterScans: ScannedFlow[][] = []
 ): Promise<FlowList> {
 	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-merge-')) });
-	const { list } = await store.applyScan(projectId, scan, t0);
+	let { list } = await store.applyScan(projectId, scan, t0);
 
+	for (const later of laterScans) list = (await store.applyScan(projectId, later, t0)).list;
 	if (!change) return { ...list, dismissed };
 
 	const saved = await store.saveEdits(projectId, change(list.flows), tEdit);
@@ -236,29 +239,92 @@ test('"Not sure" access is filled in; a set access is not', async () => {
 	assert.deepEqual(pairs(mergeScan(earlier, [{ ...checkout, access: 'logged-out' }], t1).list), ['logged-in', 'scan']);
 });
 
-test('what a scan no longer finds is marked, hidden items too, and the mark clears when it is back', async () => {
+test('what a scan no longer finds is marked, and the mark clears when it is back', async () => {
 	const marks = (list: FlowList) => [only(list).missing, ...only(list).screens.map((s) => s.missing)];
-	const stored = {
-		active: await base(),
-		hidden: await base([checkout], ([flow]) => [
-			edit(flow!, {
-				state: 'ignored',
-				screens: edit(flow!).screens.map((s) => ({ ...s, deleted: s.id === 'empty' })),
-			}),
-		]),
-	};
+	const gone = mergeScan(await base(), [], t1).list;
 
-	for (const list of Object.values(stored)) {
-		const gone = mergeScan(list, [], t1).list;
+	assert.deepEqual(marks(gone), [true, true, true]);
+	assert.equal(gone.scannedAt, t1);
 
-		assert.deepEqual(marks(gone), [true, true, true]);
-		assert.equal(gone.scannedAt, t1);
+	const back = mergeScan(gone, [checkout], t1);
 
-		const back = mergeScan(gone, [{ ...checkout, screens: [{ id: 'cart', name: 'Cart', kind: 'page' }] }], t1);
+	assert.deepEqual(marks(back.list), [false, false, false]);
+	assert.deepEqual(back.summary, none);
+});
 
-		assert.deepEqual(marks(back.list), [false, false, true]);
-		assert.deepEqual(back.summary, none);
+test('a scan leaves the not-found mark of a deleted screen alone', async () => {
+	const deleteEmpty = ([flow]: Flow[]) => [
+		edit(flow!, { screens: edit(flow!).screens.map((s) => ({ ...s, deleted: s.id === 'empty' })) }),
+	];
+	const marks = (list: FlowList) => [only(list).missing, ...only(list).screens.map((s) => s.missing)];
+	const cartOnly = [{ ...checkout, screens: [{ id: 'cart', name: 'Cart', kind: 'page' as const }] }];
+
+	// Not marked when it was deleted: stays unmarked while the scan returns nothing.
+	const unmarked = await base([checkout], deleteEmpty);
+
+	assert.deepEqual(marks(mergeScan(unmarked, [], t1).list), [true, true, false]);
+	assert.deepEqual(marks(mergeScan(unmarked, cartOnly, t1).list), [false, false, false]);
+
+	// Marked when it was deleted: stays marked while the scan returns it.
+	const marked = await base([checkout], deleteEmpty, [], [[]]);
+
+	assert.deepEqual(marks(marked), [true, true, true]);
+	assert.deepEqual(marks(mergeScan(marked, [checkout], t1).list), [false, false, true]);
+});
+
+for (const state of ['ignored', 'deleted'] as FlowState[]) {
+	for (const missing of [false, true]) {
+		test(`a scan leaves the not-found mark of a flow that is ${state}, and its screens, alone (marked: ${missing})`, async () => {
+			const marks = (list: FlowList) => [only(list).missing, ...only(list).screens.map((s) => s.missing)];
+			const hidden = await base([checkout], ([flow]) => [edit(flow!, { state })], [], missing ? [[]] : []);
+			const expected = [missing, missing, missing];
+
+			assert.deepEqual(marks(hidden), expected);
+			assert.deepEqual(marks(mergeScan(hidden, [], t1).list), expected);
+			assert.deepEqual(marks(mergeScan(hidden, [checkout], t1).list), expected);
+		});
 	}
+}
+
+test('a scan keeps what the designer renamed or changed, and the order of screens', async () => {
+	const stored = await base([checkout], ([flow]) => [
+		edit(flow!, {
+			name: 'Pay for the order',
+			start: '/pay',
+			screens: [
+				{ id: 'cart', name: 'Basket', kind: 'state', deleted: false },
+				{ id: 'empty', name: 'Empty cart', kind: 'state', deleted: false },
+			],
+		}),
+	]);
+
+	assert.deepEqual([only(stored).edited, only(stored).screens[0]?.edited], [true, true]);
+
+	const { list } = mergeScan(
+		stored,
+		[
+			{
+				...checkout,
+				name: 'Checkout again',
+				start: '/checkout-v2',
+				screens: [
+					{ id: 'empty', name: 'Nothing here', kind: 'state' },
+					{ id: 'cart', name: 'Cart page', kind: 'page' },
+				],
+			},
+		],
+		t1
+	);
+	const flow = only(list);
+
+	assert.deepEqual([flow.name, flow.start], ['Pay for the order', '/pay']);
+	assert.deepEqual(
+		flow.screens.map((s) => [s.id, s.name, s.kind]),
+		[
+			['cart', 'Basket', 'state'],
+			['empty', 'Empty cart', 'state'],
+		]
+	);
 });
 
 test('a flow the designer added is never marked missing', async () => {

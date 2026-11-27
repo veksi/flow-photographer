@@ -486,3 +486,25 @@ test("the app's own access check fills in flows, but never over the designer's c
 	});
 	assert.deepEqual(await store.get(projectId), list);
 });
+
+test('the access check fills in active flows only', async () => {
+	const store = await freshStore();
+	const { flows } = await scanned(store, ['a', 'b', 'c']);
+	const [a, b, c] = flows;
+
+	assert.ok(a && b && c);
+	assert.ok(
+		(await store.saveEdits(projectId, [edit(a), edit(b, { state: 'ignored' }), edit(c, { state: 'deleted' })])).ok
+	);
+
+	const list = await store.setCheckedAccess(projectId, { a: 'logged-in', b: 'logged-in', c: 'logged-in' });
+
+	assert.deepEqual(
+		list.flows.map((flow) => [flow.id, flow.state, flow.access, flow.accessFrom]),
+		[
+			['a', 'active', 'logged-in', 'check'],
+			['b', 'ignored', 'unknown', 'scan'],
+			['c', 'deleted', 'unknown', 'scan'],
+		]
+	);
+});
