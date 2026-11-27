@@ -16,6 +16,7 @@ Design canvas (source of truth for the look): https://claude.ai/artifact/RPzrnzs
 ## Non-goals
 
 These features are designed on the canvas, but their logic isn't built yet. Their screens come when the features do:
+
 - environments (several environment cards, branches);
 - stack tags;
 - Refresh;
@@ -51,12 +52,14 @@ Until then, the project page shows **one** environment card for the project's si
 ### Shared parts (`src/renderer/ui/`)
 
 Restyled to the canvas:
+
 - `Button`: a red pill for primary, an outlined pill for secondary, and a quiet text button for ghost and link.
 - `Card` becomes a rounded panel.
 - `Field`, `TextInput` and `Select`: rounded, 42px fields.
 - `Notice`.
 
 New parts:
+
 - `Pill`: status and login pills, with tones ok, info, warn, bad and neutral.
 - `Segmented`: a pill switch, used for the theme, the login setting, Page/State and the screen filter.
 - `Icon`: the inline line icons the canvas uses, at a 1.3–1.4 stroke (search, edit, more, trash, eye-off, plus, chevrons, folder, close, check, drag handle).
