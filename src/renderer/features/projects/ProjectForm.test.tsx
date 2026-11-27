@@ -1,0 +1,245 @@
+import { screen, waitFor, act } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { useProjects, keys } from '../../lib/queries.ts';
+import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
+import { renderWithApp } from '../../test/render.tsx';
+import { ProjectForm } from './ProjectForm.tsx';
+
+const handlers = () => ({ onSaved: vi.fn(), onCancel: vi.fn(), onDeleted: vi.fn() });
+
+function Projects() {
+	useProjects();
+
+	return null;
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('ProjectForm', () => {
+	test('shows each field error from a failed save and enables Save again', async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({
+				saveProject: vi.fn(async () => ({
+					ok: false as const,
+					errors: { testAddress: 'Use an http or https address.' },
+				})),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await user.type(screen.getByLabelText('Test environment address'), 'ftp://shop.example.com');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText('Use an http or https address.')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+	});
+
+	test('shows an error that belongs to no field above the buttons', async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({
+				saveProject: vi.fn(async () => ({ ok: false as const, errors: { form: 'Could not save.' } })),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText('Could not save.')).toBeInTheDocument();
+	});
+
+	test('shows the message when saving throws', async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />, {
+			bridge: fakeBridge({
+				saveProject: vi.fn(async () => {
+					throw new Error('Disk full');
+				}),
+			}),
+		});
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText('Disk full')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+	});
+
+	test('keeps what the designer typed when an event arrives', async () => {
+		const { bridge, client, user } = renderWithApp(
+			<>
+				<Projects />
+				<ProjectForm project={null} {...handlers()} />
+			</>
+		);
+
+		await user.type(screen.getByLabelText('Name'), 'Shop');
+		await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(1));
+		await act(async () => {
+			bridge.emitLogin({ projectId: 'shop', state: 'logged-in' });
+			await client.invalidateQueries({ queryKey: keys.projects });
+		});
+
+		expect(bridge.listProjects).toHaveBeenCalledTimes(3);
+		expect(screen.getByLabelText('Name')).toHaveValue('Shop');
+	});
+
+	test('shows the default folder for a new project', async () => {
+		const { user } = renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+		expect(screen.getByLabelText('Screenshot folder')).toHaveAttribute(
+			'placeholder',
+			'~/Pictures/Flow Photographer/Project'
+		);
+
+		await user.type(screen.getByLabelText('Name'), 'A/B');
+
+		expect(screen.getByLabelText('Screenshot folder')).toHaveAttribute(
+			'placeholder',
+			'~/Pictures/Flow Photographer/A-B'
+		);
+	});
+
+	test('has no default folder placeholder when editing', () => {
+		renderWithApp(<ProjectForm project={projectFixture()} {...handlers()} />);
+
+		expect(screen.getByLabelText('Screenshot folder')).not.toHaveAttribute('placeholder');
+	});
+
+	test('has the same fields, hints and placeholders as before', () => {
+		renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Add project' })).toBeInTheDocument();
+		expect(screen.getByLabelText('Name')).toHaveFocus();
+		expect(screen.getByLabelText('Test environment address')).toHaveAttribute('placeholder', 'https://');
+		expect(screen.getByText('Where the app runs. The login window opens here.')).toBeInTheDocument();
+		expect(screen.getByLabelText('App repo')).toHaveAttribute('placeholder', 'Optional');
+		expect(screen.getByLabelText('E2E repo')).toHaveAttribute('placeholder', 'Optional');
+		expect(screen.getByLabelText('Figma page')).toHaveAttribute(
+			'placeholder',
+			'https://www.figma.com/design/… (optional)'
+		);
+		expect(screen.getByText('Used when there is no Figma page.')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeInTheDocument();
+	});
+
+	test('sends empty optional fields as null', async () => {
+		const onSaved = vi.fn();
+		const { bridge, user } = renderWithApp(<ProjectForm project={null} {...handlers()} onSaved={onSaved} />);
+
+		await user.type(screen.getByLabelText('Name'), '  Shop ');
+		await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+		expect(bridge.saveProject).toHaveBeenCalledWith({
+			name: 'Shop',
+			testAddress: 'https://shop.example.com',
+			appRepo: null,
+			e2eRepo: null,
+			figmaPage: null,
+			screenshotFolder: null,
+		});
+	});
+
+	test('includes the id when editing, and refreshes the projects and drops the old session check', async () => {
+		const saved = projectFixture({ id: 'alpha', name: 'Alpha 2' });
+		const onSaved = vi.fn();
+		const { bridge, client, user } = renderWithApp(
+			<ProjectForm project={projectFixture({ appRepo: '/tmp/app' })} {...handlers()} onSaved={onSaved} />,
+			{ bridge: fakeBridge({ saveProject: vi.fn(async () => ({ ok: true as const, project: saved })) }) }
+		);
+
+		client.setQueryData(keys.session('alpha'), { state: 'logged-in' });
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'Alpha 2');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+		expect(bridge.saveProject).toHaveBeenCalledWith({
+			id: 'alpha',
+			name: 'Alpha 2',
+			testAddress: 'https://alpha.example.com',
+			appRepo: '/tmp/app',
+			e2eRepo: null,
+			figmaPage: null,
+			screenshotFolder: '/tmp/alpha',
+		});
+		expect(client.getQueryData(keys.session('alpha'))).toBeUndefined();
+	});
+
+	test('Choose… sets the folder, and Clear empties it', async () => {
+		const { bridge, user } = renderWithApp(
+			<ProjectForm project={projectFixture({ appRepo: '/tmp/app' })} {...handlers()} />,
+			{
+				bridge: fakeBridge({ pickFolder: vi.fn(async () => '/tmp/picked') }),
+			}
+		);
+		const app = screen.getByLabelText('App repo');
+
+		expect(app).toHaveAttribute('readonly');
+
+		await user.click(screen.getAllByRole('button', { name: 'Choose…' })[0]);
+		await waitFor(() => expect(app).toHaveValue('/tmp/picked'));
+		expect(bridge.pickFolder).toHaveBeenCalledTimes(1);
+
+		await user.click(screen.getAllByRole('button', { name: 'Clear' })[0]);
+		expect(app).toHaveValue('');
+	});
+
+	test('Choose… keeps the value when the designer cancels the picker', async () => {
+		const { user } = renderWithApp(<ProjectForm project={projectFixture({ appRepo: '/tmp/app' })} {...handlers()} />);
+
+		await user.click(screen.getAllByRole('button', { name: 'Choose…' })[0]);
+
+		expect(screen.getByLabelText('App repo')).toHaveValue('/tmp/app');
+	});
+
+	test('Cancel calls onCancel', async () => {
+		const done = handlers();
+		const { user } = renderWithApp(<ProjectForm project={null} {...done} />);
+
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(done.onCancel).toHaveBeenCalledTimes(1);
+	});
+
+	test('Delete asks first and does nothing when declined', async () => {
+		const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+		const done = handlers();
+		const { bridge, user } = renderWithApp(<ProjectForm project={projectFixture({ name: 'Alpha' })} {...done} />);
+
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+
+		expect(confirm).toHaveBeenCalledWith('Delete Alpha? Screenshots and repos stay where they are.');
+		expect(bridge.deleteProject).not.toHaveBeenCalled();
+		expect(done.onDeleted).not.toHaveBeenCalled();
+	});
+
+	test("Delete removes the project's saved data and reloads the projects", async () => {
+		vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+		const done = handlers();
+		const { bridge, client, user } = renderWithApp(
+			<>
+				<Projects />
+				<ProjectForm project={projectFixture({ id: 'alpha' })} {...done} />
+			</>
+		);
+
+		client.setQueryData(keys.session('alpha'), { state: 'logged-in' });
+		client.setQueryData(keys.flows('alpha'), { scannedAt: null, dismissed: [], flows: [] });
+		client.setQueryData(keys.scan('alpha'), { projectId: 'alpha', state: 'done' });
+		await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(1));
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+
+		await waitFor(() => expect(done.onDeleted).toHaveBeenCalledTimes(1));
+		expect(bridge.deleteProject).toHaveBeenCalledWith('alpha');
+		expect(bridge.listProjects).toHaveBeenCalledTimes(2);
+		expect(client.getQueryData(keys.session('alpha'))).toBeUndefined();
+		expect(client.getQueryData(keys.flows('alpha'))).toBeUndefined();
+		expect(client.getQueryData(keys.scan('alpha'))).toBeUndefined();
+	});
+});

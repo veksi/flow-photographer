@@ -1,5 +1,5 @@
 import { act, screen, waitFor } from '@testing-library/react';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { SetupItem } from '../../shared/types.ts';
 import { keys } from '../lib/queries.ts';
 import { fakeBridge, projectFixture, type FakeBridge } from '../test/fakeBridge.ts';
@@ -21,6 +21,10 @@ function bridgeWith(items: SetupItem[], projects = [alpha, beta], notice: string
 const dotOf = (button: HTMLElement) => button.querySelector('[data-tone]');
 
 describe('App', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
 	test('opens the newest project when setup is all ok', async () => {
 		renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 
@@ -110,12 +114,81 @@ describe('App', () => {
 		expect(dotOf(betaButton)).toHaveAttribute('data-tone', 'bad');
 	});
 
-	test('the sidebar does not check every project session', async () => {
+	test('checks the open project only, not every project in the sidebar', async () => {
 		const { bridge } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 
 		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
 
-		expect(bridge.checkSession).not.toHaveBeenCalled();
+		expect(bridge.checkSession).toHaveBeenCalledTimes(1);
+		expect(bridge.checkSession).toHaveBeenCalledWith('alpha');
+	});
+
+	test('Edit opens the form, and Cancel goes back to the project', async () => {
+		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Edit Alpha' })).toBeInTheDocument();
+		expect(screen.getByLabelText('Name')).toHaveValue('Alpha');
+
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
+	});
+
+	test('Cancel on a new project goes to setup', async () => {
+		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		await user.click(screen.getByRole('button', { name: 'Add project' }));
+		expect(screen.getByRole('heading', { level: 1, name: 'Add project' })).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Setup check' })).toBeInTheDocument();
+	});
+
+	test('saving opens the project and checks its login again', async () => {
+		const bridge = bridgeWith([ok]);
+		const { user } = renderWithApp(<App />, { bridge });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
+		await waitFor(() => expect(bridge.checkSession).toHaveBeenCalledTimes(2));
+	});
+
+	test('deleting a project checks Setup, then opens the newest project left', async () => {
+		vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+		const bridge = bridgeWith([ok]);
+		const { user } = renderWithApp(<App />, { bridge });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [beta], notice: null });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Beta' })).toBeInTheDocument();
+		expect(bridge.deleteProject).toHaveBeenCalledWith('alpha');
+		expect(bridge.checkSetup).toHaveBeenCalledTimes(2);
+	});
+
+	test('deleting the last project stays on setup', async () => {
+		vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+		const bridge = bridgeWith([ok], [alpha]);
+		const { user } = renderWithApp(<App />, { bridge });
+
+		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+		vi.mocked(bridge.listProjects).mockResolvedValue({ projects: [], notice: null });
+		await user.click(screen.getByRole('button', { name: 'Edit' }));
+		await user.click(screen.getByRole('button', { name: 'Delete project' }));
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Setup check' })).toBeInTheDocument();
+		expect(await screen.findByText('No projects yet.')).toBeInTheDocument();
 	});
 
 	test('shows the projects notice', async () => {
