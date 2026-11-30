@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { Access, CaptureScope, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { CaptureSheet } from '../capture/CaptureSheet.tsx';
+import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
 import { errorText } from '../../lib/text.ts';
 import { EditorBar } from './EditorBar.tsx';
@@ -17,7 +18,7 @@ import { useSetFlowState } from './useSetFlowState.ts';
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
  * types lives here, so the page must not remount it when the flow list reloads. The flow is read from `list` once, when the
  * editor opens, and a save sends only this flow, so the rest of the list is left as it is. A saved screen can be taken
- * from its row: the run sheet opens over the editor.
+ * from its row: the run sheet opens over the editor. A saved screen's status opens its viewer.
  */
 export function FlowEditor({
 	project,
@@ -47,9 +48,11 @@ export function FlowEditor({
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
-	const { running } = useCapture(project);
+	const [viewing, setViewing] = useState<string | null>(null);
+	const { running, record } = useCapture(project);
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
+	const viewed = existing?.screens.find((screen) => screen.id === viewing);
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
 	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
@@ -132,6 +135,9 @@ export function FlowEditor({
 								existing && setTaking({ kind: 'screens', screens: [{ flowId: existing.id, screenId }] })
 							}
 							takeDisabled={running}
+							flowId={existing?.id}
+							record={record}
+							onView={setViewing}
 						/>
 					</div>
 					<FlowSidePanel
@@ -141,6 +147,9 @@ export function FlowEditor({
 					/>
 				</div>
 			</form>
+			{existing && viewed && (
+				<CaptureViewer project={project} flow={existing} screen={viewed} onClose={() => setViewing(null)} />
+			)}
 			{taking && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}
 		</>
 	);

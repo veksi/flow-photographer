@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { CaptureScope, Flow, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { useCapture } from '../capture/useCapture.ts';
 import { keys } from '../../lib/queries.ts';
 import { Caption } from '../../ui/Caption.tsx';
@@ -87,7 +88,8 @@ export function FlowsCard({
 					</h2>
 					{list && <Summary flows={active} />}
 				</div>
-				<ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />
+				{!running && <ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />}
+				<CaptureStatus project={project} />
 				<div className="flex items-center gap-2.5">
 					{hidden.length > 0 && (
 						<Segmented

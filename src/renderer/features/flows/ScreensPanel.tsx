@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import type { CaptureRecord } from '../../../shared/types.ts';
 import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
@@ -28,6 +29,9 @@ export function ScreensPanel({
 	onRestore,
 	onTake,
 	takeDisabled,
+	flowId,
+	record,
+	onView,
 }: {
 	rows: ScreenRow[];
 	invalid: ReadonlySet<string>;
@@ -40,6 +44,9 @@ export function ScreensPanel({
 	onRestore: (key: string) => void;
 	onTake: (screenId: string) => void;
 	takeDisabled: boolean;
+	flowId: string | undefined;
+	record: CaptureRecord | undefined;
+	onView: (screenId: string) => void;
 }) {
 	const titleId = useId();
 	const [text, setText] = useState('');
@@ -120,6 +127,9 @@ export function ScreensPanel({
 				onRestore={restore}
 				onTake={onTake}
 				takeDisabled={takeDisabled}
+				flowId={flowId}
+				record={record}
+				onView={onView}
 			/>
 			{formError && (
 				<p role="alert" className="m-0 px-1.5 text-[13px] text-bad-fg">

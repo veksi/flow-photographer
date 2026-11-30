@@ -1,7 +1,7 @@
 import { QueryClient, skipToken, useQuery } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from './loginStatus.ts';
-import type { CaptureEvent, ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, ImageKind, ScanEvent } from '../../shared/types.ts';
 import { useBridge } from './bridge.tsx';
 import { errorText } from './text.ts';
 
@@ -99,4 +99,33 @@ export function useCaptures(id: string) {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.captures(id), queryFn: () => bridge.getCaptures(id) });
+}
+
+/** The recipes of a project, to show a screen's steps in plain words. */
+export function useRecipes(id: string) {
+	const bridge = useBridge();
+
+	return useQuery({ queryKey: keys.recipes(id), queryFn: () => bridge.getRecipes(id) });
+}
+
+/**
+ * One screenshot's PNG bytes, or null when there is none. `version` (the screenshot's hash) is part of the key, so a new
+ * screenshot is read again. Pictures are large, so none is kept once nothing shows it.
+ */
+export function useCaptureImage(
+	projectId: string,
+	flowId: string,
+	screenId: string,
+	variant: string,
+	which: ImageKind,
+	version: string | undefined
+) {
+	const bridge = useBridge();
+
+	return useQuery({
+		queryKey: ['captureImage', projectId, flowId, screenId, variant, which, version],
+		queryFn: () => bridge.getCaptureImage(projectId, flowId, screenId, variant, which),
+		enabled: version !== undefined,
+		gcTime: 0,
+	});
 }

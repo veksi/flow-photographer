@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi, type Mock } from 'vitest';
-import type { Flow, FlowList } from '../../../shared/types.ts';
+import { screenStoreKey } from '../../../shared/screen-key.ts';
+import type { CaptureRecord, Flow, FlowList, ScreenAttempt } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { FlowEditor } from './FlowEditor.tsx';
@@ -847,6 +848,93 @@ describe('FlowEditor', () => {
 
 			await waitFor(() => expect(buttons()[0]).toBeDisabled());
 			expect(buttons()[1]).toBeDisabled();
+		});
+	});
+
+	describe('Status pills', () => {
+		const list = listOf(
+			flowFixture('a', [
+				screenFixture('s1', 'A'),
+				screenFixture('s2', 'B'),
+				screenFixture('s3', 'C'),
+				screenFixture('s4', 'D'),
+			])
+		);
+		const attempt = (overrides: Partial<ScreenAttempt>): ScreenAttempt => ({
+			at: new Date(Date.now() - 3 * 60_000).toISOString(),
+			outcome: 'taken',
+			reason: null,
+			tried: [],
+			blockedWrites: false,
+			...overrides,
+		});
+		const record: CaptureRecord = {
+			version: 1,
+			lastRun: null,
+			screens: {
+				[screenStoreKey('a', 's1')]: { captures: {}, last: attempt({ outcome: 'taken' }) },
+				[screenStoreKey('a', 's2')]: { captures: {}, last: attempt({ outcome: 'couldnt', reason: 'No link found.' }) },
+				[screenStoreKey('a', 's3')]: { captures: {}, last: attempt({ outcome: 'recipe-fixed' }) },
+			},
+		};
+		const render = (own: CaptureRecord = record) =>
+			renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
+				bridge: fakeBridge({ getCaptures: vi.fn(async () => own) }),
+			});
+		/** The row of the screen with this name. */
+		const rowOf = (name: string) =>
+			within(
+				screen
+					.getAllByLabelText('Screen name')
+					.find((input) => (input as HTMLInputElement).value === name)
+					?.closest('li') as HTMLElement
+			);
+
+		test('each saved screen shows what the last run did to it', async () => {
+			render();
+
+			expect(await rowOf('A').findByText('Taken · 3 min ago')).toBeInTheDocument();
+			expect(rowOf('B').getByText("Couldn't reach")).toBeInTheDocument();
+			expect(rowOf('B').getByText('No link found.')).toBeInTheDocument();
+			expect(rowOf('C').getByText('Recipe broke · Claude fixed it')).toBeInTheDocument();
+			expect(rowOf('D').getByText('Not tried')).toBeInTheDocument();
+		});
+
+		test('a screen that was tried opens its viewer; one never tried has nothing to open', async () => {
+			const { user } = render();
+
+			await user.click(await rowOf('A').findByRole('button', { name: 'Taken · 3 min ago' }));
+
+			expect(screen.getByRole('dialog', { name: 'A' })).toBeInTheDocument();
+
+			await user.click(screen.getByRole('button', { name: 'Close' }));
+			expect(screen.queryByRole('dialog', { name: 'A' })).not.toBeInTheDocument();
+
+			await user.click(rowOf('B').getByRole('button', { name: "Couldn't reach" }));
+
+			expect(screen.getByRole('dialog', { name: 'B' })).toBeInTheDocument();
+			expect(rowOf('D').queryByRole('button', { name: 'Not tried' })).not.toBeInTheDocument();
+		});
+
+		test('a screen the designer added and has not saved has no pill', async () => {
+			const { user } = render();
+
+			await rowOf('A').findByText('Taken · 3 min ago');
+			await user.click(screen.getByRole('button', { name: 'Add screen' }));
+
+			const added = screen.getAllByLabelText('Screen name')[4]?.closest('li') as HTMLElement;
+
+			expect(within(added).queryByText('Not tried')).not.toBeInTheDocument();
+		});
+
+		test('a flow that is not saved yet has no pills', async () => {
+			const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId={null} {...handlers()} />, {
+				bridge: fakeBridge({ getCaptures: vi.fn(async () => record) }),
+			});
+
+			await user.click(screen.getByRole('button', { name: 'Add screen' }));
+
+			expect(screen.queryByText('Not tried')).not.toBeInTheDocument();
 		});
 	});
 });

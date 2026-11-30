@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { CaptureScope, Flow, FlowList, Project } from '../../../shared/types.ts';
+import type { CaptureScope, Flow, FlowList, Project, RunSummary } from '../../../shared/types.ts';
 import { keys } from '../../lib/queries.ts';
+import { useCapture } from '../capture/useCapture.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { FlowsCard } from './FlowsCard.tsx';
@@ -608,5 +609,130 @@ describe('FlowsCard', () => {
 			await waitFor(() => expect(buttons()[0]).toBeEnabled());
 			expect(buttons()[1]).toBeEnabled();
 		});
+	});
+});
+
+describe('FlowsCard run status', () => {
+	const summary: RunSummary = {
+		finishedAt: '2026-11-30T12:00:00.000Z',
+		taken: 14,
+		couldnt: 2,
+		recipeBroke: 0,
+		images: 14,
+		blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
+		unmatched: [],
+		invalid: [],
+		loginExpired: false,
+		cancelled: false,
+	};
+	const flows = () => fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) });
+
+	test('shows what the run is doing with a Cancel button that cancels it', async () => {
+		const { bridge, user } = renderWithApp(<Harness project={withRepo} />, { bridge: flows() });
+
+		await screen.findByText('Flow a');
+		await act(async () =>
+			bridge.emitCapture({ projectId: 'alpha', state: 'running', message: "Flow 2 of 5 · Reaching 'Offer summary'…" })
+		);
+
+		expect(await screen.findByText("Flow 2 of 5 · Reaching 'Offer summary'…")).toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(bridge.cancelCapture).toHaveBeenCalledTimes(1);
+		expect(bridge.cancelScan).not.toHaveBeenCalled();
+	});
+
+	test('wins over the scan line while it runs', async () => {
+		const { bridge } = renderWithApp(<Harness project={withRepo} />, { bridge: flows() });
+
+		await screen.findByText('Flow a');
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'scanning', message: 'Reading the routes…' }));
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running', message: 'Flow 1 of 1' }));
+
+		expect(await screen.findByText('Flow 1 of 1')).toBeInTheDocument();
+		expect(screen.queryByText('Reading the routes…')).not.toBeInTheDocument();
+		expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+	});
+
+	test('shows each line of the summary when it is done, and the scan line comes back', async () => {
+		const { bridge } = renderWithApp(<Harness project={withRepo} />, { bridge: flows() });
+
+		await screen.findByText('Flow a');
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running', message: 'Flow 1 of 1' }));
+		await act(async () =>
+			bridge.emitCapture({
+				projectId: 'alpha',
+				state: 'done',
+				message: "14 screens taken, 2 couldn't be reached.",
+				summary,
+			})
+		);
+
+		expect(await screen.findByText("14 screens taken, 2 couldn't be reached.")).toBeInTheDocument();
+		expect(screen.getByText('Blocked 2 write requests: POST /api/offers ×2')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+		expect(screen.getByText(/^Scanned /)).toBeInTheDocument();
+	});
+
+	test('starts a cancelled summary with Cancelled.', async () => {
+		const { bridge } = renderWithApp(<Harness project={withRepo} />, { bridge: flows() });
+
+		await screen.findByText('Flow a');
+		await act(async () =>
+			bridge.emitCapture({
+				projectId: 'alpha',
+				state: 'cancelled',
+				message: 'Cancelled.',
+				summary: { ...summary, cancelled: true },
+			})
+		);
+
+		expect(await screen.findByText("Cancelled. 14 screens taken, 2 couldn't be reached.")).toBeInTheDocument();
+	});
+
+	test('shows a failed run in the error colour', async () => {
+		const { bridge } = renderWithApp(<Harness project={withRepo} />, { bridge: flows() });
+
+		await screen.findByText('Flow a');
+		await act(async () =>
+			bridge.emitCapture({
+				projectId: 'alpha',
+				state: 'failed',
+				message: 'Log in first: use the Log in card, then take the screenshots.',
+			})
+		);
+
+		expect(await screen.findByText('Log in first: use the Log in card, then take the screenshots.')).toHaveClass(
+			'text-bad-fg'
+		);
+	});
+
+	test('shows a start that could not be made', async () => {
+		function Starter() {
+			const { start } = useCapture(withRepo);
+
+			return <button onClick={() => void start({ kind: 'project' }, withRepo.variants)}>Go</button>;
+		}
+
+		const { user } = renderWithApp(
+			<>
+				<Starter />
+				<Harness project={withRepo} />
+			</>,
+			{
+				bridge: fakeBridge({
+					getFlows: vi.fn(async () => listOf(flowFixture('a'))),
+					startCapture: vi.fn(async () => {
+						throw new Error("Error invoking remote method 'capture:start': Error: Nothing to take.");
+					}),
+				}),
+			}
+		);
+
+		await screen.findByText('Flow a');
+		await user.click(screen.getByRole('button', { name: 'Go' }));
+
+		expect(await screen.findByText("Couldn't start the screenshots: Nothing to take.")).toHaveClass('text-bad-fg');
 	});
 });

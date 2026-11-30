@@ -1,0 +1,83 @@
+import { describe, expect, test } from 'vitest';
+import type { RunSummary } from '../../../shared/types.ts';
+import { summaryLines } from './summaryText.ts';
+
+const summary = (overrides: Partial<RunSummary> = {}): RunSummary => ({
+	finishedAt: '2026-11-30T12:00:00.000Z',
+	taken: 14,
+	couldnt: 2,
+	recipeBroke: 0,
+	images: 14,
+	blocked: [],
+	unmatched: [],
+	invalid: [],
+	loginExpired: false,
+	cancelled: false,
+	...overrides,
+});
+
+describe('summaryLines', () => {
+	test('the first line says what was taken and what was not reached', () => {
+		expect(summaryLines(summary())).toEqual(["14 screens taken, 2 couldn't be reached."]);
+	});
+
+	test('says so when nothing was taken', () => {
+		expect(summaryLines(summary({ taken: 0, couldnt: 0 }))).toEqual(['No screens taken.']);
+	});
+
+	test('lists the blocked writes, with a count only past one', () => {
+		expect(
+			summaryLines(
+				summary({
+					blocked: [
+						{ method: 'POST', path: '/api/offers', count: 2 },
+						{ method: 'DELETE', path: '/api/drafts/12', count: 1 },
+					],
+				})
+			)[1]
+		).toBe('Blocked 3 write requests: POST /api/offers ×2, DELETE /api/drafts/12');
+	});
+
+	test('one blocked write is singular', () => {
+		expect(summaryLines(summary({ blocked: [{ method: 'POST', path: '/api/offers', count: 1 }] }))[1]).toBe(
+			'Blocked 1 write request: POST /api/offers'
+		);
+	});
+
+	test('names a rule that matched nothing, and on how many screens', () => {
+		expect(summaryLines(summary({ unmatched: [{ selector: '.client-name', screens: 3 }] }))[1]).toBe(
+			"Rule '.client-name' matched nothing on 3 screens"
+		);
+		expect(summaryLines(summary({ unmatched: [{ selector: '.client-name', screens: 1 }] }))[1]).toBe(
+			"Rule '.client-name' matched nothing on 1 screen"
+		);
+	});
+
+	test('names a rule that is not valid CSS', () => {
+		expect(summaryLines(summary({ invalid: ['.a['] }))[1]).toBe("Rule '.a[' isn't a valid CSS selector");
+	});
+
+	test('says when the login expired', () => {
+		expect(summaryLines(summary({ loginExpired: true }))).toEqual([
+			"14 screens taken, 2 couldn't be reached.",
+			'Your login expired. Log in again, then take the rest.',
+		]);
+	});
+
+	test('a cancelled run starts with Cancelled.', () => {
+		expect(summaryLines(summary({ cancelled: true }))[0]).toBe("Cancelled. 14 screens taken, 2 couldn't be reached.");
+	});
+
+	test('keeps the lines in order', () => {
+		const lines = summaryLines(
+			summary({
+				blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
+				unmatched: [{ selector: '.x', screens: 2 }],
+				invalid: ['.a['],
+				loginExpired: true,
+			})
+		);
+
+		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', 'Blocked', 'Rule', 'Rule', 'Your']);
+	});
+});

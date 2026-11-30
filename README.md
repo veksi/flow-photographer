@@ -54,6 +54,28 @@ Each flow shows whether it starts logged in or logged out. Claude decides this f
 
 Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
 
+## Screenshots
+
+Start a run from **Take screenshots** on the project page (every active flow), from the camera on a flow's row (that flow), or from the camera on a screen in the flow editor (that screen). The sheet that opens shows how many screenshots the run makes. It needs the app repo and, for flows behind the login, a saved login: log in first with the Log in card. Only one run goes at a time, and **Cancel** keeps what was already taken.
+
+The run opens the test environment in a browser of its own, with your saved login. Claude reaches each screen by clicking through the app, and the app records the steps as a recipe. Later runs replay the recipe with no Claude call, so they cost no tokens, and they call Claude again only for a screen whose recipe stopped working. **Clear recipe** in a screen's viewer makes Claude find it afresh.
+
+When a run ends, the Flows panel shows what it did: how many screens were taken, which could not be reached, writes the app tried that were blocked, and covering rules that matched nothing. Each screen in the flow editor shows its status ("Taken · 3 min ago", "Couldn't reach", "Recipe broke · Claude fixed it"). Click one to open the screenshot, the commit it was taken from, the areas that were covered, the recipe, and, for a screen that could not be reached, why and the steps Claude tried.
+
+Settings are in the project form, under Screenshots:
+
+- **Widths, themes and languages.** Every combination is one variant, and a screen is taken once for each. A run can take fewer than the project has. Apps with their own theme switch may ignore the theme, and apps that keep the language in the address need it in the start path.
+- **Cover personal data.** Emails, IBANs, phone numbers and card numbers are covered before the picture is taken, and so is every password field. **Also cover** takes CSS selectors, one per line, for anything else. The viewer can outline what was covered.
+- **Allowed write paths.** While a run goes, the browser blocks every request except GET, HEAD and OPTIONS, so the app can't create or change data, and the summary lists what was blocked. Apps that read data with POST (a search, say) need their paths listed here, for example `/api/search`. Writes over WebSockets are not inspected.
+- **Claude may submit forms.** Off by default. Turn it on only for a test environment: a submit can create or change data, and with it on the app's writes are no longer blocked. A login form is never submitted.
+
+Screenshots go to `<screenshot folder>/<flow>/<NN>-<screen>/<variant>.png`, where NN is the screen's place in its flow. A screenshot that is replaced moves to the previous slot first, so the app can tell whether a screen changed. What each run did lives in `captures/`, and the recipes in `recipes/`, both next to `projects.json`.
+
+Two changes restart change detection, because the files the app compares are no longer where it looks:
+
+- Changing the screenshot folder. The old files stay in the old folder.
+- Changing the project's widths, themes or languages. The variants are renamed, and with them the files.
+
 ## Work on it
 
 ```sh
@@ -77,7 +99,7 @@ With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
 - `src/shared/`: what both sides use. The bridge contract, the types, and a few values and rules that must be the same in the window and the main process (the form's fields, how a folder name is made from a project name).
-- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (each holds its light and its dark value, and `data-theme` on `<html>` picks one), and the font is Inter.
+- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows, capture), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (each holds its light and its dark value, and `data-theme` on `<html>` picks one), and the font is Inter.
 - `scripts/`: small TypeScript scripts, run with node.
 
 The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the sidebar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.

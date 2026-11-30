@@ -1,9 +1,10 @@
 import { Button } from '../../ui/Button.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
-import type { ScreenKind } from '../../../shared/types.ts';
+import type { CaptureRecord, ScreenKind } from '../../../shared/types.ts';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
+import { captureStatus } from '../capture/captureStatus.ts';
 
 /** A screen being edited. `key` identifies the row while it moves; `id` is missing for a screen the designer added. */
 export interface ScreenRow {
@@ -23,7 +24,7 @@ const kindOptions: { value: ScreenKind; label: string }[] = [
 ];
 
 /**
- * The editor's screens in order: the number, a name, page or state, and take, move up, move down and remove. Take is for a saved screen only. Only the rows in `visible` are shown, but they keep their number and move among the visible rows. The number counts only the rows that are not deleted. A deleted row has its name as text and a Restore button instead.
+ * The editor's screens in order: the number, a name with what the last run did to it, page or state, and take, move up, move down and remove. Take and the status are for a saved screen only; a status that is not "Not tried" opens the screen's viewer. Only the rows in `visible` are shown, but they keep their number and move among the visible rows. The number counts only the rows that are not deleted. A deleted row has its name as text and a Restore button instead.
  */
 export function ScreenRows({
 	rows,
@@ -36,6 +37,9 @@ export function ScreenRows({
 	onRestore,
 	onTake,
 	takeDisabled,
+	flowId,
+	record,
+	onView,
 }: {
 	rows: ScreenRow[];
 	/** Keys of the rows to show. */
@@ -53,6 +57,12 @@ export function ScreenRows({
 	onTake: (screenId: string) => void;
 	/** A run is going. */
 	takeDisabled: boolean;
+	/** The flow's id; missing while the flow is not saved, and then no row has a status. */
+	flowId: string | undefined;
+	/** What the project's runs have taken so far. */
+	record: CaptureRecord | undefined;
+	/** Open the viewer of the saved screen with this id. */
+	onView: (screenId: string) => void;
 }) {
 	const numbers = rows.reduce<number[]>(
 		(all, row, index) => [...all, (all[index - 1] ?? 0) + (row.deleted ? 0 : 1)],
@@ -88,6 +98,9 @@ export function ScreenRows({
 					);
 				}
 
+				const status =
+					flowId !== undefined && row.id !== undefined ? captureStatus(record, { flowId, screenId: row.id }) : null;
+
 				return (
 					<li
 						key={row.key}
@@ -114,11 +127,35 @@ export function ScreenRows({
 								variant="inline"
 								className="w-full"
 							/>
-							{row.missing && (
-								<span className="ml-2.5">
-									<Pill tone="warn" dot>
-										Not found in last scan
-									</Pill>
+							{(row.missing || status) && (
+								<span className="ml-2.5 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+									{row.missing && (
+										<Pill tone="warn" dot>
+											Not found in last scan
+										</Pill>
+									)}
+									{status && (
+										<>
+											{status.tone === 'neutral' ? (
+												<Pill tone="neutral">{status.label}</Pill>
+											) : (
+												<button
+													type="button"
+													onClick={() => row.id !== undefined && onView(row.id)}
+													className="cursor-pointer rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+												>
+													<Pill tone={status.tone} dot>
+														{status.label}
+													</Pill>
+												</button>
+											)}
+											{status.detail && (
+												<span title={status.detail} className="min-w-0 truncate text-xs text-muted">
+													{status.detail}
+												</span>
+											)}
+										</>
+									)}
 								</span>
 							)}
 						</div>
