@@ -841,6 +841,37 @@ describe('FlowEditor', () => {
 			expect(buttons()).toHaveLength(0);
 		});
 
+		test('a start that main refuses says why in the editor', async () => {
+			const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+			(bridge.startCapture as Mock).mockImplementation(async () =>
+				bridge.emitCapture({
+					projectId: 'alpha',
+					state: 'failed',
+					message: 'Log in first: use the Log in card, then take the screenshots.',
+				})
+			);
+			await user.click(buttons()[0] as HTMLElement);
+			await user.click(screen.getByRole('button', { name: 'Start' }));
+
+			expect(
+				await screen.findByText('Log in first: use the Log in card, then take the screenshots.')
+			).toBeInTheDocument();
+		});
+
+		test('a run that is going shows its progress with a Cancel that cancels it', async () => {
+			const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+			await act(async () =>
+				bridge.emitCapture({ projectId: 'alpha', state: 'running', message: "Flow 1 of 1 · Reaching 'B'…" })
+			);
+
+			const progress = await screen.findByText("Flow 1 of 1 · Reaching 'B'…");
+
+			await user.click(within(progress.parentElement as HTMLElement).getByRole('button', { name: 'Cancel' }));
+			expect(bridge.cancelCapture).toHaveBeenCalled();
+		});
+
 		test('wait while a run is going', async () => {
 			const { bridge } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
 

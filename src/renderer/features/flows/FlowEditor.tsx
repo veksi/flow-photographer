@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { Access, CaptureScope, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { CaptureSheet } from '../capture/CaptureSheet.tsx';
+import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
 import { errorText } from '../../lib/text.ts';
@@ -18,7 +19,8 @@ import { useSetFlowState } from './useSetFlowState.ts';
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
  * types lives here, so the page must not remount it when the flow list reloads. The flow is read from `list` once, when the
  * editor opens, and a save sends only this flow, so the rest of the list is left as it is. A saved screen can be taken
- * from its row: the run sheet opens over the editor. A saved screen's status opens its viewer.
+ * from its row: the run sheet opens over the editor, and the run's progress, Cancel and outcome show above the screens.
+ * A saved screen's status opens its viewer.
  */
 export function FlowEditor({
 	project,
@@ -121,6 +123,9 @@ export function FlowEditor({
 							onStart={setStart}
 							onAccess={setAccess}
 						/>
+						<div className="flex flex-wrap items-center empty:hidden">
+							<CaptureStatus project={project} />
+						</div>
 						<ScreensPanel
 							rows={rows}
 							invalid={invalid}
