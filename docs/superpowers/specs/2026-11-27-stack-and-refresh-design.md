@@ -44,7 +44,7 @@ The developer chose A.
   - **Refresh:** the project header's "Scan again" button becomes **Refresh**. It first checks the stack again and saves it, then runs the scan as today, with the fresh stack in the prompt. The first scan of a project ("Scan project") does the same. The scan events gain a first state, `detecting` ("Checking the stack…"), before `scanning`.
   - Nothing else runs detection: opening a project, listing projects or starting the app never does.
   - Projects saved before this change have no stacks yet. They show "Not checked yet" until the next Refresh, scan or save with a repo change.
-- **Types:** `Project` gets `stacks: Stack[] | null` in `src/shared/types.ts`, where null means not checked yet. The store reads old files without the field as null. `ProjectInput` doesn't change: main ignores `stacks` from the window, and only detection writes it, through a store method `setStacks(id, stacks)` that goes through the same write queue.
+- **Types:** `Project` gets `stacks: Stack[] | null` in `src/shared/types.ts`, where null means not checked yet. The store reads old files without the field as null. `ProjectInput` doesn't change: main refuses `stacks` from the window, as it refuses any field the form doesn't have, and only detection writes it, through a store method `setStacks(id, stacks)` that goes through the same write queue.
 - **Window** (the look follows the design canvas, "B · Project page"):
   - Tags appear next to the project name in the project header, labelled "React", "Next", "Angular", "Vue" and "Nuxt", as red-tint pills. No framework logos.
   - The header's settings line gets "Stack:" first. It shows the labels, or "Not detected" when the repo is set but nothing matched, "Not checked yet" when `stacks` is null, or "Not set" when there's no app repo.
@@ -158,7 +158,8 @@ Screens can be deleted too, in the flow editor as today.
   - `saveEdits` items carry an explicit `state` for flows and `deleted` for screens. Delete flow, Ignore, Restore and Include again send the item with its new state.
   - A stored flow or screen missing from the list is kept exactly as stored. It stays in its place relative to the items around it, or goes at the end if that can't be worked out.
   - This keeps a stale window list (one from before a scan finished) from deleting the new flows.
-  - In the flow editor, ✕ sends the screen with `deleted: true`. Screens already deleted aren't shown and aren't sent, so they are kept as stored.
+  - In the flow editor, ✕ sends the screen with `deleted: true`. The editor shows deleted screens under Deleted and sends them back with `deleted: true`, unchanged unless restored.
+  - A save changes a flow's login setting only when the edit carries `access`. The editor sends it only when the designer changed it (and always for a new flow), and the state buttons never send it. So an editor opened before a Refresh can't undo what the scan filled in.
 - **Screens deleted before this change** were never recorded, so the first Refresh after the upgrade may add some of them back once. The designer deletes them again, and from then on they stay deleted. _Cost:_ a one-time nuisance. The README notes it.
 - **One size cap.** A stored list holds at most 500 flows and 100 screens per flow (developer's call: 500), counting everything, hidden items included. This is already in place since the review fixes; the older limit of 80 active flows and 30 screens is gone, because one limit is easier to explain. When a scan would go past the cap, it stops adding and the Refresh summary says so ("The list is full, so N flows were left out.").
 
