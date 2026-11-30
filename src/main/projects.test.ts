@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { SaveResult, Stack } from '../shared/types.ts';
+import { defaultCaptureSettings } from '../shared/capture-defaults.ts';
+import type { CaptureTheme, CaptureWidth, SaveResult, Stack } from '../shared/types.ts';
 import { safeFolderName } from '../shared/folders.ts';
 import { createProjectStore } from './projects.ts';
 
@@ -459,4 +460,117 @@ test('a detection that throws still saves the project', async () => {
 		saved(await store.save({ name: 'Shop', testAddress: 'https://example.com', appRepo: repo })).stacks,
 		[]
 	);
+});
+
+const defaults = defaultCaptureSettings();
+
+test('a new project gets the default capture settings', async () => {
+	const { store } = await setup();
+	const project = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	assert.deepEqual(
+		{
+			variants: project.variants,
+			masking: project.masking,
+			allowFormSubmit: project.allowFormSubmit,
+			allowedWritePaths: project.allowedWritePaths,
+		},
+		defaults
+	);
+});
+
+test('projects saved before capture settings read with defaults', async () => {
+	const { store, dataDir } = await setup();
+	const base = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const { variants: _v, masking: _m, allowFormSubmit: _a, allowedWritePaths: _w, ...old } = base;
+
+	await writeFile(path.join(dataDir, 'projects.json'), JSON.stringify([old]));
+
+	const { projects, notice } = await store.list();
+
+	assert.deepEqual(projects, [{ ...old, ...defaults }]);
+	assert.equal(notice, null);
+	assert.equal((await readdir(dataDir)).filter((name) => name.startsWith('projects.damaged-')).length, 0);
+});
+
+test('stored capture settings that are not valid read cleaned up', async () => {
+	const { store, dataDir } = await setup();
+	const base = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	await writeFile(
+		path.join(dataDir, 'projects.json'),
+		JSON.stringify([{ ...base, variants: { widths: [7], themes: 'dark', languages: [1] }, allowFormSubmit: 'yes' }])
+	);
+
+	const [project] = (await store.list()).projects;
+
+	assert.deepEqual(project?.variants, defaults.variants);
+	assert.equal(project?.allowFormSubmit, false);
+});
+
+test('save keeps settings it is sent and the stored ones it is not', async () => {
+	const { store, dataDir } = await setup();
+	const variants = {
+		widths: [1440, 390] as CaptureWidth[],
+		themes: ['light', 'dark'] as CaptureTheme[],
+		languages: ['hr'],
+	};
+	const masking = { detectors: { ...defaults.masking.detectors, card: false }, selectors: ['.avatar'] };
+	const first = saved(
+		await store.save({
+			name: 'Shop',
+			testAddress: 'https://example.com',
+			variants,
+			masking,
+			allowFormSubmit: true,
+			allowedWritePaths: ['/api/search'],
+		})
+	);
+
+	assert.deepEqual(first.variants, variants);
+	assert.deepEqual(first.masking, masking);
+	assert.equal(first.allowFormSubmit, true);
+	assert.deepEqual(first.allowedWritePaths, ['/api/search']);
+
+	const second = saved(await store.save({ id: first.id, name: 'Shop 2', testAddress: 'https://example.com' }));
+
+	assert.deepEqual(second.variants, variants);
+	assert.deepEqual(second.masking, masking);
+	assert.equal(second.allowFormSubmit, true);
+	assert.deepEqual(second.allowedWritePaths, ['/api/search']);
+
+	const third = saved(
+		await store.save({ id: first.id, name: 'Shop 2', testAddress: 'https://example.com', allowFormSubmit: false })
+	);
+
+	assert.equal(third.allowFormSubmit, false);
+	assert.deepEqual(third.variants, variants);
+	assert.deepEqual(await store.get(first.id), third);
+
+	const before = await readFile(path.join(dataDir, 'projects.json'), 'utf8');
+	const bad = await store.save({
+		id: first.id,
+		name: 'Shop 3',
+		testAddress: 'https://example.com',
+		variants: { ...variants, widths: [] },
+		allowedWritePaths: ['nope'],
+	});
+
+	assert.ok(!bad.ok);
+	assert.equal(bad.errors['variants.widths'], 'Pick at least one width.');
+	assert.equal(bad.errors.allowedWritePaths, 'Start each path with /, e.g. /api/search.');
+	assert.equal(await readFile(path.join(dataDir, 'projects.json'), 'utf8'), before);
+});
+
+test('setAllowFormSubmit changes only that field', async () => {
+	const { store } = await setup();
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+	const before = await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	const after = await store.setAllowFormSubmit(shop.id, true);
+
+	assert.deepEqual(after, { ...before, allowFormSubmit: true });
+	assert.ok(after.session);
+	assert.deepEqual(await store.get(shop.id), after);
+	assert.deepEqual(await store.setAllowFormSubmit(shop.id, false), before);
+	await assert.rejects(store.setAllowFormSubmit('00000000-0000-4000-8000-000000000000', true), /No such project/);
 });

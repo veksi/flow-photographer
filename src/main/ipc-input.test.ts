@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { conflictChoice, conflictId, flowEdits, projectId, projectInput } from './ipc-input.ts';
+import { conflictChoice, conflictId, flowEdits, isVariants, projectId, projectInput } from './ipc-input.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
@@ -45,6 +45,65 @@ test('projectInput refuses values that are not text, and text that is too long',
 	assert.throws(() => projectInput({ name: 'Shop', figmaPage: { href: 'x' } }), /Invalid value for figmaPage/);
 	assert.throws(() => projectInput({ name: 'x'.repeat(2001) }), /Invalid value for name/);
 	assert.equal(projectInput({ name: 'x'.repeat(2000) }).name.length, 2000);
+});
+
+test('projectInput takes the capture settings in their shapes', () => {
+	const settings = {
+		variants: { widths: [1440, 390], themes: ['light', 'dark'], languages: ['en', 'hr'] },
+		masking: { detectors: { email: true, iban: false, phone: true, card: true }, selectors: ['.avatar'] },
+		allowFormSubmit: true,
+		allowedWritePaths: ['/api/search'],
+	};
+
+	assert.deepEqual(projectInput({ name: 'Shop', ...settings }), {
+		id: undefined,
+		name: 'Shop',
+		testAddress: '',
+		...settings,
+	});
+	assert.deepEqual(projectInput({ name: 'Shop', allowFormSubmit: false, allowedWritePaths: [] }).allowedWritePaths, []);
+});
+
+test('projectInput refuses wrong shapes', () => {
+	const detectors = { email: true, iban: true, phone: true, card: true };
+	const variants = { widths: [1440], themes: ['light'], languages: [] };
+	const refused: Array<[string, unknown]> = [
+		['allowFormSubmit', 'yes'],
+		['allowFormSubmit', null],
+		['variants', []],
+		['variants', null],
+		['variants', { widths: ['1440'], themes: [], languages: [] }],
+		['variants', { widths: [1000], themes: ['light'], languages: [] }],
+		['variants', { widths: [1440], themes: ['blue'], languages: [] }],
+		['variants', { widths: [1440], themes: ['light'], languages: [5] }],
+		['variants', { widths: [1440], themes: ['light'] }],
+		['variants', { ...variants, extra: 1 }],
+		['masking', { detectors: { email: 'no' }, selectors: [] }],
+		['masking', { detectors: { ...detectors, email: 'no' }, selectors: [] }],
+		['masking', { detectors: { email: true, iban: true, phone: true }, selectors: [] }],
+		['masking', { detectors: { ...detectors, extra: true }, selectors: [] }],
+		['masking', { detectors, selectors: [5] }],
+		['masking', { detectors, selectors: '.a' }],
+		['masking', { detectors, selectors: [], extra: 1 }],
+		['masking', []],
+		['allowedWritePaths', '/api'],
+		['allowedWritePaths', [5]],
+		['allowedWritePaths', null],
+		['allowedWritePaths', { 0: '/api' }],
+		['allowedWritePaths', Array.from({ length: 2000 }, (_, index) => `/path-${index}-xxxx`)],
+		['masking', { detectors, selectors: Array.from({ length: 2000 }, (_, index) => `.selector-${index}`) }],
+	];
+
+	for (const [key, value] of refused) {
+		assert.throws(() => projectInput({ name: 'Shop', [key]: value }), new RegExp(`Invalid value for ${key}\\.`), key);
+	}
+});
+
+test('isVariants is the shape check of the variants', () => {
+	assert.equal(isVariants({ widths: [1440, 390], themes: ['dark'], languages: ['en'] }), true);
+	assert.equal(isVariants({ widths: [], themes: [], languages: [] }), true);
+	assert.equal(isVariants({ widths: [1440], themes: ['dark'] }), false);
+	assert.equal(isVariants('wide'), false);
 });
 
 test('projectInput refuses an id that is not a project id', () => {

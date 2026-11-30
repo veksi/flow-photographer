@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { defaultCaptureSettings } from '../../shared/capture-defaults.ts';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { FlowList, LoginEvent, Project, ScanEvent } from '../../shared/types.ts';
 
@@ -15,6 +16,7 @@ export function projectFixture(overrides: Partial<Project> = {}): Project {
 		createdAt: '2026-11-01T10:00:00.000Z',
 		session: null,
 		stacks: null,
+		...defaultCaptureSettings(),
 		...overrides,
 	};
 }

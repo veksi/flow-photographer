@@ -131,7 +131,56 @@ export interface Session {
 	origin: string;
 }
 
-export interface Project {
+/** The widths a screenshot can be taken at, in the order they are named and taken. */
+export const captureWidths = [1440, 1024, 768, 390] as const;
+export type CaptureWidth = (typeof captureWidths)[number];
+
+export const captureThemes = ['light', 'dark'] as const;
+export type CaptureTheme = (typeof captureThemes)[number];
+
+/** What a project takes each screen as. An empty list of languages means the app's default. */
+export interface Variants {
+	widths: CaptureWidth[];
+	themes: CaptureTheme[];
+	languages: string[];
+}
+
+/** One width, theme and language to take a screen in. `name` is what its file is called. */
+export interface Variant {
+	name: string;
+	width: CaptureWidth;
+	theme: CaptureTheme;
+	/** A browser locale as the designer typed it; null is the app's default. */
+	language: string | null;
+}
+
+/** The kinds of personal data that are covered before a screenshot. */
+export const detectors = ['email', 'iban', 'phone', 'card'] as const;
+export type Detector = (typeof detectors)[number];
+
+export interface Masking {
+	detectors: Record<Detector, boolean>;
+	/** CSS selectors of elements to cover. */
+	selectors: string[];
+}
+
+/** What the designer chooses about taking screenshots, kept on the project. */
+export interface CaptureSettings {
+	variants: Variants;
+	masking: Masking;
+	/** Whether Claude may submit forms while taking screenshots. */
+	allowFormSubmit: boolean;
+	/** Paths (e.g. `/api/search`) where the app may write while taking screenshots. */
+	allowedWritePaths: string[];
+}
+
+/** A screen of a flow. */
+export interface ScreenRef {
+	flowId: string;
+	screenId: string;
+}
+
+export interface Project extends CaptureSettings {
 	id: string;
 	name: string;
 	testAddress: string;
@@ -166,6 +215,11 @@ export interface ProjectInput {
 	e2eRepo?: string | null;
 	figmaPage?: string | null;
 	screenshotFolder?: string | null;
+	/** Left out: a save keeps the stored setting (or the default, for a new project). */
+	variants?: Variants;
+	masking?: Masking;
+	allowFormSubmit?: boolean;
+	allowedWritePaths?: string[];
 }
 
 export type SaveResult = { ok: true; project: Project } | { ok: false; errors: Record<string, string> };

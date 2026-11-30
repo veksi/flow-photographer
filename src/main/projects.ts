@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
+import { defaultCaptureSettings } from '../shared/capture-defaults.ts';
 import { stacks as knownStacks } from '../shared/types.ts';
 import type { Project, ProjectInput, ProjectList, SaveResult, Session, Stack } from '../shared/types.ts';
 import { maxNameLength, safeFolderName } from '../shared/folders.ts';
 import { hostKey } from './address.ts';
+import { checkCaptureSettings, normalizeCaptureSettings } from './capture-settings.ts';
 import { detectStacks } from './stack.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
@@ -161,7 +163,11 @@ export function createProjectStore({
 
 		const entries = parsed.filter(isProject);
 		const dropped = parsed.length - entries.length;
-		const projects = entries.map((project) => ({ ...project, stacks: storedStacks(project.stacks) }));
+		const projects = entries.map((project) => ({
+			...project,
+			stacks: storedStacks(project.stacks),
+			...normalizeCaptureSettings({ ...project }),
+		}));
 
 		if (dropped) {
 			const backup = damagedPath(projectsFile);
@@ -262,7 +268,7 @@ export function createProjectStore({
 			if (folder && !unchangedDefault && !(await isFolder(folder))) errors[field] = 'Choose an existing folder.';
 		}
 
-		return errors;
+		return { ...errors, ...checkCaptureSettings(input) };
 	}
 
 	return {
@@ -287,6 +293,7 @@ export function createProjectStore({
 				const name = input.name.trim();
 				const testAddress = input.testAddress.trim();
 				const appRepo = optional(input.appRepo);
+				const defaults = defaultCaptureSettings();
 				const hostChanged = existing && hostKey(existing.testAddress) !== hostKey(testAddress);
 				const project: Project = {
 					id: existing?.id ?? randomUUID(),
@@ -303,6 +310,11 @@ export function createProjectStore({
 					// Another site's cookies must never be sent to the new address.
 					session: hostChanged ? null : (existing?.session ?? null),
 					stacks: appRepo ? (appRepo === existing?.appRepo ? existing.stacks : await detectOrNone(appRepo)) : null,
+					// A setting the form did not send keeps its stored value.
+					variants: input.variants ?? existing?.variants ?? defaults.variants,
+					masking: input.masking ?? existing?.masking ?? defaults.masking,
+					allowFormSubmit: input.allowFormSubmit ?? existing?.allowFormSubmit ?? defaults.allowFormSubmit,
+					allowedWritePaths: input.allowedWritePaths ?? existing?.allowedWritePaths ?? defaults.allowedWritePaths,
 				};
 
 				if (hostChanged) await deleteSessionFile(project.id);
@@ -315,6 +327,11 @@ export function createProjectStore({
 		/** Keeps what a scan found about the app repo's stack. */
 		setStacks(id: string, stacks: Stack[]): Promise<Project> {
 			return exclusive(() => update(id, (project) => ({ ...project, stacks })));
+		},
+
+		/** The run sheet's switch: only this setting changes, so the form's folder checks don't run again. */
+		setAllowFormSubmit(id: string, allowed: boolean): Promise<Project> {
+			return exclusive(() => update(id, (project) => ({ ...project, allowFormSubmit: allowed })));
 		},
 
 		remove(id: string): Promise<void> {
