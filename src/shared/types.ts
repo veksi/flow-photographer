@@ -261,6 +261,79 @@ export interface ScreenRef {
 	screenId: string;
 }
 
+/** One screenshot on disk and what it was made from. */
+export interface CaptureInfo {
+	/** Absolute path of the PNG in the project's screenshot folder. */
+	file: string;
+	/** ISO time. */
+	takenAt: string;
+	/** The short commit of the app repo at the time; null when it is not a git repo. */
+	commit: string | null;
+	sha256: string;
+	width: number;
+	height: number;
+	masked: MaskReport;
+}
+
+/** The current screenshot of a variant, and the one it replaced. */
+export interface CaptureEntry extends CaptureInfo {
+	previous: CaptureInfo | null;
+}
+
+export const screenOutcomes = ['taken', 'couldnt', 'recipe-fixed', 'recipe-broke'] as const;
+export type ScreenOutcome = (typeof screenOutcomes)[number];
+
+/** One thing Claude tried while reaching a screen. */
+export interface TriedStep {
+	tool: string;
+	detail: string;
+	/** The plain sentence the step was refused with; null when it went through. */
+	refused: string | null;
+}
+
+/** What the last run did for a screen. */
+export interface ScreenAttempt {
+	/** ISO time. */
+	at: string;
+	outcome: ScreenOutcome;
+	reason: string | null;
+	/** The last 60 steps. */
+	tried: TriedStep[];
+	blockedWrites: boolean;
+}
+
+/** A screen's screenshots, keyed by variant name, and its last attempt. */
+export interface ScreenCaptures {
+	captures: Record<string, CaptureEntry>;
+	last: ScreenAttempt | null;
+}
+
+/** What a run did, for the summary on the project page. */
+export interface RunSummary {
+	/** ISO time. */
+	finishedAt: string;
+	taken: number;
+	couldnt: number;
+	recipeBroke: number;
+	images: number;
+	blocked: BlockedWrite[];
+	/** Selectors that matched nothing, and on how many screens. */
+	unmatched: { selector: string; screens: number }[];
+	invalid: string[];
+	loginExpired: boolean;
+	cancelled: boolean;
+}
+
+/** All captures of a project, keyed by `screenStoreKey`. */
+export interface CaptureRecord {
+	version: 1;
+	screens: Record<string, ScreenCaptures>;
+	lastRun: RunSummary | null;
+}
+
+export const imageKinds = ['current', 'previous'] as const;
+export type ImageKind = (typeof imageKinds)[number];
+
 export interface Project extends CaptureSettings {
 	id: string;
 	name: string;

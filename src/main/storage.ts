@@ -7,7 +7,7 @@ import path from 'node:path';
 /**
  * Writes through a temporary file in the same folder, so a crash never leaves half a file.
  */
-export async function writeAtomic(file: string, text: string, mode = 0o644): Promise<void> {
+export async function writeAtomic(file: string, text: string | Uint8Array, mode = 0o644): Promise<void> {
 	const temp = `${file}.${randomUUID()}.tmp`;
 
 	await writeFile(temp, text, { mode });

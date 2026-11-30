@@ -1,0 +1,333 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { screenStoreKey } from '../shared/screen-key.ts';
+import type { MaskReport, ScreenAttempt, ScreenRef, TriedStep } from '../shared/types.ts';
+import { captureFile, createCaptureStore, pngSize, safeSegment } from './captures.ts';
+
+const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
+const ref: ScreenRef = { flowId: 'offers', screenId: 'summary' };
+const key = screenStoreKey(ref.flowId, ref.screenId);
+
+/** A 2 x 3 pixel PNG. */
+const png = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAADklEQVR4nGNoAAMGFAoAXpUJAdY1eq0AAAAASUVORK5CYII=',
+	'base64'
+);
+/** The same size, other bytes. */
+const otherPng = Buffer.concat([png.subarray(0, png.length - 12), Buffer.from('extra'), png.subarray(png.length - 12)]);
+const masked: MaskReport = {
+	counts: { email: 1, iban: 0, phone: 0, card: 0, secret: 0 },
+	selectors: {},
+	invalid: [],
+	areas: [],
+};
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+async function setup() {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-captures-'));
+	const folder = path.join(await mkdtemp(path.join(tmpdir(), 'flow-shots-')), 'Shop');
+	const store = createCaptureStore({ dataDir });
+	const meta = (variant: string, at = '2026-11-30T10:00:00.000Z', place = 1) => ({
+		file: captureFile(folder, ref.flowId, place, ref.screenId, variant),
+		folder,
+		takenAt: at,
+		commit: 'abc1234',
+		masked,
+	});
+
+	return { dataDir, folder, store, meta };
+}
+
+const recordFile = (dataDir: string) => path.join(dataDir, 'captures', `${projectId}.json`);
+
+test('safeSegment keeps plain ids and slugs the rest with a short hash', () => {
+	assert.equal(safeSegment('offer-summary'), 'offer-summary');
+
+	const shape = /^[a-z0-9-]{1,48}-[0-9a-f]{8}$/;
+	const odd = ['../x', 'a/b', '.', '', 'x'.repeat(200), 'Offer Summary', 'a--b', '-a'];
+
+	for (const id of odd) assert.match(safeSegment(id), shape, JSON.stringify(id));
+	assert.notEqual(safeSegment('a/b'), safeSegment('a-b'));
+	assert.notEqual(safeSegment('a/b'), safeSegment('a\\b'));
+	assert.equal(safeSegment('a/b'), safeSegment('a/b'));
+	assert.ok(!safeSegment('../x').includes('/') && !safeSegment('../x').includes('.'));
+});
+
+test('captureFile puts files in the screenshot folder and nowhere else', () => {
+	assert.equal(
+		captureFile('/pics/Shop', 'offers', 3, 'summary', '1440-light'),
+		'/pics/Shop/offers/03-summary/1440-light.png'
+	);
+	assert.equal(
+		captureFile('/pics/Shop', 'offers', 12, 'summary', 'default'),
+		'/pics/Shop/offers/12-summary/default.png'
+	);
+	assert.ok(captureFile('/pics/Shop', '../../etc', 1, '../../passwd', 'default').startsWith('/pics/Shop/'));
+	assert.throws(() => captureFile('/pics/Shop', 'offers', 1, 'summary', '../x'), /Not a variant name/);
+});
+
+test('pngSize reads the size and refuses anything else', () => {
+	assert.deepEqual(pngSize(png), { width: 2, height: 3 });
+	assert.throws(() => pngSize(Buffer.from('hello')), /Not a PNG\./);
+	assert.throws(() => pngSize(Buffer.alloc(0)), /Not a PNG\./);
+	assert.throws(
+		() => pngSize(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(30)])),
+		/Not a PNG\./
+	);
+});
+
+test('saveImage writes the file and records its hash and size', async () => {
+	const { store, meta } = await setup();
+	const info = meta('default');
+	const entry = await store.saveImage(projectId, ref, 'default', png, info);
+
+	assert.deepEqual(await readFile(info.file), png);
+	assert.equal(entry.sha256, sha(png));
+	assert.equal(entry.width, 2);
+	assert.equal(entry.height, 3);
+	assert.equal(entry.previous, null);
+	assert.equal(entry.file, info.file);
+	assert.equal(entry.commit, 'abc1234');
+	assert.deepEqual(entry.masked, masked);
+	assert.deepEqual((await store.get(projectId)).screens[key]?.captures['default'], entry);
+});
+
+test('saveImage refuses bytes that are not a PNG and a file outside the folder', async () => {
+	const { store, meta, folder } = await setup();
+
+	await assert.rejects(store.saveImage(projectId, ref, 'default', Buffer.from('nope'), meta('default')), /Not a PNG/);
+	await assert.rejects(
+		store.saveImage(projectId, ref, 'default', png, { ...meta('default'), file: path.join(folder, '..', 'x.png') }),
+		/outside/
+	);
+	await assert.rejects(
+		store.saveImage(projectId, ref, 'default', png, { ...meta('default'), file: path.join(folder, 'x.jpg') }),
+		/\.png/
+	);
+});
+
+test('a second capture keeps the first as previous', async () => {
+	const { store, meta } = await setup();
+
+	const first = await store.saveImage(projectId, ref, 'default', png, meta('default'));
+	const second = await store.saveImage(
+		projectId,
+		ref,
+		'default',
+		otherPng,
+		meta('default', '2026-12-01T10:00:00.000Z')
+	);
+
+	assert.equal(second.previous?.sha256, first.sha256);
+	assert.equal(second.previous?.takenAt, '2026-11-30T10:00:00.000Z');
+	assert.equal(second.previous?.commit, 'abc1234');
+	assert.equal(second.sha256, sha(otherPng));
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', meta('default').folder), png);
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'current', meta('default').folder), otherPng);
+
+	const third = await store.saveImage(projectId, ref, 'default', png, meta('default', '2026-12-02T10:00:00.000Z'));
+
+	assert.equal(third.previous?.sha256, sha(otherPng));
+	assert.ok(third.previous && !('previous' in third.previous));
+});
+
+test('another variant has its own current and previous', async () => {
+	const { store, meta, folder } = await setup();
+
+	await store.saveImage(projectId, ref, '1440', png, meta('1440'));
+	await store.saveImage(projectId, ref, '390', otherPng, meta('390'));
+
+	assert.deepEqual(await store.image(projectId, ref, '1440', 'current', folder), png);
+	assert.deepEqual(await store.image(projectId, ref, '390', 'current', folder), otherPng);
+	assert.equal(await store.image(projectId, ref, '390', 'previous', folder), null);
+	assert.equal(await store.image(projectId, ref, 'default', 'current', folder), null);
+});
+
+test('a capture at a new path moves the old file out', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+	const first = meta('default');
+	const second = meta('default', '2026-12-01T10:00:00.000Z', 2);
+
+	await store.saveImage(projectId, ref, 'default', png, first);
+
+	const entry = await store.saveImage(projectId, ref, 'default', otherPng, second);
+
+	await assert.rejects(stat(first.file));
+	assert.deepEqual(await readFile(second.file), otherPng);
+	assert.equal(entry.file, second.file);
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', folder), png);
+	assert.ok(
+		(await stat(path.join(dataDir, 'captures', projectId, 'previous', 'offers', 'summary', 'default.png'))).isFile()
+	);
+});
+
+test('a capture whose old file is gone keeps the earlier previous', async () => {
+	const { store, meta, folder } = await setup();
+	const info = meta('default');
+
+	await store.saveImage(projectId, ref, 'default', png, info);
+	await store.saveImage(projectId, ref, 'default', otherPng, info);
+	await (await import('node:fs/promises')).rm(info.file);
+
+	const entry = await store.saveImage(projectId, ref, 'default', png, info);
+
+	assert.equal(entry.previous?.sha256, sha(png));
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', folder), png);
+});
+
+test('image reads only a .png inside the screenshot folder, or the previous folder', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+	const outside = path.join(await mkdtemp(path.join(tmpdir(), 'flow-outside-')), 'secret.png');
+
+	await writeFile(outside, png);
+	for (const file of ['/etc/hosts', outside, path.join(folder, '..', 'x.png'), path.join(folder, 'offers.txt')]) {
+		stored.screens[key].captures.default.file = file;
+		await writeFile(recordFile(dataDir), JSON.stringify(stored));
+		assert.equal(await store.image(projectId, ref, 'default', 'current', folder), null, file);
+	}
+});
+
+test('a capture never deletes or copies a file the record names outside the folder', async () => {
+	const { store, meta, dataDir } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+
+	const outside = path.join(await mkdtemp(path.join(tmpdir(), 'flow-outside-')), 'keep.png');
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+
+	await writeFile(outside, Buffer.from('mine'));
+	stored.screens[key].captures.default.file = outside;
+	await writeFile(recordFile(dataDir), JSON.stringify(stored));
+
+	const entry = await store.saveImage(projectId, ref, 'default', otherPng, meta('default', '2026-12-01T10:00:00.000Z'));
+
+	assert.equal((await readFile(outside)).toString(), 'mine');
+	assert.equal(entry.previous, null);
+});
+
+test('image refuses a variant that is not a name', async () => {
+	const { store, folder } = await setup();
+
+	await assert.rejects(store.image(projectId, ref, '../x', 'previous', folder), /Not a variant name/);
+});
+
+const step = (n: number): TriedStep => ({ tool: 'click', detail: `step ${n}`, refused: null });
+const attempt = (tried: TriedStep[]): ScreenAttempt => ({
+	at: '2026-11-30T10:00:00.000Z',
+	outcome: 'taken',
+	reason: null,
+	tried,
+	blockedWrites: false,
+});
+
+test('recordAttempt keeps the last 60 steps', async () => {
+	const { store } = await setup();
+
+	await store.recordAttempt(projectId, ref, attempt(Array.from({ length: 75 }, (_, i) => step(i + 1))));
+
+	const last = (await store.get(projectId)).screens[key]?.last;
+
+	assert.equal(last?.tried.length, 60);
+	assert.equal(last?.tried[0]?.detail, 'step 16');
+	assert.equal(last?.tried[59]?.detail, 'step 75');
+});
+
+test('recordAttempt keeps the screen’s captures and replaces its last attempt', async () => {
+	const { store, meta } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+	await store.recordAttempt(projectId, ref, attempt([step(1)]));
+	await store.recordAttempt(projectId, ref, { ...attempt([step(2)]), outcome: 'couldnt', reason: 'No button.' });
+
+	const screen = (await store.get(projectId)).screens[key];
+
+	assert.equal(screen?.last?.outcome, 'couldnt');
+	assert.equal(screen?.last?.tried.length, 1);
+	assert.deepEqual(Object.keys(screen?.captures ?? {}), ['default']);
+});
+
+test('setLastRun stores the summary', async () => {
+	const { store } = await setup();
+	const summary = {
+		finishedAt: '2026-11-30T10:05:00.000Z',
+		taken: 3,
+		couldnt: 1,
+		recipeBroke: 0,
+		images: 6,
+		blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
+		unmatched: [{ selector: '.x', screens: 1 }],
+		invalid: [],
+		loginExpired: false,
+		cancelled: false,
+	};
+
+	await store.setLastRun(projectId, summary);
+	assert.deepEqual((await store.get(projectId)).lastRun, summary);
+});
+
+test('an empty record is returned when nothing is stored', async () => {
+	const { store } = await setup();
+
+	assert.deepEqual(await store.get(projectId), { version: 1, screens: {}, lastRun: null });
+});
+
+test('a damaged record is kept aside and reads as empty', async () => {
+	const { store, dataDir, meta } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+	await writeFile(recordFile(dataDir), '{ nope');
+
+	assert.deepEqual(await store.get(projectId), { version: 1, screens: {}, lastRun: null });
+	assert.ok((await readdir(path.join(dataDir, 'captures'))).some((name) => name.includes('.damaged-')));
+});
+
+test('entries of the wrong shape are dropped on read', async () => {
+	const { store, dataDir, meta } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+	await store.saveImage(projectId, ref, 'default', otherPng, meta('default'));
+
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+
+	stored.screens[key].captures['390'] = { file: 5 };
+	stored.screens[key].captures.default.previous = { file: 'x' };
+	stored.screens[key].last = { outcome: 'exploded' };
+	await writeFile(recordFile(dataDir), JSON.stringify(stored));
+
+	const screen = (await store.get(projectId)).screens[key];
+
+	assert.deepEqual(Object.keys(screen?.captures ?? {}), ['default']);
+	assert.equal(screen?.captures['default']?.previous, null);
+	assert.equal(screen?.last, null);
+});
+
+test('remove deletes the record and the previous images, not the screenshot folder', async () => {
+	const { store, meta, dataDir } = await setup();
+	const info = meta('default');
+
+	await store.saveImage(projectId, ref, 'default', png, info);
+	await store.saveImage(projectId, ref, 'default', otherPng, info);
+	await store.remove(projectId);
+
+	await assert.rejects(stat(recordFile(dataDir)));
+	await assert.rejects(stat(path.join(dataDir, 'captures', projectId)));
+	assert.deepEqual(await readFile(info.file), otherPng);
+	await store.remove(projectId);
+});
+
+test('a project id that is not a UUID is refused', async () => {
+	const { store, folder } = await setup();
+
+	await assert.rejects(store.get('../evil'), /Not a project id/);
+	await assert.rejects(store.image('../evil', ref, 'default', 'current', folder), /Not a project id/);
+	await assert.rejects(store.remove('../evil'), /Not a project id/);
+	await mkdir(folder, { recursive: true });
+});
