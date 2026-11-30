@@ -1,7 +1,7 @@
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import type { Browser } from 'playwright-core';
+import type { Browser, BrowserServer } from 'playwright-core';
 import { run } from './run.ts';
 import { appRoot } from './updater.ts';
 
@@ -38,4 +38,17 @@ export function installBrowser() {
 
 export function launchChromium(headless: boolean): Promise<Browser> {
 	return chromium.launch({ headless, channel: 'chromium' });
+}
+
+/**
+ * A browser other processes can connect to, for a run that takes screenshots. It listens on
+ * 127.0.0.1 only, on a free port, under an unguessable path. Whoever has the endpoint controls the
+ * browser, so it goes only through env and is never logged.
+ */
+export function launchBrowserServer(): Promise<BrowserServer> {
+	return chromium.launchServer({ headless: true, channel: 'chromium', host: '127.0.0.1', port: 0 });
+}
+
+export function connectBrowser(endpoint: string): Promise<Browser> {
+	return chromium.connect(endpoint);
 }

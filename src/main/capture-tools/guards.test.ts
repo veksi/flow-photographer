@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Browser, BrowserServer, Page } from 'playwright-core';
+import type { Variant } from '../../shared/types.ts';
+import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
+import { startLoginSite } from '../testing/login-site.ts';
+import { openFlowContext } from './context.ts';
+import type { GuardOptions, WriteRules } from './guards.ts';
+import { writeDecision } from './guards.ts';
+
+const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
+const defaultVariant: Variant = { name: 'default', width: 1440, theme: 'light', language: null };
+const off: WriteRules = { allowFormSubmit: false, allowedWritePaths: [] };
+
+let site: Awaited<ReturnType<typeof startLoginSite>>;
+let server: BrowserServer | undefined;
+let browser: Browser | undefined;
+
+before(async () => {
+	site = await startLoginSite();
+
+	if (!skip) {
+		server = await launchBrowserServer();
+		browser = await connectBrowser(server.wsEndpoint());
+	}
+});
+
+after(async () => {
+	await browser?.close();
+	await server?.close();
+	await site?.close();
+});
+
+const request = (method: string, path: string, postData: string | null = null) => ({
+	method,
+	url: `http://127.0.0.1:3000${path}`,
+	postData,
+});
+const graphql = (query: string) => JSON.stringify({ query });
+
+test('writeDecision: reads pass and writes are blocked', () => {
+	assert.equal(writeDecision(request('GET', '/api/offers'), off), 'allow');
+
+	for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+		assert.equal(writeDecision(request(method, '/api/drafts/12'), off), 'block', method);
+	}
+});
+
+test('writeDecision: allowed write paths are plain prefixes of the path', () => {
+	const allow = (...allowedWritePaths: string[]) => ({ allowFormSubmit: false, allowedWritePaths });
+
+	assert.equal(writeDecision(request('POST', '/api/search?q=1'), allow('/api/search')), 'allow');
+	assert.equal(writeDecision(request('POST', '/api/searches'), allow('/api/search/')), 'block');
+	// Strings that only look like a host, a pattern or a query widen nothing.
+	assert.equal(
+		writeDecision(request('POST', '/api/offers'), allow('//host/x', '/api/*', '/api/offers?a=1', '')),
+		'block'
+	);
+	assert.equal(writeDecision(request('POST', '/other/../api/offers'), allow('/other')), 'block');
+});
+
+test('writeDecision: GraphQL queries pass, mutations and unreadable bodies do not', () => {
+	for (const query of ['query { a }', '{ a }', '# note\nquery A { a }', 'fragment F on T { a }\nquery { ...F }']) {
+		assert.equal(writeDecision(request('POST', '/graphql', graphql(query)), off), 'allow', query);
+	}
+
+	const blocked = [
+		graphql('  mutation { a }'),
+		graphql('query { a } mutation { b }'),
+		graphql('# query\nmutation { a }'),
+		JSON.stringify([{ query: 'query { a }' }, { query: 'mutation { a }' }]),
+		JSON.stringify({ id: 'abc123' }),
+		graphql('query { a'),
+		'not json',
+		'',
+	];
+
+	for (const body of blocked) {
+		assert.equal(writeDecision(request('POST', '/graphql', body), off), 'block', body);
+	}
+
+	assert.equal(writeDecision(request('POST', '/graphql', null), off), 'block');
+	assert.equal(
+		writeDecision(request('POST', '/graphql', JSON.stringify([{ query: 'query { a }' }, { query: '{ b }' }])), off),
+		'allow'
+	);
+});
+
+test('writeDecision: with forms allowed nothing is blocked', () => {
+	assert.equal(
+		writeDecision(request('POST', '/api/offers'), { allowFormSubmit: true, allowedWritePaths: [] }),
+		'allow'
+	);
+});
+
+async function open(t: TestContext, rules: WriteRules = off, variant: Variant = defaultVariant) {
+	assert.ok(browser);
+
+	// The site is shared, so each test starts with an empty record of its writes.
+	site.writes.length = 0;
+
+	const guard: GuardOptions = { ...rules, base: site.url };
+	const opened = await openFlowContext(browser, { variant, storageStatePath: null, guard });
+
+	t.after(() => opened.context.close());
+
+	return opened;
+}
+
+/** Waits for something that happens a moment after a click. */
+async function eventually(check: () => boolean | Promise<boolean>) {
+	for (let attempt = 0; attempt < 60; attempt++) {
+		if (await check()) return;
+
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+
+	assert.fail('Did not happen in time');
+}
+
+const settle = (page: Page) => page.waitForTimeout(400);
+
+test('write requests are blocked, counted and never reach the site', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('button', { name: 'Save draft' }).click();
+	await page.getByRole('button', { name: 'Save draft' }).click();
+	await page.getByRole('button', { name: 'Archive' }).click();
+	await settle(page);
+
+	assert.deepEqual(site.writes, []);
+	assert.deepEqual(guard.blockedWrites(), [
+		{ method: 'POST', path: '/api/offers', count: 2 },
+		{ method: 'POST', path: '/graphql', count: 1 },
+	]);
+});
+
+test('reads through POST and GraphQL queries pass', { skip }, async (t) => {
+	const { page, guard } = await open(t, { allowFormSubmit: false, allowedWritePaths: ['/api/search'] });
+
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('button', { name: 'Search' }).click();
+	await page.getByRole('button', { name: 'Load' }).click();
+	await eventually(() => site.writes.length === 2);
+
+	assert.deepEqual(site.writes.toSorted(), ['POST /api/search', 'POST /graphql']);
+	assert.deepEqual(guard.blockedWrites(), []);
+});
+
+test("a form post, a beacon and a service worker can't write", { skip }, async (t) => {
+	const { page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers/new`);
+	await page.evaluate(() => document.querySelector('form')?.requestSubmit());
+	await settle(page);
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('button', { name: 'Beacon' }).click();
+	await settle(page);
+
+	assert.deepEqual(site.writes, []);
+	assert.deepEqual(guard.blockedWrites(), [
+		{ method: 'POST', path: '/api/offers', count: 1 },
+		{ method: 'POST', path: '/api/track', count: 1 },
+	]);
+
+	// /sw.js writes to the site as soon as it installs, so the site would see it if the worker ran.
+	const state = await page.evaluate(async () => {
+		if (!navigator.serviceWorker) return 'unavailable';
+
+		try {
+			const registration = await navigator.serviceWorker.register('/sw.js');
+
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+
+			return registration.active?.state ?? 'not active';
+		} catch {
+			return 'rejected';
+		}
+	});
+
+	assert.notEqual(state, 'activated');
+	assert.deepEqual(site.writes, []);
+});
+
+test('with forms allowed nothing is blocked', { skip }, async (t) => {
+	const { page, guard } = await open(t, { allowFormSubmit: true, allowedWritePaths: [] });
+
+	await page.goto(`${site.url}offers/new`);
+	await page.evaluate(() => document.querySelector('form')?.requestSubmit());
+	await page.waitForURL(/\/api\/offers$/);
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('button', { name: 'Save draft' }).click();
+	await page.getByRole('button', { name: 'Archive' }).click();
+	await page.getByRole('button', { name: 'Beacon' }).click();
+	await eventually(() => site.writes.length === 4);
+
+	assert.deepEqual(site.writes.toSorted(), [
+		'POST /api/offers',
+		'POST /api/offers',
+		'POST /api/track',
+		'POST /graphql',
+	]);
+	assert.deepEqual(guard.blockedWrites(), []);
+});
+
+test('leaving the host is stopped, also through a redirect', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+	const home = new URL(site.url);
+
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('link', { name: 'Away', exact: true }).click();
+	await eventually(() => new URL(page.url()).host === home.host);
+
+	assert.match(guard.takeRefusal() ?? '', /another host/);
+	assert.equal(guard.takeRefusal(), null);
+
+	await page.getByRole('link', { name: 'Redirect away' }).click();
+	await eventually(() => page.url() === `${site.url}offers`);
+	await eventually(() => /another host/.test(guard.takeRefusal() ?? ''));
+
+	assert.equal(page.url(), `${site.url}offers`);
+});
+
+test('pop-ups close, dialogs are dismissed with their text kept, downloads fail', { skip }, async (t) => {
+	const { context, page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('button', { name: 'Popup' }).click();
+	await eventually(() => context.pages().length === 1);
+
+	await page.getByRole('button', { name: 'Alert' }).click();
+
+	assert.deepEqual(guard.takeDialogs(), ['Saved']);
+	assert.deepEqual(guard.takeDialogs(), []);
+
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('link', { name: 'Download' }).click(),
+	]);
+
+	assert.notEqual(await download.failure(), null);
+});
+
+test('the variant sets size, theme and language', { skip }, async (t) => {
+	const { page } = await open(t, off, { name: 'x', width: 390, theme: 'dark', language: 'hr' });
+
+	await page.goto(`${site.url}prefs`);
+
+	assert.equal(await page.evaluate(() => innerWidth), 390);
+
+	const text = await page.locator('body').innerText();
+
+	assert.match(text, /Theme: dark/);
+	assert.match(text, /Language: hr/);
+});
+
+test('status follows the main document', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+
+	assert.equal(guard.status(), 0);
+	await page.goto(`${site.url}offers/42`);
+	assert.equal(guard.status(), 200);
+	await page.goto(`${site.url}down`);
+	assert.equal(guard.status(), 503);
+});

@@ -8,6 +8,13 @@ import { createServer } from 'node:http';
  * - `/login` shows the form; posting it logs in.
  * - `/app` is the app page (no inputs); without the cookie it goes to `/login`.
  * - `/down` answers 503 with a plain error page, like an environment that is down.
+ *
+ * It also has made-up pages for trying the screenshot tools: `/offers` (links, buttons that send
+ * requests, a pop-up, an alert, a download), `/offers/new` (a form), `/offers/42`, `/redirect-away`
+ * (to the same server under another host name), `/account/password` and `/logout-now` (logged in
+ * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
+ * width-dependent menu), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
+ * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
 
 const page = (title: string, body: string) =>
@@ -23,7 +30,82 @@ const loginForm = page(
 	</form>`
 );
 
-const appPage = page('App', '<h1>App</h1><p>You are logged in.</p>');
+const appPage = page('App', '<h1>App</h1><p>You are logged in.</p><a href="/logout-now">Log out now</a>');
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+const offersPage = (otherUrl: string) =>
+	page(
+		'Offers',
+		`<h1>Offers</h1>
+	<a data-testid="new-offer" href="/offers/new">New offer</a>
+	<a href="/offers/42">Offer 42</a>
+	<button type="button">Edit</button>
+	<button type="button">Edit</button>
+	<button type="button" onclick="send('/api/search')">Search</button>
+	<button type="button" onclick="send('/api/offers')">Save draft</button>
+	<button type="button" onclick="send('/graphql', JSON.stringify({ query: 'query { offers { id } }' }))">Load</button>
+	<button type="button" onclick="send('/graphql', JSON.stringify({ query: 'mutation { archive }' }))">Archive</button>
+	<button type="button" onclick="navigator.sendBeacon('/api/track')">Beacon</button>
+	<button type="button" onclick="window.open('/offers')">Popup</button>
+	<button type="button" onclick="alert('Saved')">Alert</button>
+	<a href="${otherUrl}offers">Away</a>
+	<a href="/redirect-away">Redirect away</a>
+	<a href="/file.txt" download>Download</a>
+	<input type="file" aria-label="Attachment">
+	<script>
+		function send(path, body) {
+			fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ?? '{}' }).catch(() => {});
+		}
+	</script>`
+	);
+
+const newOfferPage = page(
+	'New offer',
+	`<h1>New offer</h1>
+	<form method="post" action="/api/offers">
+		<label>Company name <input name="company" type="text"></label>
+		<label>Country <select name="country"><option>Croatia</option><option>Slovenia</option></select></label>
+		<button type="submit">Create offer</button>
+	</form>`
+);
+
+const prefsPage = (language: string) =>
+	page(
+		'Preferences',
+		`<style>
+		#settings { display: none; }
+		@media (min-width: 768px) { #settings { display: inline; } #menu { display: none; } }
+	</style>
+	<h1>Preferences</h1>
+	<p id="theme"></p>
+	<p>Language: ${escapeHtml(language)}</p>
+	<button id="menu" type="button">Menu</button>
+	<a id="settings" href="/offers/42">Settings</a>
+	<script>
+		document.getElementById('theme').textContent =
+			'Theme: ' + (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+	</script>`
+	);
+
+const slowPage = page(
+	'Slow',
+	`<p>Loading</p>
+	<script>
+		setTimeout(() => {
+			const heading = document.createElement('h1');
+
+			heading.textContent = 'Ready';
+			document.body.append(heading);
+		}, 1000);
+	</script>`
+);
+
+/** A worker that takes over a page and then writes: it shows whether service workers are blocked. */
+const serviceWorker = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+	event.waitUntil(clients.claim().then(() => fetch('/api/offers', { method: 'POST' })));
+});`;
 
 /** A saved session (Playwright's `storageState`) that the site takes as logged in. */
 export const loggedInState = () => ({
@@ -42,9 +124,22 @@ export const loggedInState = () => ({
 	origins: [],
 });
 
-export function startLoginSite(): Promise<{ url: string; close: () => Promise<void> }> {
+export interface LoginSite {
+	url: string;
+	/** The same server under another host name (`localhost`, where `url` has `127.0.0.1`). */
+	otherUrl: string;
+	/** `"POST /api/offers"` for every write request received by `/api/*` and `/graphql`. */
+	writes: string[];
+	close: () => Promise<void>;
+}
+
+export function startLoginSite(): Promise<LoginSite> {
+	const writes: string[] = [];
+	// "Log out now" ends the session here too, so a saved session stops working until the next login.
+	let revoked = false;
+	let otherUrl = '';
 	const server = createServer((request, response) => {
-		const loggedIn = /(?:^|;\s*)sid=test(?:;|$)/.test(request.headers.cookie ?? '');
+		const loggedIn = !revoked && /(?:^|;\s*)sid=test(?:;|$)/.test(request.headers.cookie ?? '');
 		const redirect = (location: string, headers: Record<string, string> = {}) => {
 			response.writeHead(302, { Location: location, ...headers });
 			response.end();
@@ -55,11 +150,45 @@ export function startLoginSite(): Promise<{ url: string; close: () => Promise<vo
 		};
 		const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
 
-		if (pathname === '/login' && request.method === 'POST') {
+		const text = (type: string, body: string) => {
+			response.writeHead(200, { 'Content-Type': type });
+			response.end(body);
+		};
+		const method = request.method ?? 'GET';
+
+		if (pathname === '/login' && method === 'POST') {
 			// The form's content is read and thrown away.
 			request.resume();
-			request.on('end', () => redirect('/', { 'Set-Cookie': 'sid=test; HttpOnly; Path=/; SameSite=Lax' }));
-		} else if (pathname === '/') redirect(loggedIn ? '/app' : '/login');
+			request.on('end', () => {
+				revoked = false;
+				redirect('/', { 'Set-Cookie': 'sid=test; HttpOnly; Path=/; SameSite=Lax' });
+			});
+		} else if (pathname.startsWith('/api/') || pathname === '/graphql') {
+			if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) writes.push(`${method} ${pathname}`);
+
+			request.resume();
+			request.on('end', () => text('application/json', '{}'));
+		} else if (pathname === '/offers') html(offersPage(otherUrl));
+		else if (pathname === '/offers/new') html(newOfferPage);
+		else if (pathname === '/offers/42') html(page('Offer 42', '<h1>Offer 42</h1>'));
+		else if (pathname === '/redirect-away') redirect(`${otherUrl}offers`);
+		else if (pathname === '/account/password') {
+			if (loggedIn)
+				html(page('Change password', '<h1>Change password</h1><input type="password" aria-label="New password">'));
+			else redirect('/login');
+		} else if (pathname === '/logout-now') {
+			if (loggedIn) {
+				revoked = true;
+				redirect('/login', { 'Set-Cookie': 'sid=; Max-Age=0; HttpOnly; Path=/; SameSite=Lax' });
+			} else redirect('/login');
+		} else if (pathname === '/slow') html(slowPage);
+		else if (pathname === '/prefs') {
+			const language = (request.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim() ?? '';
+
+			html(prefsPage(language));
+		} else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
+		else if (pathname === '/file.txt') text('text/plain; charset=utf-8', 'Made-up file content.\n');
+		else if (pathname === '/') redirect(loggedIn ? '/app' : '/login');
 		else if (pathname === '/login') html(loginForm);
 		else if (pathname === '/app') {
 			if (loggedIn) html(appPage);
@@ -78,8 +207,12 @@ export function startLoginSite(): Promise<{ url: string; close: () => Promise<vo
 			const address = server.address();
 			const port = typeof address === 'object' && address ? address.port : 0;
 
+			otherUrl = `http://localhost:${port}/`;
+
 			resolve({
 				url: `http://127.0.0.1:${port}/`,
+				otherUrl,
+				writes,
 				close: () =>
 					new Promise((done) => {
 						server.closeAllConnections();

@@ -174,6 +174,13 @@ export interface CaptureSettings {
 	allowedWritePaths: string[];
 }
 
+/** A write request the browser stopped while taking screenshots. `path` has no query. */
+export interface BlockedWrite {
+	method: string;
+	path: string;
+	count: number;
+}
+
 /** A screen of a flow. */
 export interface ScreenRef {
 	flowId: string;
