@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conflictChoice, conflictId, flowEdits, projectId, projectInput } from './ipc-input.ts';
-import { flowKey } from './merge-scan.ts';
+import { flowKey, screenKey } from './merge-scan.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 
@@ -73,9 +73,15 @@ test('conflictId passes a conflict key and refuses anything else', () => {
 	const key = flowKey('a', '/a');
 
 	assert.equal(conflictId(key), key);
-	assert.equal(conflictId('x'.repeat(400)), 'x'.repeat(400));
+	assert.equal(conflictId('x'.repeat(2000)), 'x'.repeat(2000));
 
-	for (const bad of ['', 'x'.repeat(401), 42, null, undefined, {}, [key]]) {
+	// The longest real key: three texts of 120 characters, each quote escaped by JSON.
+	const longest = screenKey('"'.repeat(120), '"'.repeat(120), '"'.repeat(120));
+
+	assert.ok(longest.length > 400);
+	assert.equal(conflictId(longest), longest);
+
+	for (const bad of ['', 'x'.repeat(2001), 42, null, undefined, {}, [key]]) {
 		assert.throws(() => conflictId(bad), /Not a conflict id/, JSON.stringify(bad));
 	}
 });

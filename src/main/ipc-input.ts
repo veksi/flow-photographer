@@ -10,7 +10,8 @@ import { uuidPattern } from './projects.ts';
 const inputFields: readonly string[] = ['id', ...projectFields];
 const maxFieldLength = 2000;
 const maxEditsLength = 200_000;
-const maxConflictIdLength = 400;
+/** Room for a screen key: three texts of 120 characters, each character escaped by JSON. */
+const maxConflictIdLength = 2000;
 
 export function projectId(id: unknown): string {
 	if (typeof id !== 'string' || !uuidPattern.test(id)) throw new Error('Not a project id.');
