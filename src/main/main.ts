@@ -3,12 +3,27 @@ import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
 import { installBrowser } from './browser.ts';
+import { createCaptureManager } from './capture.ts';
+import { createCaptureStore } from './captures.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
 import { devUrl } from './dev-url.ts';
 import { createFlowStore } from './flows.ts';
-import { conflictChoice, conflictId, flowEdits, projectId, projectInput } from './ipc-input.ts';
+import {
+	captureScope,
+	conflictChoice,
+	conflictId,
+	flag,
+	flowEdits,
+	imageKind,
+	itemId,
+	projectId,
+	projectInput,
+	variantName,
+	variantsChoice,
+} from './ipc-input.ts';
 import { createLoginManager } from './login.ts';
 import { createProjectStore } from './projects.ts';
+import { createRecipeStore } from './recipes.ts';
 import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
 import { checkSetup } from './setup-check.ts';
@@ -84,18 +99,44 @@ async function snapshotAndQuit(window: BrowserWindow) {
 	app.quit();
 }
 
+/** Waits until `done` is true, for at most `limitMs`. */
+async function waitUntil(done: () => boolean, limitMs = 15_000) {
+	const end = Date.now() + limitMs;
+
+	while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 /**
  * Projects, login and the browser install. Registered once the app is ready, since the store
  * needs the app's folders.
  */
 function registerProjectHandlers() {
-	const store = createProjectStore({ dataDir: app.getPath('userData'), picturesDir: app.getPath('pictures') });
+	const dataDir = app.getPath('userData');
+	const store = createProjectStore({ dataDir, picturesDir: app.getPath('pictures') });
 	const login = createLoginManager({ store, emit: (event) => sendToWindows(channels.onLoginState, event) });
-	const flows = createFlowStore({ dataDir: app.getPath('userData') });
+	const flows = createFlowStore({ dataDir });
+	const recipes = createRecipeStore({ dataDir });
+	const captures = createCaptureStore({ dataDir });
 	const scan = createScanManager({
 		projects: store,
 		flows,
+		dataDir,
 		emit: (event) => sendToWindows(channels.onScanState, event),
+	});
+	const capture = createCaptureManager({
+		projects: store,
+		flows,
+		recipes,
+		captures,
+		dataDir,
+		emit: (event) => sendToWindows(channels.onCaptureState, event),
+		busy: () =>
+			scan.runningProjectId()
+				? 'Wait for the scan to finish.'
+				: login.activeProjectId()
+					? 'Finish or cancel the login first.'
+					: null,
+		checkSession: (id) => login.check(id),
 	});
 
 	ipcMain.handle(channels.appInfo, async () => ({
@@ -108,8 +149,15 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.deleteProject, async (_event, id) => {
 		if (login.activeProjectId() === projectId(id)) await login.cancel();
 		if (scan.runningProjectId() === projectId(id)) scan.cancel();
+		if (capture.runningProjectId() === projectId(id)) {
+			capture.cancel();
+			// The run keeps what it has taken until it ends; its files must not come back after the delete.
+			await waitUntil(() => capture.runningProjectId() !== projectId(id));
+		}
 		await store.remove(projectId(id));
 		await flows.remove(projectId(id));
+		await recipes.remove(projectId(id));
+		await captures.remove(projectId(id));
 	});
 	ipcMain.handle(channels.pickFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
@@ -131,6 +179,37 @@ function registerProjectHandlers() {
 	// Not awaited: the scan reports its progress through scan:state events.
 	ipcMain.handle(channels.startScan, (_event, id) => void scan.start(projectId(id)));
 	ipcMain.handle(channels.cancelScan, () => scan.cancel());
+	// Not awaited: the run reports its progress through capture:state events.
+	ipcMain.handle(
+		channels.startCapture,
+		(_event, id, scope, variants) => void capture.start(projectId(id), captureScope(scope), variantsChoice(variants))
+	);
+	ipcMain.handle(channels.cancelCapture, () => capture.cancel());
+	ipcMain.handle(channels.getCaptures, (_event, id) => captures.get(projectId(id)));
+	ipcMain.handle(channels.getCaptureImage, async (_event, id, flowId, screenId, variant, which) => {
+		const project = await store.get(projectId(id));
+
+		if (!project) return null;
+
+		const bytes = await captures.image(
+			project.id,
+			{ flowId: itemId(flowId), screenId: itemId(screenId) },
+			variantName(variant),
+			imageKind(which),
+			project.screenshotFolder
+		);
+
+		return bytes ? new Uint8Array(bytes) : null;
+	});
+	ipcMain.handle(channels.getRecipes, (_event, id) => recipes.get(projectId(id)));
+	ipcMain.handle(channels.clearRecipe, async (_event, id, flowId, screenId) => {
+		await recipes.clear(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) });
+
+		return recipes.get(projectId(id));
+	});
+	ipcMain.handle(channels.setAllowFormSubmit, (_event, id, allowed) =>
+		store.setAllowFormSubmit(projectId(id), flag(allowed))
+	);
 	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 

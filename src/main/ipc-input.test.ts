@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { conflictChoice, conflictId, flowEdits, isVariants, projectId, projectInput } from './ipc-input.ts';
+import {
+	captureScope,
+	conflictChoice,
+	conflictId,
+	flag,
+	flowEdits,
+	imageKind,
+	isVariants,
+	itemId,
+	projectId,
+	projectInput,
+	variantName,
+	variantsChoice,
+} from './ipc-input.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
@@ -151,5 +164,103 @@ test('conflictChoice passes new and old and refuses anything else', () => {
 
 	for (const bad of ['both', 1, undefined, null, 'NEW']) {
 		assert.throws(() => conflictChoice(bad), /Not a choice/, JSON.stringify(bad));
+	}
+});
+
+test('itemId passes text of 1 to 120 characters and refuses anything else', () => {
+	assert.equal(itemId('checkout'), 'checkout');
+	assert.equal(itemId('x'.repeat(120)), 'x'.repeat(120));
+
+	for (const bad of ['', 'x'.repeat(121), 1, null, undefined, {}, ['a']]) {
+		assert.throws(() => itemId(bad), /Not an id/, JSON.stringify(bad));
+	}
+});
+
+test('captureScope passes the three kinds', () => {
+	assert.deepEqual(captureScope({ kind: 'project' }), { kind: 'project' });
+	assert.deepEqual(captureScope({ kind: 'flows', flowIds: ['a', 'b'] }), { kind: 'flows', flowIds: ['a', 'b'] });
+	assert.deepEqual(captureScope({ kind: 'screens', screens: [{ flowId: 'a', screenId: 'b' }] }), {
+		kind: 'screens',
+		screens: [{ flowId: 'a', screenId: 'b' }],
+	});
+});
+
+test('captureScope refuses what is not a scope', () => {
+	const bad = [
+		null,
+		'project',
+		[],
+		{},
+		{ kind: 'all' },
+		{ kind: 'flows' },
+		{ kind: 'flows', flowIds: 'a' },
+		{ kind: 'flows', flowIds: [1] },
+		{ kind: 'flows', flowIds: [''] },
+		{ kind: 'screens' },
+		{ kind: 'screens', screens: [{ flowId: 'a' }] },
+		{ kind: 'screens', screens: [{ flowId: 'a', screenId: 'b', extra: 1 }] },
+		{ kind: 'screens', screens: ['a'] },
+		{ kind: 'project', flowIds: [] },
+		{ kind: 'flows', flowIds: ['a'], extra: 1 },
+		{ kind: 'flows', flowIds: Array.from({ length: 501 }, (_, index) => `f${index}`) },
+		{ kind: 'screens', screens: Array.from({ length: 5001 }, (_, index) => ({ flowId: 'a', screenId: `s${index}` })) },
+	];
+
+	for (const value of bad) assert.throws(() => captureScope(value), /Not a scope/, JSON.stringify(value)?.slice(0, 80));
+});
+
+test('captureScope passes the largest scopes', () => {
+	const flowIds = Array.from({ length: 500 }, (_, index) => `f${index}`);
+	const screens = Array.from({ length: 5000 }, (_, index) => ({ flowId: 'a', screenId: `s${index}` }));
+
+	assert.equal(captureScope({ kind: 'flows', flowIds }).kind, 'flows');
+	assert.equal(captureScope({ kind: 'screens', screens }).kind, 'screens');
+});
+
+test('variantsChoice passes a choice of variants and refuses an empty or malformed one', () => {
+	const choice = { widths: [1440, 390], themes: ['light'], languages: ['en'] };
+
+	assert.deepEqual(variantsChoice(choice), choice);
+	assert.deepEqual(variantsChoice({ widths: [1440], themes: ['dark'], languages: [] }).widths, [1440]);
+
+	const bad = [
+		{ widths: [], themes: ['light'], languages: [] },
+		{ widths: [1440], themes: [], languages: [] },
+		{ widths: [], themes: [], languages: [] },
+		{ widths: [1440], themes: ['light'] },
+		{ widths: [1441], themes: ['light'], languages: [] },
+		{ widths: [1440], themes: ['light'], languages: [1] },
+		{ widths: [1440], themes: ['light'], languages: Array.from({ length: 2000 }, () => 'x'.repeat(20)) },
+		'wide',
+		null,
+	];
+
+	for (const value of bad)
+		assert.throws(() => variantsChoice(value), /Not a choice of variants/, JSON.stringify(value)?.slice(0, 80));
+});
+
+test('variantName passes a variant name and refuses anything that could leave a folder', () => {
+	for (const good of ['default', '1440-light-en', '390', 'x'.repeat(40)]) assert.equal(variantName(good), good);
+
+	for (const bad of ['../x', '', 'A', 'a/b', 'a b', 'x'.repeat(41), 1, null, undefined]) {
+		assert.throws(() => variantName(bad), /Not a variant/, JSON.stringify(bad));
+	}
+});
+
+test('imageKind passes current and previous', () => {
+	assert.equal(imageKind('current'), 'current');
+	assert.equal(imageKind('previous'), 'previous');
+
+	for (const bad of ['diff', '', 'Current', 1, null, undefined]) {
+		assert.throws(() => imageKind(bad), /Not an image/, JSON.stringify(bad));
+	}
+});
+
+test('flag passes true and false and refuses anything else', () => {
+	assert.equal(flag(true), true);
+	assert.equal(flag(false), false);
+
+	for (const bad of ['true', 1, 0, null, undefined, {}]) {
+		assert.throws(() => flag(bad), /Not true or false/, JSON.stringify(bad));
 	}
 });

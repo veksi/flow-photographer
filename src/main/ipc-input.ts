@@ -1,5 +1,22 @@
-import { captureThemes, captureWidths, conflictChoices, detectors, projectFields } from '../shared/types.ts';
-import type { ConflictChoice, FlowEdit, Masking, ProjectInput, Variants } from '../shared/types.ts';
+import {
+	captureThemes,
+	captureWidths,
+	conflictChoices,
+	detectors,
+	imageKinds,
+	projectFields,
+} from '../shared/types.ts';
+import type {
+	CaptureScope,
+	ConflictChoice,
+	FlowEdit,
+	ImageKind,
+	Masking,
+	ProjectInput,
+	ScreenRef,
+	Variants,
+} from '../shared/types.ts';
+import { variantList } from '../shared/variants.ts';
 import { uuidPattern } from './projects.ts';
 
 /**
@@ -127,4 +144,77 @@ export function conflictChoice(value: unknown): ConflictChoice {
 	if (!choice) throw new Error('Not a choice.');
 
 	return choice;
+}
+
+const maxItemIdLength = 120;
+const maxScopeFlows = 500;
+const maxScopeScreens = 5000;
+const variantNamePattern = /^[a-z0-9-]{1,40}$/;
+
+/** A flow or screen id: text of sane length. The stores look it up and turn it into a file name safely. */
+export function itemId(value: unknown): string {
+	if (typeof value !== 'string' || value.length < 1 || value.length > maxItemIdLength) throw new Error('Not an id.');
+
+	return value;
+}
+
+const isItemId = (value: unknown): value is string =>
+	typeof value === 'string' && value.length >= 1 && value.length <= maxItemIdLength;
+
+const isScreenRef = (value: unknown): value is ScreenRef =>
+	isRecord(value) && hasOnlyKeys(value, ['flowId', 'screenId']) && isItemId(value.flowId) && isItemId(value.screenId);
+
+/** What a run takes: a known kind with only its own keys, and a bounded list. */
+export function captureScope(value: unknown): CaptureScope {
+	if (isRecord(value)) {
+		if (value.kind === 'project' && hasOnlyKeys(value, ['kind'])) return { kind: 'project' };
+		if (
+			value.kind === 'flows' &&
+			hasOnlyKeys(value, ['kind', 'flowIds']) &&
+			isListOf(value.flowIds, isItemId) &&
+			value.flowIds.length <= maxScopeFlows
+		) {
+			return { kind: 'flows', flowIds: value.flowIds };
+		}
+		if (
+			value.kind === 'screens' &&
+			hasOnlyKeys(value, ['kind', 'screens']) &&
+			isListOf(value.screens, isScreenRef) &&
+			value.screens.length <= maxScopeScreens
+		) {
+			return { kind: 'screens', screens: value.screens };
+		}
+	}
+
+	throw new Error('Not a scope.');
+}
+
+/** The variants a run is asked to take: the shape of `Variants`, of sane size, and at least one variant. The manager checks it against the project's. */
+export function variantsChoice(value: unknown): Variants {
+	if (!isVariants(value) || JSON.stringify(value).length > maxSettingLength || !variantList(value).length) {
+		throw new Error('Not a choice of variants.');
+	}
+
+	return value;
+}
+
+/** The name of a variant, which becomes a file name. */
+export function variantName(value: unknown): string {
+	if (typeof value !== 'string' || !variantNamePattern.test(value)) throw new Error('Not a variant.');
+
+	return value;
+}
+
+export function imageKind(value: unknown): ImageKind {
+	const kind = imageKinds.find((known) => known === value);
+
+	if (!kind) throw new Error('Not an image.');
+
+	return kind;
+}
+
+export function flag(value: unknown): boolean {
+	if (typeof value !== 'boolean') throw new Error('Not true or false.');
+
+	return value;
 }

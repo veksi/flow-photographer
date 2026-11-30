@@ -35,6 +35,15 @@ const bridge: FlowBridge = {
 	cancelScan: () => ipcRenderer.invoke(channels.cancelScan),
 	onScanState: (callback) => subscribe(channels.onScanState, callback),
 	onLoginState: (callback) => subscribe(channels.onLoginState, callback),
+	startCapture: (projectId, scope, variants) => ipcRenderer.invoke(channels.startCapture, projectId, scope, variants),
+	cancelCapture: () => ipcRenderer.invoke(channels.cancelCapture),
+	onCaptureState: (callback) => subscribe(channels.onCaptureState, callback),
+	getCaptures: (projectId) => ipcRenderer.invoke(channels.getCaptures, projectId),
+	getCaptureImage: (projectId, flowId, screenId, variant, which) =>
+		ipcRenderer.invoke(channels.getCaptureImage, projectId, flowId, screenId, variant, which),
+	getRecipes: (projectId) => ipcRenderer.invoke(channels.getRecipes, projectId),
+	clearRecipe: (projectId, flowId, screenId) => ipcRenderer.invoke(channels.clearRecipe, projectId, flowId, screenId),
+	setAllowFormSubmit: (projectId, allowed) => ipcRenderer.invoke(channels.setAllowFormSubmit, projectId, allowed),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

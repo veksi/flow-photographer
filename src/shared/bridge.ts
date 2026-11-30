@@ -1,20 +1,26 @@
 import type {
 	AppInfo,
 	ApplyUpdateResult,
+	CaptureEvent,
+	CaptureRecord,
+	CaptureScope,
 	ConflictChoice,
 	FlowEdit,
 	FlowList,
+	ImageKind,
 	InstallResult,
 	LoginEvent,
 	Project,
 	ProjectInput,
 	ProjectList,
+	RecipeBook,
 	SaveFlowsResult,
 	SaveResult,
 	ScanEvent,
 	SessionStatus,
 	SetupItem,
 	UpdateStatus,
+	Variants,
 } from './types.ts';
 
 /** The IPC channel behind each bridge function. */
@@ -40,6 +46,14 @@ export const channels = {
 	cancelScan: 'scan:cancel',
 	onScanState: 'scan:state',
 	onLoginState: 'login:state',
+	startCapture: 'capture:start',
+	cancelCapture: 'capture:cancel',
+	onCaptureState: 'capture:state',
+	getCaptures: 'captures:get',
+	getCaptureImage: 'captures:image',
+	getRecipes: 'recipes:get',
+	clearRecipe: 'recipes:clear',
+	setAllowFormSubmit: 'projects:allow-form-submit',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -65,4 +79,19 @@ export interface FlowBridge {
 	startScan: (id: string) => Promise<void>;
 	cancelScan: () => Promise<void>;
 	onScanState: (callback: (event: ScanEvent) => void) => () => void;
+	startCapture: (projectId: string, scope: CaptureScope, variants: Variants) => Promise<void>;
+	cancelCapture: () => Promise<void>;
+	onCaptureState: (callback: (event: CaptureEvent) => void) => () => void;
+	getCaptures: (projectId: string) => Promise<CaptureRecord>;
+	/** The screenshot's PNG bytes, or null when there is none. */
+	getCaptureImage: (
+		projectId: string,
+		flowId: string,
+		screenId: string,
+		variant: string,
+		which: ImageKind
+	) => Promise<Uint8Array | null>;
+	getRecipes: (projectId: string) => Promise<RecipeBook>;
+	clearRecipe: (projectId: string, flowId: string, screenId: string) => Promise<RecipeBook>;
+	setAllowFormSubmit: (projectId: string, allowed: boolean) => Promise<Project>;
 }

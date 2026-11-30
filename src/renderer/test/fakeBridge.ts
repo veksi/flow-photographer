@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { defaultCaptureSettings } from '../../shared/capture-defaults.ts';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { FlowList, LoginEvent, Project, ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, FlowList, LoginEvent, Project, ScanEvent } from '../../shared/types.ts';
 
 /** A project for tests. Values are made up. */
 export function projectFixture(overrides: Partial<Project> = {}): Project {
@@ -26,12 +26,14 @@ export const emptyFlows: FlowList = { scannedAt: null, dismissed: [], conflicts:
 export type FakeBridge = FlowBridge & {
 	emitLogin: (event: LoginEvent) => void;
 	emitScan: (event: ScanEvent) => void;
+	emitCapture: (event: CaptureEvent) => void;
 };
 
-/** A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin` and `emitScan` push events to the subscribers. */
+/** A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin`, `emitScan` and `emitCapture` push events to the subscribers. */
 export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 	const loginListeners = new Set<(event: LoginEvent) => void>();
 	const scanListeners = new Set<(event: ScanEvent) => void>();
+	const captureListeners = new Set<(event: CaptureEvent) => void>();
 	const bridge: FlowBridge = {
 		appInfo: vi.fn(async () => ({
 			version: '0.1.0',
@@ -66,6 +68,18 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 
 			return () => void scanListeners.delete(callback);
 		}),
+		startCapture: vi.fn(async () => {}),
+		cancelCapture: vi.fn(async () => {}),
+		onCaptureState: vi.fn((callback: (event: CaptureEvent) => void) => {
+			captureListeners.add(callback);
+
+			return () => void captureListeners.delete(callback);
+		}),
+		getCaptures: vi.fn(async () => ({ version: 1 as const, screens: {}, lastRun: null })),
+		getCaptureImage: vi.fn(async () => null),
+		getRecipes: vi.fn(async () => ({ version: 1 as const, screens: {} })),
+		clearRecipe: vi.fn(async () => ({ version: 1 as const, screens: {} })),
+		setAllowFormSubmit: vi.fn(async () => projectFixture()),
 		...overrides,
 	};
 
@@ -73,5 +87,6 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		...bridge,
 		emitLogin: (event) => loginListeners.forEach((listener) => listener(event)),
 		emitScan: (event) => scanListeners.forEach((listener) => listener(event)),
+		emitCapture: (event) => captureListeners.forEach((listener) => listener(event)),
 	};
 }
