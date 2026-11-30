@@ -164,6 +164,25 @@ export interface Masking {
 	selectors: string[];
 }
 
+/** A rectangle in page coordinates, in CSS pixels. */
+export interface Area {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+/** What covering personal data did to a page before a screenshot. */
+export interface MaskReport {
+	/** How many pieces of text each detector covered; `secret` counts password fields. */
+	counts: Record<Detector | 'secret', number>;
+	/** How many elements each chosen selector matched. A selector that is not valid CSS is in `invalid` only. */
+	selectors: Record<string, number>;
+	invalid: string[];
+	/** Where something was covered (at most 500), so the viewer can outline it. */
+	areas: Area[];
+}
+
 /** What the designer chooses about taking screenshots, kept on the project. */
 export interface CaptureSettings {
 	variants: Variants;

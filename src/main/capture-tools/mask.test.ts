@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { Browser, BrowserServer, Page } from 'playwright-core';
+import { defaultCaptureSettings } from '../../shared/capture-defaults.ts';
+import { detectors } from '../../shared/types.ts';
+import type { Detector, Masking } from '../../shared/types.ts';
+import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
+import { startLoginSite } from '../testing/login-site.ts';
+import { maskPage, maskString, maskedScreenshot, unmaskPage } from './mask.ts';
+
+const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
+const all = [...detectors];
+const bullets = (text: string) => '•'.repeat(text.length);
+const email = 'jane.doe@example.com';
+
+let site: Awaited<ReturnType<typeof startLoginSite>>;
+let server: BrowserServer | undefined;
+let browser: Browser | undefined;
+
+before(async () => {
+	site = await startLoginSite();
+
+	if (!skip) {
+		server = await launchBrowserServer();
+		browser = await connectBrowser(server.wsEndpoint());
+	}
+});
+
+after(async () => {
+	await browser?.close();
+	await server?.close();
+	await site?.close();
+});
+
+test('maskString covers each kind of personal data and keeps the length', () => {
+	const covered = (text: string, counts: Partial<Record<Detector, number>>) =>
+		assert.deepEqual(maskString(text, all), { text: bullets(text), counts }, text);
+
+	assert.deepEqual(maskString(`Mail ${email} now`, all), {
+		text: `Mail ${bullets(email)} now`,
+		counts: { email: 1 },
+	});
+	covered('GB82 WEST 1234 5698 7654 32', { iban: 1 });
+	covered('GB82WEST12345698765432', { iban: 1 });
+	covered('+44 20 7946 0958', { phone: 1 });
+	covered('020 7946 0958', { phone: 1 });
+	covered('4111 1111 1111 1111', { card: 1 });
+	covered('4111-1111-1111-1111', { card: 1 });
+	covered('4111111111111111', { card: 1 });
+});
+
+test('maskString leaves what only looks like personal data', () => {
+	for (const text of [
+		'4111 1111 1111 1112',
+		'4111 1111-1111 1111',
+		'1.234,00 €',
+		'01.12.2026',
+		'Order 123456789',
+		'v2.0.1',
+		'AB12 CDEF GHIJ',
+		'Nothing here',
+	]) {
+		assert.deepEqual(maskString(text, all), { text, counts: {} }, text);
+	}
+});
+
+test('maskString applies only the enabled detectors', () => {
+	assert.deepEqual(maskString(email, ['phone']), { text: email, counts: {} });
+	assert.deepEqual(maskString(`${email} 020 7946 0958`, ['phone']), {
+		text: `${email} ${bullets('020 7946 0958')}`,
+		counts: { phone: 1 },
+	});
+});
+
+test('maskString covers several matches in one text', () => {
+	const { text, counts } = maskString(`${email}, 4111 1111 1111 1111 and ${email}`, all);
+
+	assert.equal(text, `${bullets(email)}, ${bullets('4111 1111 1111 1111')} and ${bullets(email)}`);
+	assert.deepEqual(counts, { card: 1, email: 2 });
+});
+
+const everything: Masking = { ...defaultCaptureSettings().masking, selectors: ['.client-name'] };
+const nothing: Masking = {
+	detectors: { email: false, iban: false, phone: false, card: false },
+	selectors: [],
+};
+
+async function peoplePage(): Promise<Page> {
+	assert.ok(browser);
+
+	const context = await browser.newContext();
+	const page = await context.newPage();
+
+	await page.goto(`${site.url}people`);
+
+	return page;
+}
+
+/** Everything the masking could touch, read the way a person would: texts, values, attributes. */
+const readPage = (page: Page) =>
+	page.evaluate(() => {
+		const texts: string[] = [];
+		const fields: Array<Record<string, string | null>> = [];
+		const visit = (root: Node) => {
+			const walker = (root.ownerDocument ?? (root as Document)).createTreeWalker(
+				root,
+				NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
+			);
+
+			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+				if (node.nodeType === Node.TEXT_NODE) {
+					// A script's own source is not on the page.
+					if (node.parentElement?.localName !== 'script') texts.push((node as Text).data);
+
+					continue;
+				}
+
+				const element = node as HTMLInputElement;
+
+				fields.push({
+					// An empty `style` is what Playwright's own screenshot leaves on fields.
+					...Object.fromEntries(
+						element
+							.getAttributeNames()
+							.filter((name) => name !== 'style' || element.getAttribute('style'))
+							.map((name) => [name, element.getAttribute(name)])
+					),
+					tag: element.localName,
+					value: 'value' in element ? element.value : null,
+				});
+
+				if (element.shadowRoot) visit(element.shadowRoot);
+
+				if (element.localName === 'iframe' && (element as unknown as HTMLIFrameElement).contentDocument) {
+					visit((element as unknown as HTMLIFrameElement).contentDocument as Document);
+				}
+			}
+		};
+
+		visit(document);
+
+		return { texts, fields, record: Symbol.for('flow-photographer.mask') in window };
+	});
+
+const textOf = async (page: Page) => {
+	const { texts, fields } = await readPage(page);
+
+	return [...texts, ...fields.map((field) => field.value ?? '')].join('\n');
+};
+
+test('masking covers text, values, attributes, shadow roots and frames', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const report = await maskPage(page, everything);
+		const text = await textOf(page);
+
+		for (const gone of ['example.com', 'GB82', '+44', '020 7946', '4111 1111 1111 1111', 'Ada Example']) {
+			assert.ok(!text.includes(gone), gone);
+		}
+
+		for (const kept of ['4111 1111 1111 1112', '1.234,00', '01.12.2026', '123456789']) {
+			assert.ok(text.includes(kept), kept);
+		}
+
+		const { fields } = await readPage(page);
+		const contact = fields.find((field) => field['aria-label'] === 'Contact');
+		const search = fields.find((field) => field['aria-label'] === 'Search');
+		const image = fields.find((field) => field.tag === 'img');
+
+		assert.equal(contact?.value, bullets(email));
+		assert.equal(search?.placeholder, bullets(email));
+		assert.equal(image?.alt, bullets(email));
+		assert.equal(image?.title, bullets(email));
+		assert.deepEqual(report.selectors, { '.client-name': 1 });
+		assert.deepEqual(report.invalid, []);
+		assert.ok(report.counts.email >= 5, `${report.counts.email} emails`);
+		assert.ok(report.counts.phone >= 2 && report.counts.iban >= 1 && report.counts.card >= 1);
+		assert.ok(report.areas.length > 0);
+
+		for (const area of report.areas) assert.ok(area.width > 0 && area.height > 0, JSON.stringify(area));
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('areas are in page coordinates, also for text inside a frame', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const report = await maskPage(page, { ...nothing, detectors: everything.detectors });
+		const frame = await page.locator('iframe').boundingBox();
+		const scroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+
+		assert.ok(frame);
+		assert.ok(
+			report.areas.some(
+				(area) =>
+					area.x >= frame.x + scroll.x &&
+					area.y >= frame.y + scroll.y &&
+					area.x + area.width <= frame.x + scroll.x + frame.width &&
+					area.y + area.height <= frame.y + scroll.y + frame.height
+			),
+			JSON.stringify(report.areas)
+		);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('password fields are covered whatever the settings', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const report = await maskPage(page, nothing);
+		const { fields } = await readPage(page);
+		const secret = fields.find((field) => field['aria-label'] === 'Secret');
+
+		assert.equal(secret?.value, bullets('test-secret-1'));
+		assert.equal(report.counts.secret, 1);
+		assert.equal(report.counts.email, 0);
+		assert.ok((await textOf(page)).includes(email));
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('unmask puts the page back exactly', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const before = await readPage(page);
+
+		await maskPage(page, everything);
+		assert.notDeepEqual(await readPage(page), before);
+
+		await unmaskPage(page);
+		assert.deepEqual(await readPage(page), before);
+
+		// Twice in a row, and asking again after unmasking, change nothing.
+		await maskPage(page, everything);
+		await maskPage(page, everything);
+		await unmaskPage(page);
+		await unmaskPage(page);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('a selector that matches nothing or is broken is reported, never thrown', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const masking = { ...nothing, selectors: ['.missing', '.a[', '.client-name'] };
+		const report = await maskPage(page, masking);
+
+		assert.deepEqual(report.selectors, { '.missing': 0, '.client-name': 1 });
+		assert.deepEqual(report.invalid, ['.a[']);
+
+		await unmaskPage(page);
+
+		const { png } = await maskedScreenshot(page, masking);
+
+		assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('a covered picture is hidden and comes back', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const before = await readPage(page);
+		const report = await maskPage(page, { ...nothing, selectors: ['img', 'input[aria-label=Contact]'] });
+		const { fields } = await readPage(page);
+
+		assert.deepEqual(report.selectors, { img: 1, 'input[aria-label=Contact]': 1 });
+		assert.equal(fields.find((field) => field.tag === 'img')?.style, 'visibility: hidden;');
+		// The two covered elements, and the password field that is always covered.
+		assert.equal(report.areas.length, 3);
+
+		await unmaskPage(page);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('the page is restored even when the screenshot fails', { skip }, async (t) => {
+	const page = await peoplePage();
+
+	try {
+		const before = await readPage(page);
+
+		t.mock.method(page, 'screenshot', async () => {
+			throw new Error('no screenshot');
+		});
+
+		await assert.rejects(maskedScreenshot(page, everything), /no screenshot/);
+		assert.deepEqual(await readPage(page), before);
+		assert.equal(before.record, false);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('a screenshot is taken while covered, and the page is back afterwards', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const before = await readPage(page);
+		const { png, report } = await maskedScreenshot(page, everything);
+
+		assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		assert.ok(report.counts.email >= 5);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});

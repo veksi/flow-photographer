@@ -13,7 +13,8 @@ import { createServer } from 'node:http';
  * requests, a pop-up, an alert, a download), `/offers/new` (a form), `/offers/42`, `/redirect-away`
  * (to the same server under another host name), `/account/password` and `/logout-now` (logged in
  * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
- * width-dependent menu), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
+ * width-dependent menu), `/people` (made-up personal data in text, fields, attributes, a shadow root
+ * and a frame, for the masking tests), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
 
@@ -98,6 +99,29 @@ const slowPage = page(
 			heading.textContent = 'Ready';
 			document.body.append(heading);
 		}, 1000);
+	</script>`
+);
+
+/** Made-up personal data in every place the masking looks: text, fields, attributes, a shadow root, a frame. */
+const peoplePage = page(
+	'People',
+	`<h1>People</h1>
+	<p>Email: jane.doe@example.com</p>
+	<p>IBAN: GB82 WEST 1234 5698 7654 32</p>
+	<p>Phone: +44 20 7946 0958</p>
+	<p>Phone: 020 7946 0958</p>
+	<p>Card: 4111 1111 1111 1111</p>
+	<p>Not a card: 4111 1111 1111 1112</p>
+	<p>Price: 1.234,00 € · Date: 01.12.2026 · Order 123456789</p>
+	<p class="client-name">Ada Example</p>
+	<input aria-label="Contact" value="jane.doe@example.com">
+	<input type="password" aria-label="Secret" value="test-secret-1">
+	<input aria-label="Search" placeholder="jane.doe@example.com">
+	<img alt="jane.doe@example.com" title="jane.doe@example.com" width="40" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+	<div id="host"></div>
+	<iframe srcdoc="<p>frame jane.doe@example.com</p>" width="300" height="60"></iframe>
+	<script>
+		document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<p>shadow jane.doe@example.com</p>';
 	</script>`
 );
 
@@ -186,7 +210,8 @@ export function startLoginSite(): Promise<LoginSite> {
 			const language = (request.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim() ?? '';
 
 			html(prefsPage(language));
-		} else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
+		} else if (pathname === '/people') html(peoplePage);
+		else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
 		else if (pathname === '/file.txt') text('text/plain; charset=utf-8', 'Made-up file content.\n');
 		else if (pathname === '/') redirect(loggedIn ? '/app' : '/login');
 		else if (pathname === '/login') html(loginForm);
