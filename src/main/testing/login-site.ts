@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
  * - `/login` shows the form; posting it logs in.
  * - `/app` is the app page (no inputs); without the cookie it goes to `/login`.
  * - `/down` answers 503 with a plain error page, like an environment that is down.
+ * - `/missing` answers 404 with a page.
  *
  * It also has made-up pages for trying the screenshot tools: `/offers` (links, buttons that send
  * requests, a pop-up, an alert, a download), `/offers/new` (a form), `/offers/42`, `/redirect-away`
@@ -238,6 +239,9 @@ export function startLoginSite(): Promise<LoginSite> {
 		} else if (pathname === '/down') {
 			response.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
 			response.end(page('Service unavailable', '<h1>503 Service unavailable</h1>'));
+		} else if (pathname === '/missing') {
+			response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+			response.end(page('Not found', '<h1>Not found</h1>'));
 		} else {
 			response.writeHead(404);
 			response.end();

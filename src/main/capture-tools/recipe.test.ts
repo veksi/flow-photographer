@@ -42,6 +42,16 @@ test('matchesEnd says why a screen was not reached', () => {
 	assert.equal(matchesEnd(expected, { ...seen, heading: 'offers' }, true), 'The heading was "offers", not "offer #".');
 });
 
+test('matchesEnd never accepts an error page, whatever the recipe recorded', () => {
+	const recorded = (status: number) => ({ ...expected, status });
+
+	assert.equal(matchesEnd(recorded(404), { ...seen, status: 404 }, true), 'The page answered 404.');
+	assert.equal(matchesEnd(recorded(503), { ...seen, status: 503 }, true), 'The page answered 503.');
+	assert.equal(matchesEnd(recorded(0), { ...seen, status: 0 }, true), 'The page answered 0.');
+	// Any status below 400 counts as loaded.
+	assert.equal(matchesEnd(expected, { ...seen, status: 304 }, true), null);
+});
+
 test('matchesEnd leaves the heading out when asked', () => {
 	assert.equal(matchesEnd(expected, { ...seen, heading: 'offers' }, false), null);
 	assert.equal(matchesEnd(expected, { ...seen, path: '/offers' }, false), 'Ended on /offers instead of /offers/*.');
@@ -78,6 +88,16 @@ test('isRecipe refuses what a recipe cannot hold', () => {
 	assert.equal(isRecipe({ ...offerRecipe, savedAt: undefined }), false);
 });
 
+test('isRecipe refuses an end on an error page', () => {
+	for (const status of [0, 199, 400, 404, 503]) {
+		assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, status } }), false, String(status));
+	}
+
+	for (const status of [200, 204, 302, 399]) {
+		assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, status } }), true, String(status));
+	}
+});
+
 test('isRecipe checks every step', () => {
 	assert.equal(isRecipe(step({ do: 'teleport', value: '/x' })), false);
 	assert.equal(isRecipe(step({ do: 'click', target: { id: 'x' } })), false);
@@ -95,6 +115,11 @@ test('isRecipe checks every step', () => {
 	assert.equal(isRecipe(step({ do: 'open', value: '//evil.example.com/x' })), false);
 	assert.equal(isRecipe(step({ do: 'open', value: 'https://evil.example.com/x' })), false);
 	assert.equal(isRecipe(step({ do: 'open', value: '/\\evil.example.com' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/\t/evil.example.com/x' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/\n/evil.example.com/x' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/\r/evil.example.com/x' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/offers\u0000' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/offers?page=2' })), true);
 	assert.equal(isRecipe(step({ do: 'open', value: '/offers' })), true);
 });
 

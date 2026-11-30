@@ -76,7 +76,8 @@ export function matchesEnd(
 	compareHeading: boolean
 ): string | null {
 	if (seen.loginPage) return 'Ended on a login page.';
-	if (seen.status !== expected.status) return `The page answered ${seen.status}.`;
+	// An error page is never the screen, whatever the recipe says it ended on.
+	if (seen.status < 200 || seen.status >= 400) return `The page answered ${seen.status}.`;
 	if (seen.path !== expected.path) return `Ended on ${seen.path} instead of ${expected.path}.`;
 	if (compareHeading && seen.heading !== expected.heading) {
 		return `The heading was "${seen.heading}", not "${expected.heading}".`;
@@ -102,9 +103,21 @@ function isTarget(value: unknown): value is Target {
 	return false;
 }
 
-/** A path on the test host: one slash first, no scheme, host or backslash. */
-const isLocalPath = (value: unknown): value is string =>
-	isText(value) && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\');
+/**
+ * A path on the test host: one slash first, no scheme, host, backslash or control character (a tab
+ * or line break inside `//` is dropped by the URL parser and would make it a host), and one that
+ * resolves to the same origin it is given.
+ */
+const isLocalPath = (value: unknown): value is string => {
+	if (!isText(value) || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return false;
+	if ([...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)) return false;
+
+	try {
+		return new URL(value, 'http://test.invalid').origin === 'http://test.invalid';
+	} catch {
+		return false;
+	}
+};
 
 function isStep(value: unknown): value is RecipeStep {
 	if (!isObject(value) || !hasOnly(value, ['do', 'target', 'value', 'ms'])) return false;
@@ -139,7 +152,10 @@ function isEnd(value: unknown): value is EndCheck {
 		isObject(value) &&
 		hasOnly(value, ['path', 'status', 'heading']) &&
 		isText(value['path']) &&
+		// A recipe ends on a page that loaded: never an error page.
 		Number.isInteger(value['status']) &&
+		(value['status'] as number) >= 200 &&
+		(value['status'] as number) < 400 &&
 		isText(value['heading'])
 	);
 }

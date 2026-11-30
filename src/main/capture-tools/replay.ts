@@ -129,10 +129,16 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 	/** The end check, as the result of a replay that stopped here. */
 	const finish = async (): Promise<ReplayResult> => {
 		const loginPage = await onLoginPage(page, options.testAddress);
-		const seen = { ...(await endCheckOf(page, options.guard.status())), loginPage };
-		const reason = matchesEnd(recipe.end, seen, recipe.language === options.language);
 
-		return reason === null ? { ok: true } : { ok: false, reason, loginPage };
+		try {
+			const seen = { ...(await endCheckOf(page, options.guard.status())), loginPage };
+			const reason = matchesEnd(recipe.end, seen, recipe.language === options.language);
+
+			return reason === null ? { ok: true } : { ok: false, reason, loginPage };
+		} catch {
+			// The page changed under the check (a script redirected it): that is the page's doing, not an error.
+			return { ok: false, reason: `Couldn't read the page it ended on.`, loginPage };
+		}
 	};
 
 	// Anything the guard stopped before the replay started is not this replay's.
