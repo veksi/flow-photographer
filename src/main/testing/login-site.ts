@@ -15,7 +15,8 @@ import { createServer } from 'node:http';
  * (to the same server under another host name), `/account/password` and `/logout-now` (logged in
  * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
  * width-dependent menu), `/people` (made-up personal data in text, fields, attributes, a shadow root
- * and a frame, for the masking tests), `/code` (one-time-code fields), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
+ * and a frame, for the masking tests), `/code` (one-time-code fields), `/late` (an email that arrives
+ * from `/late-data` 300 ms after the page loaded), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
 
@@ -142,6 +143,18 @@ const codePage = page(
 	<input aria-label="Name" value="Ada">`
 );
 
+/** A page whose data comes after it has loaded, as from an API. */
+const latePage = page(
+	'Late',
+	`<h1>Late</h1>
+	<p id="contact">Loading</p>
+	<script>
+		fetch('/late-data')
+			.then((response) => response.json())
+			.then((data) => (document.getElementById('contact').textContent = 'Contact: ' + data.email));
+	</script>`
+);
+
 /** A worker that takes over a page and then writes: it shows whether service workers are blocked. */
 const serviceWorker = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
@@ -229,7 +242,10 @@ export function startLoginSite(): Promise<LoginSite> {
 			html(prefsPage(language));
 		} else if (pathname === '/people') html(peoplePage);
 		else if (pathname === '/code') html(codePage);
-		else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
+		else if (pathname === '/late') html(latePage);
+		else if (pathname === '/late-data') {
+			setTimeout(() => text('application/json', JSON.stringify({ email: 'jane.doe@example.com' })), 300);
+		} else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
 		else if (pathname === '/file.txt') text('text/plain; charset=utf-8', 'Made-up file content.\n');
 		else if (pathname === '/') redirect(loggedIn ? '/app' : '/login');
 		else if (pathname === '/login') html(loginForm);

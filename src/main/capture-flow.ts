@@ -1,0 +1,481 @@
+import { randomUUID } from 'node:crypto';
+import { access, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import type { Browser } from 'playwright-core';
+import { screenStoreKey } from '../shared/screen-key.ts';
+import type {
+	BlockedWrite,
+	Flow,
+	MaskReport,
+	Project,
+	Recipe,
+	RecipeBook,
+	RecipeStep,
+	Screen,
+	ScreenAttempt,
+	ScreenOutcome,
+	ScreenRef,
+	TriedStep,
+	Variant,
+} from '../shared/types.ts';
+import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
+import { openFlowContext } from './capture-tools/context.ts';
+import { maskedScreenshot } from './capture-tools/mask.ts';
+import { replayRecipe } from './capture-tools/replay.ts';
+import { capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
+import type { LogLine } from './capture-tools/run-dir.ts';
+import { toolServerEnv } from './capture-tools/server.ts';
+import { captureFile } from './captures.ts';
+import type { CaptureStore } from './captures.ts';
+import { claudeFailure } from './claude.ts';
+import type { RunClaude } from './claude.ts';
+import { firstLine } from './probe.ts';
+import type { RecipeStore } from './recipes.ts';
+import type { RunResult } from './run.ts';
+
+/**
+ * One flow of a run. For the default variant, each wanted screen with a working recipe is replayed
+ * without Claude; one `claude -p` then takes the rest. The other variants replay the recipes of the
+ * screens taken, and only the screens whose replay fails there go to Claude, once per variant.
+ *
+ * The flow has 10 minutes in all, Claude's runs and the replays together. Replays can't be told to
+ * stop, so the time limit and Cancel stop one by closing its browser context.
+ */
+
+export interface FlowJob {
+	project: Project;
+	flow: Flow;
+	/** The wanted screens, in flow order; `place` is 1-based among the flow's live screens. */
+	screens: { screen: Screen; place: number }[];
+	/** The first is the default. */
+	variants: Variant[];
+	usesSession: boolean;
+	signal: AbortSignal;
+}
+
+export interface FlowDeps {
+	browser: Browser;
+	endpoint: string;
+	dataDir: string;
+	sessionPath: string | null;
+	commit: string | null;
+	recipes: RecipeStore;
+	captures: CaptureStore;
+	runClaude: RunClaude;
+	/** The run's own `login.check` wrapper; true when logged in. */
+	checkSession: () => Promise<boolean>;
+	/** For the progress line. */
+	onScreen: (name: string) => void;
+	/** 10 * 60_000. */
+	flowTimeoutMs: number;
+	now: () => string;
+}
+
+export interface FlowOutcome {
+	/** Screens whose default variant was taken (`taken` or `recipe-fixed`). */
+	taken: number;
+	/** Screens that got an attempt and were not taken, `recipe-broke` included. */
+	couldnt: number;
+	/** Of those, the screens whose recipe broke. */
+	recipeBroke: number;
+	images: number;
+	blocked: BlockedWrite[];
+	/** Per selector, one count per screen that got an image: what it matched in all of that screen's images. */
+	selectorHits: Record<string, number[]>;
+	invalid: string[];
+	expired: boolean;
+}
+
+export const expiredReason = 'Your login expired. Log in again, then take the rest.';
+const tooManySteps = 'Took too many steps';
+const reachedWithoutShot = 'Claude said it reached the screen but took no screenshot.';
+const unanswered = "Claude didn't say how this screen went.";
+const stepBudget = 40;
+const progressEveryMs = 2000;
+
+type Wanted = FlowJob['screens'][number];
+
+type Replayed =
+	| { ok: true; png: Buffer; report: MaskReport; blocked: BlockedWrite[] }
+	| { ok: false; reason: string; loginPage: boolean; blocked: BlockedWrite[] };
+
+export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcome> {
+	const { project, flow, usesSession } = job;
+	const [defaultVariant, ...otherVariants] = job.variants;
+
+	if (!defaultVariant) throw new Error('A flow needs at least one variant.');
+
+	// One limit for the whole flow, and Cancel: every replay and every Claude run stops on it.
+	const timeout = AbortSignal.timeout(deps.flowTimeoutMs);
+	const signal = AbortSignal.any([job.signal, timeout]);
+	const timedOut = () => timeout.aborted && !job.signal.aborted;
+	const outcome: FlowOutcome = {
+		taken: 0,
+		couldnt: 0,
+		recipeBroke: 0,
+		images: 0,
+		blocked: [],
+		selectorHits: {},
+		invalid: [],
+		expired: false,
+	};
+	/** Per screen id, what each selector matched in its images. */
+	const hits = new Map<string, Record<string, number>>();
+	const refOf = (screen: Screen): ScreenRef => ({ flowId: flow.id, screenId: screen.id });
+
+	function addBlocked(blocked: BlockedWrite[]) {
+		for (const write of blocked) {
+			const same = outcome.blocked.find((seen) => seen.method === write.method && seen.path === write.path);
+
+			if (same) same.count += write.count;
+			else outcome.blocked.push({ ...write });
+		}
+	}
+
+	async function saveImage(wanted: Wanted, variant: Variant, png: Buffer, masked: MaskReport, takenAt: string) {
+		const { screen, place } = wanted;
+
+		await deps.captures.saveImage(project.id, refOf(screen), variant.name, png, {
+			file: captureFile(project.screenshotFolder, flow.id, place, screen.id, variant.name),
+			folder: project.screenshotFolder,
+			takenAt,
+			commit: deps.commit,
+			masked,
+		});
+		outcome.images += 1;
+
+		const counts = hits.get(screen.id) ?? {};
+
+		for (const [selector, count] of Object.entries(masked.selectors))
+			counts[selector] = (counts[selector] ?? 0) + count;
+		hits.set(screen.id, counts);
+		for (const selector of masked.invalid) if (!outcome.invalid.includes(selector)) outcome.invalid.push(selector);
+	}
+
+	async function record(
+		screen: Screen,
+		result: ScreenOutcome,
+		reason: string | null,
+		tried: TriedStep[],
+		blocked: boolean
+	) {
+		const attempt: ScreenAttempt = { at: deps.now(), outcome: result, reason, tried, blockedWrites: blocked };
+
+		await deps.captures.recordAttempt(project.id, refOf(screen), attempt);
+		if (result === 'taken' || result === 'recipe-fixed') outcome.taken += 1;
+		else outcome.couldnt += 1;
+		if (result === 'recipe-broke') outcome.recipeBroke += 1;
+	}
+
+	/** True when the saved session is gone; a check that fails says nothing about it. */
+	async function sessionGone(): Promise<boolean> {
+		return !(await deps.checkSession().catch(() => true));
+	}
+
+	/** Plays a recipe in a fresh context of the variant and, when it reaches the screen, takes the shot. */
+	async function replay(variant: Variant, recipe: Recipe): Promise<Replayed> {
+		const { context, page, guard } = await openFlowContext(deps.browser, {
+			variant,
+			storageStatePath: usesSession ? deps.sessionPath : null,
+			guard: {
+				base: project.testAddress,
+				allowFormSubmit: project.allowFormSubmit,
+				allowedWritePaths: project.allowedWritePaths,
+			},
+		});
+		// A replay has no way to be told to stop; a closed page ends it at its next step.
+		const stop = () => void context.close().catch(() => undefined);
+
+		signal.addEventListener('abort', stop, { once: true });
+		if (signal.aborted) stop();
+
+		try {
+			const result = await replayRecipe(page, recipe, {
+				testAddress: project.testAddress,
+				language: variant.language,
+				guard,
+				allowFormSubmit: project.allowFormSubmit,
+			});
+
+			if (!result.ok) return { ...result, blocked: guard.blockedWrites() };
+
+			// The replay settled the page after its last step, so late data is on it.
+			try {
+				const shot = await maskedScreenshot(page, project.masking);
+
+				return { ok: true, ...shot, blocked: guard.blockedWrites() };
+			} catch {
+				return { ok: false, reason: "Couldn't take the screenshot.", loginPage: false, blocked: guard.blockedWrites() };
+			}
+		} finally {
+			signal.removeEventListener('abort', stop);
+			addBlocked(guard.blockedWrites());
+			await context.close().catch(() => undefined);
+		}
+	}
+
+	/**
+	 * Replays each screen's recipe in the variant. Returns the screens taken and the ones left over,
+	 * with the recipe that failed for each (null when there was none). Stops early on an expiry or
+	 * when the flow is stopped.
+	 */
+	async function replayAll(variant: Variant, screens: Wanted[], recipeOf: (screen: Screen) => Recipe | null) {
+		const left: { wanted: Wanted; failed: Recipe | null; blocked: boolean }[] = [];
+		const taken: Wanted[] = [];
+		/** Leaves this screen and the rest untried; a recipe already broken stays so. */
+		const stopAt = (index: number) =>
+			left.push(
+				...screens.slice(index).map((rest, at) => {
+					const recipe = at === 0 ? null : recipeOf(rest.screen);
+
+					return { wanted: rest, failed: recipe?.broken ? recipe : null, blocked: false };
+				})
+			);
+
+		for (const [index, wanted] of screens.entries()) {
+			const recipe = recipeOf(wanted.screen);
+
+			if (!recipe || recipe.broken !== null) {
+				left.push({ wanted, failed: recipe, blocked: false });
+				continue;
+			}
+			if (signal.aborted) {
+				stopAt(index);
+				break;
+			}
+
+			deps.onScreen(wanted.screen.name);
+
+			const at = deps.now();
+			const result = await replay(variant, recipe);
+
+			if (result.ok) {
+				await saveImage(wanted, variant, result.png, result.report, at);
+				taken.push(wanted);
+				if (variant === defaultVariant) await record(wanted.screen, 'taken', null, [], result.blocked.length > 0);
+				continue;
+			}
+
+			// Stopped from outside: the recipe is not to blame.
+			if (signal.aborted) {
+				stopAt(index);
+				break;
+			}
+			if (result.loginPage && usesSession && (await sessionGone())) {
+				outcome.expired = true;
+				stopAt(index);
+				break;
+			}
+
+			const kept = keptAs(wanted.screen, variant);
+
+			// A recipe shared by all variants that fails in another one is still good for the default.
+			if (kept !== undefined) await deps.recipes.markBroken(project.id, refOf(wanted.screen), kept, result.reason);
+			left.push({ wanted, failed: { ...recipe, broken: result.reason }, blocked: result.blocked.length > 0 });
+		}
+
+		return { taken, left };
+	}
+
+	let book: RecipeBook = await deps.recipes.get(project.id);
+	const recipesOf = (screen: Screen) => book.screens[screenStoreKey(flow.id, screen.id)];
+	/**
+	 * What the recipe a variant replays is kept under: null for the shared one in the default variant,
+	 * the variant's name for its own, undefined for the shared one replayed in another variant.
+	 */
+	const keptAs = (screen: Screen, variant: Variant): string | null | undefined =>
+		variant === defaultVariant ? null : recipesOf(screen)?.byVariant[variant.name] ? variant.name : undefined;
+
+	// 1. The default variant, by replay.
+	const first = await replayAll(defaultVariant, job.screens, (screen) => recipesOf(screen)?.recipe ?? null);
+	const taken = [...first.taken];
+
+	// 2. The default variant, by Claude.
+	if (first.left.length) {
+		const run = outcome.expired || signal.aborted ? null : await claudeRun(defaultVariant, first.left);
+
+		for (const { wanted, failed, blocked } of first.left) {
+			const { screen } = wanted;
+			const captured = run?.captured.get(screen.id);
+			const broke = failed !== null;
+
+			if (captured) {
+				await record(screen, broke ? 'recipe-fixed' : 'taken', null, captured.tried, blocked || captured.blocked);
+				taken.push(wanted);
+				continue;
+			}
+
+			const reason = notTakenReason(run?.answers.get(screen.id) ?? null, run?.failure ?? null);
+
+			// Cancel leaves the screens not reached as they were.
+			if (reason === null) continue;
+
+			await record(screen, broke ? 'recipe-broke' : 'couldnt', reason, run?.leftTried ?? [], blocked || !!run?.blocked);
+		}
+	}
+
+	// 3. The other variants of the screens taken. A failure here never changes a screen's attempt.
+	const inOrder = job.screens.filter((wanted) => taken.includes(wanted));
+
+	for (const variant of otherVariants) {
+		if (outcome.expired || signal.aborted || !inOrder.length) break;
+
+		book = await deps.recipes.get(project.id);
+
+		const { left } = await replayAll(variant, inOrder, (screen) => {
+			const recipes = recipesOf(screen);
+
+			return recipes?.byVariant[variant.name] ?? recipes?.recipe ?? null;
+		});
+
+		if (left.length && !outcome.expired && !signal.aborted) await claudeRun(variant, left);
+	}
+
+	for (const selector of new Set([...hits.values()].flatMap((counts) => Object.keys(counts)))) {
+		outcome.selectorHits[selector] = job.screens
+			.filter(({ screen }) => hits.has(screen.id))
+			.map(({ screen }) => hits.get(screen.id)?.[selector] ?? 0);
+	}
+
+	return outcome;
+
+	/** Why a screen Claude did not capture wasn't taken; null when the flow was cancelled. */
+	function notTakenReason(
+		answer: { outcome: 'reached' | 'couldnt'; reason: string } | null,
+		failure: string | null
+	): string | null {
+		if (outcome.expired) return expiredReason;
+		if (timedOut()) return tooManySteps;
+		if (job.signal.aborted) return null;
+		if (failure !== null) return failure;
+		if (!answer) return unanswered;
+
+		return answer.outcome === 'reached' ? reachedWithoutShot : answer.reason;
+	}
+
+	/**
+	 * One `claude -p` for the screens left in a variant. What it captured is saved, also when the run
+	 * failed or was stopped. Its recipes are kept for every variant (the default) or for this one.
+	 */
+	async function claudeRun(variant: Variant, left: { wanted: Wanted; failed: Recipe | null }[]) {
+		const runDir = path.join(deps.dataDir, 'runs', randomUUID());
+		const screens = left.map(({ wanted }) => wanted);
+		let ticker: ReturnType<typeof setInterval> | undefined;
+
+		if (!project.appRepo) throw new Error('The project has no app repo.');
+
+		const cwd = project.appRepo;
+
+		try {
+			await writeRunSettings(runDir, {
+				flow: { id: flow.id, name: flow.name, start: flow.start, usesSession },
+				screens: screens.map(({ screen }) => ({ id: screen.id, name: screen.name, kind: screen.kind })),
+				variant,
+				masking: project.masking,
+				allowFormSubmit: project.allowFormSubmit,
+				allowedWritePaths: project.allowedWritePaths,
+				stepBudget,
+			});
+
+			const mcpConfig = await writeMcpConfig(runDir, {
+				[toolServerEnv.endpoint]: deps.endpoint,
+				[toolServerEnv.runDir]: runDir,
+				[toolServerEnv.base]: project.testAddress,
+				[toolServerEnv.session]: usesSession ? (deps.sessionPath ?? '') : '',
+			});
+			const hints = Object.fromEntries(
+				left.flatMap(({ wanted, failed }): [string, RecipeStep[]][] =>
+					failed ? [[wanted.screen.id, failed.steps]] : []
+				)
+			);
+			const prompt = capturePrompt({
+				base: project.testAddress,
+				flow,
+				screens: screens.map(({ screen }) => screen),
+				hints,
+				variant,
+				allowFormSubmit: project.allowFormSubmit,
+				stepBudget,
+			});
+
+			const progress = async () => {
+				for (const [index, { screen }] of screens.entries()) {
+					if (!(await exists(capturedPng(runDir, index)))) return deps.onScreen(screen.name);
+				}
+			};
+
+			void progress();
+			ticker = setInterval(() => void progress(), progressEveryMs);
+
+			const result = await deps
+				.runClaude(captureArgs({ prompt, mcpConfig, dataDir: deps.dataDir }), {
+					cwd,
+					signal,
+				})
+				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
+
+			// Screenshots already taken are kept, whatever happened to the run.
+			const output = await readRunOutput(runDir);
+
+			if (output.expired) outcome.expired = true;
+			addBlocked(output.blocked);
+
+			const parsed = result.ok ? parseCaptureResult(result.stdout) : null;
+			const answers = new Map<string, { outcome: 'reached' | 'couldnt'; reason: string }>();
+
+			if (parsed?.ok) {
+				// Only the screens asked for, and each one's first answer.
+				for (const answer of parsed.screens) {
+					if (screens.some(({ screen }) => screen.id === answer.id) && !answers.has(answer.id)) {
+						answers.set(answer.id, answer);
+					}
+				}
+			}
+
+			const captured = new Map<string, { tried: TriedStep[]; blocked: boolean }>();
+			const order = [...output.captured].sort((a, b) => a.at.localeCompare(b.at));
+
+			for (const [index, shot] of order.entries()) {
+				const wanted = screens[shot.index];
+
+				if (!wanted) continue;
+
+				await saveImage(wanted, variant, await readFile(capturedPng(runDir, shot.index)), shot.report, shot.at);
+				await deps.recipes.save(
+					project.id,
+					refOf(wanted.screen),
+					variant === defaultVariant ? null : variant.name,
+					shot.recipe
+				);
+				captured.set(wanted.screen.id, {
+					tried: triedAfter(output.log, order[index - 1]?.screenId ?? null),
+					blocked: output.blocked.length > 0,
+				});
+			}
+
+			return {
+				captured,
+				answers,
+				failure: parsed?.ok ? null : parsed ? parsed.message : claudeFailure(result, 'reach the screens'),
+				leftTried: triedAfter(output.log, order.at(-1)?.screenId ?? null),
+				blocked: output.blocked.length > 0,
+			};
+		} finally {
+			clearInterval(ticker);
+			await rm(runDir, { recursive: true, force: true });
+		}
+	}
+}
+
+/** The tool calls made after the screen captured before (null: from the start), as the record keeps them. */
+function triedAfter(log: LogLine[], previous: string | null): TriedStep[] {
+	return log
+		.filter((line) => line.afterCapture === previous)
+		.map(({ tool, detail, refused }) => ({ tool, detail, refused }));
+}
+
+const exists = (file: string) =>
+	access(file).then(
+		() => true,
+		() => false
+	);

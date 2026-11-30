@@ -52,9 +52,11 @@ export function fakeClaude(script: FakeScript): RunClaude & { calls: { args: str
 			return { ok: false, code: 1, stderr: firstLine(error), stdout: '' };
 		}
 
-		const aborted = new Promise<'aborted'>((done) =>
-			signal.addEventListener('abort', () => done('aborted'), { once: true })
-		);
+		// The signal may have fired while the server was starting.
+		const aborted = new Promise<'aborted'>((done) => {
+			if (signal.aborted) done('aborted');
+			else signal.addEventListener('abort', () => done('aborted'), { once: true });
+		});
 
 		try {
 			const prompt = args[1] ?? '';
