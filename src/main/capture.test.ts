@@ -21,7 +21,7 @@ import { isBrowserInstalled } from './browser.ts';
 import { createCaptureManager, doneMessage } from './capture.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
-import { createCaptureStore } from './captures.ts';
+import { captureFile, createCaptureStore } from './captures.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
@@ -558,6 +558,55 @@ test('a flow that throws is a failed flow; the run goes on', async (t) => {
 	assert.equal(attempt?.reason, 'Something went wrong with this flow: Page crashed at …');
 	assert.equal(s.stats.serverClosed, 1);
 	assert.equal(s.stats.browserClosed, 1);
+});
+
+test('a flow that throws keeps the screens it took, and only the rest are marked', async (t) => {
+	const png = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAADklEQVR4nGNoAAMGFAoAXpUJAdY1eq0AAAAASUVORK5CYII=',
+		'base64'
+	);
+	const s = await setup(t, [flowOf('a', [screenOf('x'), screenOf('y')])], {
+		handlers: {
+			a: async (job, deps) => {
+				const ref = { flowId: 'a', screenId: 'x' };
+
+				await deps.captures.saveImage(job.project.id, ref, 'default', png, {
+					file: captureFile(job.project.screenshotFolder, 'a', 1, 'x', 'default'),
+					folder: job.project.screenshotFolder,
+					takenAt: '2026-11-30T12:00:00.000Z',
+					commit: null,
+					masked: {
+						counts: { email: 0, iban: 0, phone: 0, card: 0, secret: 0 },
+						selectors: {},
+						invalid: [],
+						areas: [],
+					},
+				});
+				await deps.captures.recordAttempt(job.project.id, ref, {
+					at: '2026-11-30T12:00:00.000Z',
+					outcome: 'taken',
+					reason: null,
+					tried: [],
+					blockedWrites: false,
+				});
+
+				// As when the session file is gone and the next context can't open.
+				throw new Error("ENOENT: no such file or directory, open 'state.json'");
+			},
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	const screens = (await s.captures.get(s.projectId)).screens;
+
+	assert.equal(screens[screenStoreKey('a', 'x')]?.last?.outcome, 'taken');
+	assert.equal(screens[screenStoreKey('a', 'y')]?.last?.outcome, 'couldnt');
+	assert.equal(last(s)?.message, "1 screen taken, 1 couldn't be reached.");
+	assert.deepEqual(
+		{ taken: last(s)?.summary?.taken, couldnt: last(s)?.summary?.couldnt, images: last(s)?.summary?.images },
+		{ taken: 1, couldnt: 1, images: 1 }
+	);
 });
 
 test('the browser always closes, and the failure never shows the way into it', async (t) => {

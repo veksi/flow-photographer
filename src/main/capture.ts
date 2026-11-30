@@ -8,6 +8,7 @@ import type {
 	Project,
 	RunSummary,
 	Screen,
+	ScreenOutcome,
 	SessionStatus,
 	Variant,
 	Variants,
@@ -162,9 +163,11 @@ export function createCaptureManager({
 			}
 		}
 
-		/** The flow's wanted screens got no attempt from `takeFlow`, so each gets this one. */
-		async function skip(job: Job, reason: string) {
-			for (const { screen } of job.screens) {
+		/** The flow's wanted screens that got no attempt from `takeFlow` (none in `done`) each get this one. */
+		async function skip(job: Job, reason: string, done: ReadonlyMap<string, ScreenOutcome> = new Map()) {
+			const left = job.screens.filter(({ screen }) => !done.has(screen.id));
+
+			for (const { screen } of left) {
 				await captures
 					.recordAttempt(
 						projectId,
@@ -179,7 +182,7 @@ export function createCaptureManager({
 					)
 					.catch(() => undefined);
 			}
-			total.couldnt += job.screens.length;
+			total.couldnt += left.length;
 		}
 
 		for (const [index, job] of jobs.entries()) {
@@ -197,6 +200,24 @@ export function createCaptureManager({
 
 			progress(`Taking '${job.flow.name}'…`);
 
+			// What the flow has recorded so far: a flow that throws keeps it.
+			const done = new Map<string, ScreenOutcome>();
+			let images = 0;
+			const flowCaptures: CaptureStore = {
+				...captures,
+				saveImage: async (...args) => {
+					const saved = await captures.saveImage(...args);
+
+					images += 1;
+
+					return saved;
+				},
+				recordAttempt: async (id, ref, attempt) => {
+					await captures.recordAttempt(id, ref, attempt);
+					done.set(ref.screenId, attempt.outcome);
+				},
+			};
+
 			try {
 				const outcome = await take(
 					{ ...job, variants, usesSession, signal },
@@ -207,7 +228,7 @@ export function createCaptureManager({
 						sessionPath: usesSession ? projects.sessionPath(project.id) : null,
 						commit,
 						recipes,
-						captures,
+						captures: flowCaptures,
 						runClaude,
 						// A check that can't tell says nothing about the login.
 						checkSession: async () => {
@@ -224,9 +245,10 @@ export function createCaptureManager({
 				add(outcome);
 				if (outcome.expired) total.loginExpired = true;
 			} catch (error) {
-				// Cancel leaves the screens as they were; any other throw fails this flow only.
+				// Cancel leaves the screens as they were; any other throw fails the rest of this flow only.
 				if (signal.aborted) break;
-				await skip(job, `Something went wrong with this flow: ${firstLine(plain(error))}`);
+				add(partialOutcome(done, images));
+				await skip(job, `Something went wrong with this flow: ${firstLine(plain(error))}`, done);
 			}
 		}
 
@@ -350,6 +372,24 @@ export function createCaptureManager({
 		runningProjectId() {
 			return running?.projectId ?? null;
 		},
+	};
+}
+
+/** What a flow that threw had done: its recorded attempts and saved images. */
+function partialOutcome(done: ReadonlyMap<string, ScreenOutcome>, images: number): FlowOutcome {
+	const outcomes = [...done.values()];
+	const taken = outcomes.filter((outcome) => outcome === 'taken' || outcome === 'recipe-fixed').length;
+
+	return {
+		taken,
+		couldnt: outcomes.length - taken,
+		recipeBroke: outcomes.filter((outcome) => outcome === 'recipe-broke').length,
+		images,
+		missedImages: [],
+		blocked: [],
+		selectorHits: {},
+		invalid: [],
+		expired: false,
 	};
 }
 
