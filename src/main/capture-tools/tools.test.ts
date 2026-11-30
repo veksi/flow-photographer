@@ -513,6 +513,46 @@ test("a second capture's recipe starts at the flow's start too", { skip }, async
 	assert.ok(afterCaptures.includes('capture:null'));
 });
 
+test('back keeps only what Claude typed, never the query or hash the app put in the address', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+	const goToOffer42 = async () => ok(tools, 'click', { ref: await refOf(tools, 'link', 'Offer 42') });
+	/** The app rewrites its own address, as a login callback or a search would. */
+	const rewrite = (address: string) => sessionPage().evaluate((url) => history.replaceState(null, '', url), address);
+
+	// Claude typed this address itself, so going back to it keeps it whole.
+	await ok(tools, 'open', { path: '/offers?who=x' });
+	await goToOffer42();
+	await ok(tools, 'back');
+
+	await rewrite('/offers?token=abc123#access_token=secret456');
+	await goToOffer42();
+	await ok(tools, 'back');
+
+	await rewrite('/offers?token=abc123#/list?code=789');
+	await goToOffer42();
+	await ok(tools, 'back');
+	assert.match(sessionPage().url(), /token=abc123#\/list\?code=789$/);
+	await ok(tools, 'capture', { screenId: 'offer-42' });
+
+	const [captured] = (await readRunOutput(runDir)).captured;
+
+	assert.deepEqual(
+		captured?.recipe.steps.filter((step) => step.do === 'open'),
+		[
+			{ do: 'open', value: '/offers?who=x' },
+			{ do: 'open', value: '/offers?who=x' },
+			{ do: 'open', value: '/offers' },
+			{ do: 'open', value: '/offers#/list' },
+		]
+	);
+
+	const saved = JSON.stringify(captured);
+
+	for (const secret of ['token', 'abc123', 'access_token', 'secret456', 'code', '789']) {
+		assert.ok(!saved.includes(secret), `${secret} is not in the recipe`);
+	}
+});
+
 test('capture refuses unknown screens, error pages and login pages', { skip }, async (t) => {
 	const { tools, runDir } = await session(t);
 
@@ -666,6 +706,45 @@ test('the default session check opens its own connection to the browser', { skip
 	// The check's own connection closed without touching the tools' browser.
 	assert.ok(browser?.isConnected());
 	assert.equal(page.isClosed(), false);
+});
+
+test(
+	'an open redirected to the login page is a possible expiry, and the session check decides',
+	{ skip },
+	async (t) => {
+		const own = await ownSite(t);
+
+		// The session ended on the server before the run: the flow's first open is sent to the login page.
+		await fetch(`${own.url}logout-now`, { headers: { cookie: 'sid=test' }, redirect: 'manual' });
+
+		let checks = 0;
+		const { tools, runDir } = await session(t, sessionFlow, {
+			checkSession: async () => {
+				checks++;
+
+				return false;
+			},
+			site: own,
+		});
+
+		assert.equal(await refused(tools, 'open', { path: '/app' }), expirySentence);
+		assert.equal(checks, 1);
+		assert.equal((await readRunOutput(runDir)).expired, true);
+		assert.equal(await refused(tools, 'look'), expirySentence);
+	}
+);
+
+test('an open of the login page itself is not an expiry', { skip }, async (t) => {
+	let checks = 0;
+	const { tools, runDir } = await session(t, sessionFlow, {
+		checkSession: async () => (checks++, false),
+		site: await ownSite(t),
+	});
+
+	await ok(tools, 'open', { path: '/app' });
+	await ok(tools, 'open', { path: '/login' });
+	assert.equal(checks, 0);
+	assert.equal((await readRunOutput(runDir)).expired, false);
 });
 
 test('a login page with a good session is only a failed step', { skip }, async (t) => {

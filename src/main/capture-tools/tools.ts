@@ -478,10 +478,18 @@ export function createToolSession(options: {
 
 			if (!isHttp(page.url())) return refused('That went back to an empty page. Call open() with a path.', '');
 
-			// Not a step kind of its own: recorded as opening the page it went back to.
-			const url = new URL(page.url());
-			const full = `${url.pathname}${url.search}${url.hash}`;
-			const path = isLocalPath(full) ? full : url.pathname;
+			// Not a step kind of its own: recorded as opening the page it went back to. The address came
+			// from the app, and its query or hash may hold a token or a code Claude never saw, so only text
+			// Claude typed itself (an earlier open of this very address) is kept whole; otherwise the path.
+			const landed = page.url();
+			const typed = steps.findLast(
+				(step) => step.do === 'open' && new URL(step.value ?? '', origin).href === landed
+			)?.value;
+			const path = typed ?? pathOf(landed);
+
+			if (!isLocalPath(path)) {
+				return refused("That page's address can't be kept in a recipe. Call open() with a path.", '');
+			}
 
 			return {
 				text: `Went back to ${where(page, guard)}.`,
