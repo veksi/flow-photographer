@@ -106,7 +106,9 @@ export function makeIsSecret(): (field: Element) => boolean {
 
 			for (const input of inputs) {
 				const numeric = input.inputMode === 'numeric' || input.type === 'number';
-				const marked = input.autocomplete.split(/\s+/).some((token) => secretTokens.includes(token));
+				// From the attribute: the element's `autocomplete` is empty when the tokens aren't a valid list.
+				const tokens = (input.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
+				const marked = tokens.some((token) => secretTokens.includes(token));
 				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
 
 				if (marked || short) found.add(input);

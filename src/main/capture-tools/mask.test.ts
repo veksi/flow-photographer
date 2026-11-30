@@ -397,6 +397,7 @@ test('a revealed password is covered like any password, whatever the settings', 
 			document.body.innerHTML =
 				'<input aria-label="Revealed" type="text" autocomplete="current-password" value="hunter2hunter2">' +
 				'<input aria-label="New" type="text" autocomplete="section-a new-password" value="hunter3hunter3">' +
+				'<input aria-label="Cased" type="text" autocomplete="Username Current-Password" value="hunter4hunter4">' +
 				'<input aria-label="Name" type="text" autocomplete="name" value="Ada">';
 		});
 
@@ -407,8 +408,9 @@ test('a revealed password is covered like any password, whatever the settings', 
 
 		assert.equal(field('Revealed')?.value, bullets('hunter2hunter2'));
 		assert.equal(field('New')?.value, bullets('hunter3hunter3'));
+		assert.equal(field('Cased')?.value, bullets('hunter4hunter4'));
 		assert.equal(field('Name')?.value, 'Ada');
-		assert.equal(report.counts.secret, 2);
+		assert.equal(report.counts.secret, 3);
 
 		await unmaskPage(page);
 		assert.deepEqual(await readPage(page), before);

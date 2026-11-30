@@ -173,6 +173,9 @@ test('split one-digit boxes count as a one-time-code field', { skip }, async () 
 		assert.equal((await page.evaluate(probeLoginFields)).hasOneTimeCodeField, true);
 		await page.setContent('<form><input type="text" maxlength="1"><input type="text"></form>');
 		assert.equal((await page.evaluate(probeLoginFields)).hasOneTimeCodeField, false);
+		// Autocomplete tokens are read from the attribute, whatever their case, also when they are not a valid list.
+		await page.setContent('<form><input type="text" autocomplete="One-Time-Code Off"><input type="text"></form>');
+		assert.equal((await page.evaluate(probeLoginFields)).hasOneTimeCodeField, true);
 	} finally {
 		await browser.close();
 	}

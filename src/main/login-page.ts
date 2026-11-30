@@ -93,7 +93,8 @@ export function probeLoginFields(): { hasPasswordField: boolean; hasOneTimeCodeF
 	const inputs = [...document.querySelectorAll('input')].filter(visible);
 	const textLike = inputs.filter((input) => ['text', 'email', 'tel', 'number', 'password', ''].includes(input.type));
 	const looksLikeCode = (input: HTMLInputElement) => {
-		if (input.autocomplete === 'one-time-code') return true;
+		// From the attribute: the element's `autocomplete` is empty when the tokens aren't a valid list.
+		if ((input.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code')) return true;
 
 		const numeric = input.inputMode === 'numeric' || input.type === 'number';
 		const length = input.maxLength;

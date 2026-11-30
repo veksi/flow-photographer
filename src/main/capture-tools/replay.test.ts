@@ -284,9 +284,10 @@ test('replay never throws for what a page does', async () => {
 });
 
 test('replay never types into a secret field that is not on a login page', { skip }, async (t) => {
-	// A revealed password: a text box that the browser still fills in as a password.
+	// A revealed password: a text box that the browser still fills in as a password. Its tokens are cased, and not a
+	// valid list, so the element's own `autocomplete` reads as empty: only the attribute says what it is.
 	const html = `<!doctype html><title>Reveal</title><h1>Reveal</h1>
-		<input type="text" autocomplete="current-password" aria-label="Password">`;
+		<input type="text" autocomplete="Username Current-Password" aria-label="Password">`;
 	const prepare = (page: Page) =>
 		page.route('**/reveal', (route) => route.fulfill({ contentType: 'text/html', body: html }));
 	const recipe: Recipe = {
