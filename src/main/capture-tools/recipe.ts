@@ -108,7 +108,7 @@ function isTarget(value: unknown): value is Target {
  * or line break inside `//` is dropped by the URL parser and would make it a host), and one that
  * resolves to the same origin it is given.
  */
-const isLocalPath = (value: unknown): value is string => {
+export const isLocalPath = (value: unknown): value is string => {
 	if (!isText(value) || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return false;
 	if ([...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)) return false;
 

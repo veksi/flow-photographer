@@ -385,6 +385,9 @@ export async function locate(page: Page, item: OutlineItem): Promise<{ locator: 
 
 export type Action = 'click' | 'fill' | 'choose' | 'enter';
 
+export const filePickerRefusal = 'File pickers are never opened.';
+export const secretFieldRefusal = 'That is a password or one-time-code field. The app never types into those.';
+
 /**
  * Runs inside the page (its source is sent there, with `makeIsSecret`), so it must not use
  * anything outside its own body. Looks at the element an action is about; with none given, at the
@@ -467,7 +470,7 @@ export async function actionRefusal(
 		: await page.evaluate(inspector);
 
 	if (action === 'fill' && facts.secret) {
-		return 'That is a password or one-time-code field. The app never types into those.';
+		return secretFieldRefusal;
 	}
 
 	if (action === 'click' || action === 'enter') {
@@ -484,7 +487,7 @@ export async function actionRefusal(
 		return 'Submitting forms is off for this project. The designer can turn on "Claude may submit forms" per project.';
 	}
 
-	if (action === 'click' && facts.file) return 'File pickers are never opened.';
+	if (action === 'click' && facts.file) return filePickerRefusal;
 
 	return null;
 }
