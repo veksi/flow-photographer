@@ -165,6 +165,44 @@ test('clearSession deletes the file', async () => {
 	await store.clearSession(shop.id);
 });
 
+test('while a run uses the session, Log out and an address change are refused and the session stays', async () => {
+	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));
+	const dataDir = path.join(root, 'data');
+	let running: string | null = null;
+	const store = createProjectStore({
+		dataDir,
+		picturesDir: path.join(root, 'Pictures'),
+		detect: async () => [],
+		sessionInUse: (id) => id === running,
+	});
+
+	await mkdir(dataDir);
+
+	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	await store.writeSession(shop.id, { cookies: [], origins: [] }, 'https://example.com');
+	running = shop.id;
+
+	await assert.rejects(store.logout(shop.id), {
+		message: 'Screenshots are being taken with this login. Wait for them or cancel them, then log out.',
+	});
+	assert.deepEqual(await store.save({ id: shop.id, name: 'Shop', testAddress: 'https://example.org' }), {
+		ok: false,
+		errors: {
+			testAddress: 'Screenshots are being taken at this address. Wait for them or cancel them, then change it.',
+		},
+	});
+	// Other changes still save, and the session file is still there.
+	assert.equal(
+		saved(await store.save({ id: shop.id, name: 'Shop 2', testAddress: 'https://example.com' })).name,
+		'Shop 2'
+	);
+	await stat(store.sessionPath(shop.id));
+
+	running = null;
+	assert.equal((await store.logout(shop.id)).session, null);
+});
+
 test('remove deletes the project and its session file', async () => {
 	const { store } = await setup();
 	const shop = saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));

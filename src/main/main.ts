@@ -112,7 +112,12 @@ async function waitUntil(done: () => boolean, limitMs = 15_000) {
  */
 function registerProjectHandlers() {
 	const dataDir = app.getPath('userData');
-	const store = createProjectStore({ dataDir, picturesDir: app.getPath('pictures') });
+	const store = createProjectStore({
+		dataDir,
+		picturesDir: app.getPath('pictures'),
+		// The capture manager is made below; this is only asked once the window calls.
+		sessionInUse: (id) => capture.runningProjectId() === id,
+	});
 	const login = createLoginManager({ store, emit: (event) => sendToWindows(channels.onLoginState, event) });
 	const flows = createFlowStore({ dataDir });
 	const recipes = createRecipeStore({ dataDir });
@@ -169,7 +174,7 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.startLogin, (_event, id) => login.start(projectId(id)));
 	ipcMain.handle(channels.confirmLogin, () => login.confirm());
 	ipcMain.handle(channels.cancelLogin, () => login.cancel());
-	ipcMain.handle(channels.logout, (_event, id) => store.clearSession(projectId(id)));
+	ipcMain.handle(channels.logout, (_event, id) => store.logout(projectId(id)));
 	ipcMain.handle(channels.checkSession, (_event, id) => login.check(projectId(id)));
 	ipcMain.handle(channels.getFlows, (_event, id) => flows.get(projectId(id)));
 	ipcMain.handle(channels.saveFlows, (_event, id, edits) => flows.saveEdits(projectId(id), flowEdits(edits)));

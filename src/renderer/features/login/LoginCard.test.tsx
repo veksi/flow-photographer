@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi, type Mock } from 'vitest';
 import type { SessionStatus } from '../../../shared/types.ts';
 import { keys, useProjects } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
@@ -205,6 +205,22 @@ describe('LoginCard', () => {
 
 		expect(await screen.findAllByText('Logged in')).toHaveLength(2);
 		expect(bridge.checkSession).toHaveBeenCalledTimes(2);
+	});
+
+	test('a Log out refused while screenshots are being taken says why and stays logged in', async () => {
+		const bridge = bridgeWith({ state: 'logged-in' });
+		const message = 'Screenshots are being taken with this login. Wait for them or cancel them, then log out.';
+
+		(bridge.logout as Mock).mockRejectedValue(
+			new Error(`Error invoking remote method 'login:logout': Error: ${message}`)
+		);
+
+		const { user } = renderWithApp(<LoginCard project={project} />, { bridge });
+
+		await user.click(await screen.findByRole('button', { name: 'Log out' }));
+
+		expect(await screen.findByText(message)).toBeInTheDocument();
+		expect(screen.getAllByText('Logged in')).toHaveLength(2);
 	});
 
 	test('Log out logs out, then shows not logged in and reloads the projects', async () => {

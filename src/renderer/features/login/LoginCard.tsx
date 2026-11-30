@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import type { LoginStatus } from '../../lib/loginStatus.ts';
@@ -20,6 +20,8 @@ export function LoginCard({ project }: { project: Project }) {
 	const status = useLoginStatus(id);
 	const view = describeLogin(status, project);
 	const pill = loginPill(status);
+	/** Why Log out was refused (a run is using the login); gone with the next try. */
+	const [logoutError, setLogoutError] = useState('');
 
 	async function logIn() {
 		try {
@@ -34,7 +36,12 @@ export function LoginCard({ project }: { project: Project }) {
 	async function logOut() {
 		const none: LoginStatus = { state: 'none' };
 
-		await bridge.logout(id);
+		setLogoutError('');
+		try {
+			await bridge.logout(id);
+		} catch (error) {
+			return setLogoutError(errorText(error));
+		}
 		client.setQueryData(keys.session(id), none);
 		await client.invalidateQueries({ queryKey: keys.projects });
 	}
@@ -86,6 +93,11 @@ export function LoginCard({ project }: { project: Project }) {
 					{view.text}
 				</p>
 				{view.detail && <p className="m-0 text-muted">{view.detail}</p>}
+				{logoutError && (
+					<p className="m-0 text-bad-fg" aria-live="polite">
+						{logoutError}
+					</p>
+				)}
 				<div className="flex flex-wrap items-center gap-2">
 					{view.buttons.map((name) => (
 						<Fragment key={name}>{buttons[name]}</Fragment>

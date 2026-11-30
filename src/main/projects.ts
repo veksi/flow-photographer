@@ -96,10 +96,13 @@ export function createProjectStore({
 	dataDir,
 	picturesDir,
 	detect = detectStacks,
+	sessionInUse = () => false,
 }: {
 	dataDir: string;
 	picturesDir: string;
 	detect?: (appRepo: string) => Promise<Stack[]>;
+	/** True while a screenshot run uses the project's address and login: then neither may change. */
+	sessionInUse?: (id: string) => boolean;
 }) {
 	const projectsFile = path.join(dataDir, 'projects.json');
 	const sessionsDir = path.join(dataDir, 'sessions');
@@ -252,6 +255,9 @@ export function createProjectStore({
 		} else if (hasCredentials(input.testAddress.trim())) {
 			// A password in the address would be stored in plain text and sent as basic auth.
 			errors.testAddress = 'Leave the username and password out of the address; you log in in the browser window.';
+		} else if (existing && input.testAddress.trim() !== existing.testAddress && sessionInUse(existing.id)) {
+			// A new host would delete the session file the run is using.
+			errors.testAddress = 'Screenshots are being taken at this address. Wait for them or cancel them, then change it.';
 		}
 
 		const figmaPage = optional(input.figmaPage);
@@ -389,19 +395,32 @@ export function createProjectStore({
 			});
 		},
 
-		/**
-		 * Logs the project out. With `checked`, only while that session is still the current one: a
-		 * login saved meanwhile is kept.
-		 */
-		clearSession(id: string, checked?: Session): Promise<Project> {
-			return exclusive(async () => {
-				const current = checked && (await readProjects()).find((project) => project.id === id);
+		clearSession,
 
-				if (current?.session && checked && !sameSession(current.session, checked)) return current;
-				await deleteSessionFile(id);
+		/** The designer's Log out: refused while a screenshot run uses the login. */
+		logout(id: string): Promise<Project> {
+			if (sessionInUse(id)) {
+				return Promise.reject(
+					new Error('Screenshots are being taken with this login. Wait for them or cancel them, then log out.')
+				);
+			}
 
-				return update(id, (project) => ({ ...project, session: null }));
-			});
+			return clearSession(id);
 		},
 	};
+
+	/**
+	 * Logs the project out. With `checked`, only while that session is still the current one: a
+	 * login saved meanwhile is kept.
+	 */
+	function clearSession(id: string, checked?: Session): Promise<Project> {
+		return exclusive(async () => {
+			const current = checked && (await readProjects()).find((project) => project.id === id);
+
+			if (current?.session && checked && !sameSession(current.session, checked)) return current;
+			await deleteSessionFile(id);
+
+			return update(id, (project) => ({ ...project, session: null }));
+		});
+	}
 }
