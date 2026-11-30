@@ -154,6 +154,12 @@ export interface Variant {
 	language: string | null;
 }
 
+/**
+ * How a recipe step finds an element: a test id, a role with its accessible name, or its visible
+ * text, and `nth` (from 0) when several elements match.
+ */
+export type Target = ({ testId: string } | { role: string; name: string } | { text: string }) & { nth?: number };
+
 /** The kinds of personal data that are covered before a screenshot. */
 export const detectors = ['email', 'iban', 'phone', 'card'] as const;
 export type Detector = (typeof detectors)[number];
