@@ -23,7 +23,7 @@ const kindOptions: { value: ScreenKind; label: string }[] = [
 ];
 
 /**
- * The editor's screens in order: the number, a name, page or state, and move up, move down and remove. Only the rows in `visible` are shown, but they keep their number and move among the visible rows. The number counts only the rows that are not deleted. A deleted row has its name as text and a Restore button instead.
+ * The editor's screens in order: the number, a name, page or state, and take, move up, move down and remove. Take is for a saved screen only. Only the rows in `visible` are shown, but they keep their number and move among the visible rows. The number counts only the rows that are not deleted. A deleted row has its name as text and a Restore button instead.
  */
 export function ScreenRows({
 	rows,
@@ -34,6 +34,8 @@ export function ScreenRows({
 	onMove,
 	onRemove,
 	onRestore,
+	onTake,
+	takeDisabled,
 }: {
 	rows: ScreenRow[];
 	/** Keys of the rows to show. */
@@ -47,6 +49,10 @@ export function ScreenRows({
 	onMove: (from: number, to: number) => void;
 	onRemove: (key: string) => void;
 	onRestore: (key: string) => void;
+	/** Take the saved screen with this id. Rows the designer has not saved yet have no button. */
+	onTake: (screenId: string) => void;
+	/** A run is going. */
+	takeDisabled: boolean;
 }) {
 	const numbers = rows.reduce<number[]>(
 		(all, row, index) => [...all, (all[index - 1] ?? 0) + (row.deleted ? 0 : 1)],
@@ -124,6 +130,16 @@ export function ScreenRows({
 							onChange={(kind) => onChange(row.key, { kind })}
 						/>
 						<span className="flex gap-0.5">
+							{row.id !== undefined && (
+								<IconButton
+									aria-label="Take this screen"
+									icon="camera"
+									iconSize={16}
+									size="small"
+									disabled={takeDisabled}
+									onClick={() => row.id !== undefined && onTake(row.id)}
+								/>
+							)}
 							<IconButton
 								aria-label="Move up"
 								icon="chevronUp"

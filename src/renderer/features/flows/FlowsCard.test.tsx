@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { Flow, FlowList, Project } from '../../../shared/types.ts';
+import type { CaptureScope, Flow, FlowList, Project } from '../../../shared/types.ts';
 import { keys } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
@@ -57,14 +57,16 @@ const rowOf = (name: string) => within(screen.getByText(name).closest('[role="ro
 function Harness({
 	project,
 	onEditFlow = () => {},
+	onTake = () => {},
 }: {
 	project: Project;
 	onEditFlow?: (flowId: string | null) => void;
+	onTake?: (scope: CaptureScope) => void;
 }) {
 	return (
 		<>
 			<ScanButton project={project} />
-			<FlowsCard project={project} onEditFlow={onEditFlow} />
+			<FlowsCard project={project} onEditFlow={onEditFlow} onTake={onTake} />
 		</>
 	);
 }
@@ -560,5 +562,51 @@ describe('FlowsCard', () => {
 		});
 
 		expect(await screen.findByRole('button', { name: 'Scan project' })).toBeEnabled();
+	});
+
+	describe('Take screenshots of this flow', () => {
+		test('each active flow has the button, and it asks for that flow only', async () => {
+			const onTake = vi.fn();
+			const { user } = renderWithApp(<Harness project={withRepo} onTake={onTake} />, {
+				bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+			});
+
+			await screen.findByText('Flow a');
+			expect(screen.getAllByRole('button', { name: 'Take screenshots of this flow' })).toHaveLength(2);
+
+			await user.click(rowOf('Flow b').getByRole('button', { name: 'Take screenshots of this flow' }));
+
+			expect(onTake).toHaveBeenCalledTimes(1);
+			expect(onTake).toHaveBeenCalledWith({ kind: 'flows', flowIds: ['b'] });
+		});
+
+		test('hidden flows have none', async () => {
+			const { user } = renderWithApp(<Harness project={withRepo} />, {
+				bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+			});
+
+			await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+
+			expect(screen.getByText('Flow c')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Take screenshots of this flow' })).not.toBeInTheDocument();
+		});
+
+		test('the buttons wait while a run is going', async () => {
+			const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+				bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+			});
+			const buttons = () => screen.getAllByRole('button', { name: 'Take screenshots of this flow' });
+
+			await screen.findByText('Flow a');
+			for (const button of buttons()) expect(button).toBeEnabled();
+
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running' }));
+			await waitFor(() => expect(buttons()[0]).toBeDisabled());
+			expect(buttons()[1]).toBeDisabled();
+
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done' }));
+			await waitFor(() => expect(buttons()[0]).toBeEnabled());
+			expect(buttons()[1]).toBeEnabled();
+		});
 	});
 });

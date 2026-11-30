@@ -1,12 +1,42 @@
 import type { Project } from '../../../shared/types.ts';
+import { useFlows } from '../../lib/queries.ts';
+import { useCapture } from '../capture/useCapture.ts';
 import { ScanButton } from '../flows/ScanButton.tsx';
 import { Button } from '../../ui/Button.tsx';
+import { Icon } from '../../ui/Icon.tsx';
 import { stackLabels, stackText } from './stackLabels.ts';
 
 const notSet = (value: string | null) => value ?? 'Not set';
 
-/** The project's name and app repo with Edit project and Scan, and under them its other settings in one line. */
-export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: () => void }) {
+/** Starts a run for the whole project. It needs the app repo and an active flow, and waits while a run is going. */
+function TakeButton({ project, onTake }: { project: Project; onTake: () => void }) {
+	const list = useFlows(project.id).data;
+	const { running } = useCapture(project);
+	const hasFlows = list?.flows.some((flow) => flow.state === 'active') ?? false;
+
+	return (
+		<Button variant="secondary" disabled={!project.appRepo || !hasFlows || running} onClick={onTake}>
+			<Icon name="camera" size={16} />
+			Take screenshots
+		</Button>
+	);
+}
+
+/**
+ * The project's name and app repo with Edit project, Take screenshots and Scan, and under them its other settings in one
+ * line.
+ *
+ * @param onTake Open the run sheet for the whole project.
+ */
+export function ProjectHeader({
+	project,
+	onEdit,
+	onTake,
+}: {
+	project: Project;
+	onEdit: () => void;
+	onTake: () => void;
+}) {
 	const folder = project.figmaPage
 		? `${project.screenshotFolder} (used without a Figma page)`
 		: project.screenshotFolder;
@@ -36,6 +66,7 @@ export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: (
 					<Button variant="secondary" onClick={onEdit}>
 						Edit project
 					</Button>
+					<TakeButton project={project} onTake={onTake} />
 					<ScanButton project={project} />
 				</div>
 			</div>

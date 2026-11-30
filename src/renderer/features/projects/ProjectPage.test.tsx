@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
+import type { Flow } from '../../../shared/types.ts';
 import { emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
@@ -146,6 +147,111 @@ describe('ProjectPage', () => {
 		await screen.findByText(/No flows yet/);
 
 		expect(screen.queryByRole('status')).not.toBeInTheDocument();
+	});
+});
+
+const activeFlow = (id: string, screens: number): Flow => ({
+	id,
+	name: `Flow ${id}`,
+	start: `/${id}`,
+	access: 'logged-out',
+	accessFrom: 'scan',
+	origin: 'scan',
+	edited: false,
+	missing: false,
+	state: 'active',
+	hiddenAt: null,
+	addedAt: null,
+	screens: Array.from({ length: screens }, (_, index) => ({
+		id: `${id}${index}`,
+		name: `Screen ${index}`,
+		kind: 'page' as const,
+		origin: 'scan' as const,
+		edited: false,
+		missing: false,
+		deleted: false,
+	})),
+});
+const flowsBridge = () =>
+	fakeBridge({
+		getFlows: vi.fn(async () => ({
+			...emptyFlows,
+			scannedAt: '2026-11-01T10:00:00.000Z',
+			flows: [activeFlow('a', 3), activeFlow('b', 2)],
+		})),
+	});
+
+describe('Take screenshots', () => {
+	const take = () => screen.getByRole('button', { name: 'Take screenshots' });
+	const page = (repo: string | null = '/tmp/repo') => (
+		<ProjectPage project={projectFixture({ appRepo: repo })} onEdit={() => {}} onEditFlow={() => {}} />
+	);
+
+	test('sits before the scan button in the header, with Edit project first', async () => {
+		renderWithApp(page(), { bridge: flowsBridge() });
+
+		await screen.findByText('Flow a');
+
+		const header = within(screen.getByRole('banner'));
+		const names = header.getAllByRole('button').map((button) => button.textContent);
+
+		expect(names).toEqual(['Edit project', 'Take screenshots', 'Refresh']);
+	});
+
+	test('opens the sheet for the whole project', async () => {
+		const { user } = renderWithApp(page(), { bridge: flowsBridge() });
+
+		await screen.findByText('Flow a');
+		await user.click(take());
+
+		expect(screen.getByRole('dialog', { name: 'Take screenshots' })).toBeInTheDocument();
+		expect(screen.getByText('2 flows · 5 screens × 1 variant = 5 screenshots')).toBeInTheDocument();
+	});
+
+	test('a flow row opens it for that flow, and Cancel closes it', async () => {
+		const { user } = renderWithApp(page(), { bridge: flowsBridge() });
+
+		await screen.findByText('Flow a');
+		await user.click(
+			within(screen.getByText('Flow b').closest('[role="row"]') as HTMLElement).getByRole('button', {
+				name: 'Take screenshots of this flow',
+			})
+		);
+
+		expect(screen.getByText('1 flow · 2 screens × 1 variant = 2 screenshots')).toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(screen.queryByRole('dialog', { name: 'Take screenshots' })).not.toBeInTheDocument();
+	});
+
+	test('needs an app repo', async () => {
+		renderWithApp(page(null), { bridge: flowsBridge() });
+
+		await screen.findByText('Flow a');
+
+		expect(take()).toBeDisabled();
+	});
+
+	test('needs an active flow', async () => {
+		renderWithApp(page());
+
+		await screen.findByText(/No flows yet/);
+
+		expect(take()).toBeDisabled();
+	});
+
+	test('waits while a run is going', async () => {
+		const { bridge } = renderWithApp(page(), { bridge: flowsBridge() });
+
+		await screen.findByText('Flow a');
+		expect(take()).toBeEnabled();
+
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'starting' }));
+		await waitFor(() => expect(take()).toBeDisabled());
+
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'cancelled' }));
+		await waitFor(() => expect(take()).toBeEnabled());
 	});
 });
 

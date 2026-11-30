@@ -4,13 +4,14 @@ import type { SessionStatus } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
-import { keys, useFlows, useProjects, useSession } from './queries.ts';
+import { keys, useCaptures, useFlows, useProjects, useSession } from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
 function Probe({ id }: { id: string }) {
 	useProjects();
 	useSession(id);
 	useFlows(id);
+	useCaptures(id);
 
 	return null;
 }
@@ -110,4 +111,40 @@ describe('pushed events', () => {
 			await waitFor(() => expect(bridge.listProjects).toHaveBeenCalledTimes(2));
 		}
 	);
+
+	test('a done capture event is stored and makes getCaptures and the recipes run again', async () => {
+		const { bridge, client } = renderWithApp(<Probe id="alpha" />);
+		const event = { projectId: 'alpha', state: 'done' as const, message: '2 screens taken.' };
+
+		client.setQueryData(keys.recipes('alpha'), { version: 1, screens: {} });
+		await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalledTimes(1));
+		await act(async () => bridge.emitCapture(event));
+
+		expect(client.getQueryData(keys.capture('alpha'))).toEqual(event);
+		await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalledTimes(2));
+		expect(client.getQueryState(keys.recipes('alpha'))?.isInvalidated).toBe(true);
+	});
+
+	test.each(['running', 'failed', 'cancelled'] as const)(
+		'a %s capture event reads the captures again',
+		async (state) => {
+			const { bridge } = renderWithApp(<Probe id="alpha" />);
+
+			await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalledTimes(1));
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state }));
+
+			await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalledTimes(2));
+		}
+	);
+
+	test('a starting capture event is stored without reading anything again', async () => {
+		const { bridge, client } = renderWithApp(<Probe id="alpha" />);
+		const event = { projectId: 'alpha', state: 'starting' as const };
+
+		await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalledTimes(1));
+		await act(async () => bridge.emitCapture(event));
+
+		expect(client.getQueryData(keys.capture('alpha'))).toEqual(event);
+		expect(bridge.getCaptures).toHaveBeenCalledTimes(1);
+	});
 });

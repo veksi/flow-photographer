@@ -7,7 +7,7 @@ import { flowStatus } from './flowStatus.ts';
 import { screensSummary } from './screensSummary.ts';
 
 /** The columns of the flows table: Flow, Starts, Screens, Status and the actions. */
-export const flowColumns = 'grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,2.6fr)_minmax(0,2fr)_120px] gap-4';
+export const flowColumns = 'grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,2.6fr)_minmax(0,2fr)_152px] gap-4';
 
 /** The screens of a flow that were not deleted. */
 export const liveScreens = (flow: Flow) => flow.screens.filter((screen) => !screen.deleted);
@@ -23,6 +23,8 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
  *
  * @param max The screen count of the largest flow, for the length of the bars.
  * @param scannedAt When the project was last scanned, for the "New" status.
+ * @param taking A screenshot run is going, so the flow can't be taken now.
+ * @param onTake Open the run sheet for this flow.
  * @param onEdit Open the flow in the editor.
  * @param onIgnore Hide the flow.
  * @param onDelete Delete the flow, after asking.
@@ -32,6 +34,8 @@ export function FlowItem({
 	flow,
 	max,
 	scannedAt,
+	taking,
+	onTake,
 	onEdit,
 	onIgnore,
 	onDelete,
@@ -40,6 +44,8 @@ export function FlowItem({
 	flow: Flow;
 	max: number;
 	scannedAt: string | null;
+	taking: boolean;
+	onTake: () => void;
 	onEdit: () => void;
 	onIgnore: () => void;
 	onDelete: () => void;
@@ -99,6 +105,13 @@ export function FlowItem({
 			<div role="cell" className="flex justify-end gap-0.5">
 				{active ? (
 					<>
+						<IconButton
+							aria-label="Take screenshots of this flow"
+							icon="camera"
+							iconSize={16}
+							disabled={taking}
+							onClick={onTake}
+						/>
 						<IconButton aria-label="Edit flow" icon="edit" iconSize={15} onClick={onEdit} />
 						<IconButton aria-label="Ignore flow" icon="eyeOff" iconSize={15} onClick={onIgnore} />
 						<IconButton aria-label="Delete flow" icon="trash" iconSize={15} onClick={onDelete} />

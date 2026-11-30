@@ -26,6 +26,8 @@ export function ScreensPanel({
 	onMove,
 	onRemove,
 	onRestore,
+	onTake,
+	takeDisabled,
 }: {
 	rows: ScreenRow[];
 	invalid: ReadonlySet<string>;
@@ -36,6 +38,8 @@ export function ScreensPanel({
 	onMove: (from: number, to: number) => void;
 	onRemove: (key: string) => void;
 	onRestore: (key: string) => void;
+	onTake: (screenId: string) => void;
+	takeDisabled: boolean;
 }) {
 	const titleId = useId();
 	const [text, setText] = useState('');
@@ -114,6 +118,8 @@ export function ScreensPanel({
 				onMove={onMove}
 				onRemove={onRemove}
 				onRestore={restore}
+				onTake={onTake}
+				takeDisabled={takeDisabled}
 			/>
 			{formError && (
 				<p role="alert" className="m-0 px-1.5 text-[13px] text-bad-fg">

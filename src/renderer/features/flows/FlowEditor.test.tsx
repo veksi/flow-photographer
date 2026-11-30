@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi, type Mock } from 'vitest';
 import type { Flow, FlowList } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
@@ -793,5 +793,60 @@ describe('FlowEditor', () => {
 		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done' }));
 
 		expect(screen.getByLabelText('Name')).toHaveValue('Checkout');
+	});
+
+	describe('Take this screen', () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A'), screenFixture('s2', 'B')]));
+		const buttons = () => screen.queryAllByRole('button', { name: 'Take this screen' });
+
+		test('a saved screen has the button, and it opens the sheet for that screen', async () => {
+			const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+			expect(buttons()).toHaveLength(2);
+
+			await user.click(buttons()[1] as HTMLElement);
+
+			expect(screen.getByRole('dialog', { name: 'Take screenshots' })).toBeInTheDocument();
+			expect(screen.getByText('1 flow · 1 screen × 1 variant = 1 screenshot')).toBeInTheDocument();
+
+			await user.click(screen.getByRole('button', { name: 'Start' }));
+
+			expect(bridge.startCapture).toHaveBeenCalledWith(
+				'alpha',
+				{ kind: 'screens', screens: [{ flowId: 'a', screenId: 's2' }] },
+				{ widths: [1440], themes: ['light'], languages: [] }
+			);
+			expect(screen.queryByRole('dialog', { name: 'Take screenshots' })).not.toBeInTheDocument();
+		});
+
+		test('a new row and a deleted row have none', async () => {
+			const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+			await user.click(screen.getByRole('button', { name: 'Add screen' }));
+			expect(screen.getAllByLabelText('Screen name')).toHaveLength(3);
+			expect(buttons()).toHaveLength(2);
+
+			await user.click(screen.getAllByRole('button', { name: 'Remove screen' })[0] as HTMLElement);
+
+			// The removed screen is saved as deleted, so it is out of the list until restored.
+			expect(buttons()).toHaveLength(1);
+		});
+
+		test('a flow that is not saved yet has none', async () => {
+			const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId={null} {...handlers()} />);
+
+			await user.click(screen.getByRole('button', { name: 'Add screen' }));
+
+			expect(buttons()).toHaveLength(0);
+		});
+
+		test('wait while a run is going', async () => {
+			const { bridge } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running' }));
+
+			await waitFor(() => expect(buttons()[0]).toBeDisabled());
+			expect(buttons()[1]).toBeDisabled();
+		});
 	});
 });

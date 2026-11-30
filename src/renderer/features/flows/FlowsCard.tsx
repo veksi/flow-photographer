@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Flow, Project } from '../../../shared/types.ts';
+import type { CaptureScope, Flow, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { useCapture } from '../capture/useCapture.ts';
 import { keys } from '../../lib/queries.ts';
 import { Caption } from '../../ui/Caption.tsx';
 import { Card } from '../../ui/Card.tsx';
@@ -45,9 +46,19 @@ function Legend() {
  * The Flows panel on the project page: the project's flows as a table, with the scan's progress and what to do with each flow.
  *
  * @param onEditFlow Open the flow editor; `null` for a new flow.
+ * @param onTake Open the run sheet for a scope (a flow's camera button).
  */
-export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlow: (flowId: string | null) => void }) {
+export function FlowsCard({
+	project,
+	onEditFlow,
+	onTake,
+}: {
+	project: Project;
+	onEditFlow: (flowId: string | null) => void;
+	onTake: (scope: CaptureScope) => void;
+}) {
 	const bridge = useBridge();
+	const { running } = useCapture(project);
 	const client = useQueryClient();
 	const { list, loadError, scan } = useFlowScan(project);
 	const [saveError, setSaveError] = useState('');
@@ -127,6 +138,8 @@ export function FlowsCard({ project, onEditFlow }: { project: Project; onEditFlo
 									flow={flow}
 									max={largest}
 									scannedAt={list.scannedAt}
+									taking={running}
+									onTake={() => onTake({ kind: 'flows', flowIds: [flow.id] })}
 									onEdit={() => onEditFlow(flow.id)}
 									onIgnore={() => void setFlowState(flow, 'ignored')}
 									onDelete={() => void setFlowState(flow, 'deleted')}

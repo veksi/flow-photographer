@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import type { Access, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
+import type { Access, CaptureScope, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { CaptureSheet } from '../capture/CaptureSheet.tsx';
+import { useCapture } from '../capture/useCapture.ts';
 import { errorText } from '../../lib/text.ts';
 import { EditorBar } from './EditorBar.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
@@ -14,7 +16,8 @@ import { useSetFlowState } from './useSetFlowState.ts';
 /**
  * The flow editor: name, start path, access, and the screens in order (`flowId` null adds a new flow). What the designer
  * types lives here, so the page must not remount it when the flow list reloads. The flow is read from `list` once, when the
- * editor opens, and a save sends only this flow, so the rest of the list is left as it is.
+ * editor opens, and a save sends only this flow, so the rest of the list is left as it is. A saved screen can be taken
+ * from its row: the run sheet opens over the editor.
  */
 export function FlowEditor({
 	project,
@@ -43,6 +46,8 @@ export function FlowEditor({
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
+	const [taking, setTaking] = useState<CaptureScope | null>(null);
+	const { running } = useCapture(project);
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
 
@@ -92,44 +97,51 @@ export function FlowEditor({
 	}
 
 	return (
-		<form className="grid gap-5" onSubmit={(event) => void save(event)}>
-			<EditorBar
-				project={project.name}
-				flow={existing?.name ?? 'New flow'}
-				changed={form !== opened}
-				saving={busy}
-				onCancel={onCancel}
-			/>
-			<div className="flex flex-wrap items-start gap-7">
-				<div className="grid min-w-0 flex-[999_1_520px] grid-cols-[minmax(0,1fr)] gap-5">
-					<FlowDetails
-						title={existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}
-						name={name}
-						start={start}
-						access={access}
-						errors={errors}
-						onName={setName}
-						onStart={setStart}
-						onAccess={setAccess}
-					/>
-					<ScreensPanel
-						rows={rows}
-						invalid={invalid}
-						formError={formError}
-						focusKey={focusKey}
-						onAdd={addRow}
-						onChange={change}
-						onMove={move}
-						onRemove={remove}
-						onRestore={restore}
+		<>
+			<form className="grid gap-5" onSubmit={(event) => void save(event)}>
+				<EditorBar
+					project={project.name}
+					flow={existing?.name ?? 'New flow'}
+					changed={form !== opened}
+					saving={busy}
+					onCancel={onCancel}
+				/>
+				<div className="flex flex-wrap items-start gap-7">
+					<div className="grid min-w-0 flex-[999_1_520px] grid-cols-[minmax(0,1fr)] gap-5">
+						<FlowDetails
+							title={existing ? `Edit ${existing.name}` : `Add a flow to ${project.name}`}
+							name={name}
+							start={start}
+							access={access}
+							errors={errors}
+							onName={setName}
+							onStart={setStart}
+							onAccess={setAccess}
+						/>
+						<ScreensPanel
+							rows={rows}
+							invalid={invalid}
+							formError={formError}
+							focusKey={focusKey}
+							onAdd={addRow}
+							onChange={change}
+							onMove={move}
+							onRemove={remove}
+							onRestore={restore}
+							onTake={(screenId) =>
+								existing && setTaking({ kind: 'screens', screens: [{ flowId: existing.id, screenId }] })
+							}
+							takeDisabled={running}
+						/>
+					</div>
+					<FlowSidePanel
+						flow={existing}
+						busy={busy}
+						onDelete={() => existing && void setFlowState(existing, 'deleted')}
 					/>
 				</div>
-				<FlowSidePanel
-					flow={existing}
-					busy={busy}
-					onDelete={() => existing && void setFlowState(existing, 'deleted')}
-				/>
-			</div>
-		</form>
+			</form>
+			{taking && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}
+		</>
 	);
 }

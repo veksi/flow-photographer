@@ -1,9 +1,17 @@
-import { screen, waitFor, act } from '@testing-library/react';
+import { screen, waitFor, act, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { useProjects, keys } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectForm } from './ProjectForm.tsx';
+
+/** What a save sends for the capture settings of a project that has the defaults. */
+const defaultSettings = {
+	variants: { widths: [1440], themes: ['light'], languages: [] },
+	masking: { detectors: { email: true, iban: true, phone: true, card: true }, selectors: [] },
+	allowFormSubmit: false,
+	allowedWritePaths: [],
+};
 
 const handlers = () => ({ onSaved: vi.fn(), onCancel: vi.fn(), onDeleted: vi.fn() });
 
@@ -242,6 +250,7 @@ describe('ProjectForm', () => {
 			e2eRepo: null,
 			figmaPage: null,
 			screenshotFolder: null,
+			...defaultSettings,
 		});
 	});
 
@@ -267,6 +276,7 @@ describe('ProjectForm', () => {
 			e2eRepo: null,
 			figmaPage: null,
 			screenshotFolder: '/tmp/alpha',
+			...defaultSettings,
 		});
 		expect(client.getQueryData(keys.session('alpha'))).toBeUndefined();
 	});
@@ -342,5 +352,136 @@ describe('ProjectForm', () => {
 		expect(client.getQueryData(keys.session('alpha'))).toBeUndefined();
 		expect(client.getQueryData(keys.flows('alpha'))).toBeUndefined();
 		expect(client.getQueryData(keys.scan('alpha'))).toBeUndefined();
+	});
+
+	describe('screenshot settings', () => {
+		const section = () => within(screen.getByRole('region', { name: 'Screenshots' }));
+
+		test('a new project starts on 1440, light, no language, every detector and no writes', () => {
+			renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+			for (const [width, checked] of [
+				['1440', true],
+				['1024', false],
+				['768', false],
+				['390', false],
+			] as const) {
+				expect(section().getByRole('checkbox', { name: width })).toHaveProperty('checked', checked);
+			}
+			expect(section().getByRole('radio', { name: 'Light' })).toBeChecked();
+			expect(section().getByLabelText('Languages')).toHaveValue('');
+			for (const name of ['Emails', 'IBANs', 'Phone numbers', 'Card numbers']) {
+				expect(section().getByRole('checkbox', { name })).toBeChecked();
+			}
+			expect(section().getByLabelText('Also cover')).toHaveValue('');
+			expect(section().getByLabelText('Allowed write paths')).toHaveValue('');
+			expect(section().getByRole('switch', { name: 'Claude may submit forms' })).not.toBeChecked();
+		});
+
+		test('explains the settings that are easy to get wrong', () => {
+			renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+			expect(section().getByRole('radiogroup', { name: 'Themes' })).toBeInTheDocument();
+			expect(section().getByText('Apps with their own theme switch may ignore this.')).toBeInTheDocument();
+			expect(
+				section().getByText(
+					'Browser locales such as en, hr or sl, separated by commas. Apps that keep the language in the address need it in the start path.'
+				)
+			).toBeInTheDocument();
+			expect(section().getByText('For apps that read data with POST, such as /api/search.')).toBeInTheDocument();
+			expect(
+				section().getByText('Submits can create or change data. Turn this on only for a test environment.')
+			).toBeInTheDocument();
+			expect(section().getByRole('switch', { name: 'Claude may submit forms' })).toHaveAccessibleDescription(
+				'Submits can create or change data. Turn this on only for a test environment.'
+			);
+		});
+
+		test('shows the saved settings of a project', () => {
+			renderWithApp(
+				<ProjectForm
+					project={projectFixture({
+						variants: { widths: [1440, 768], themes: ['dark'], languages: ['en', 'sl'] },
+						masking: {
+							detectors: { email: true, iban: false, phone: true, card: false },
+							selectors: ['.account', '[data-private]'],
+						},
+						allowFormSubmit: true,
+						allowedWritePaths: ['/api/search'],
+					})}
+					{...handlers()}
+				/>
+			);
+
+			expect(section().getByRole('checkbox', { name: '768' })).toBeChecked();
+			expect(section().getByRole('checkbox', { name: '390' })).not.toBeChecked();
+			expect(section().getByRole('radio', { name: 'Dark' })).toBeChecked();
+			expect(section().getByLabelText('Languages')).toHaveValue('en, sl');
+			expect(section().getByRole('checkbox', { name: 'IBANs' })).not.toBeChecked();
+			expect(section().getByLabelText('Also cover')).toHaveValue('.account\n[data-private]');
+			expect(section().getByLabelText('Allowed write paths')).toHaveValue('/api/search');
+			expect(section().getByRole('switch', { name: 'Claude may submit forms' })).toBeChecked();
+		});
+
+		test('saves the settings, with the lists split, trimmed and emptied of blanks', async () => {
+			const { bridge, user } = renderWithApp(<ProjectForm project={null} {...handlers()} />);
+
+			await user.type(screen.getByLabelText('Name'), 'Shop');
+			await user.type(screen.getByLabelText('Test environment address'), 'https://shop.example.com');
+			await user.click(section().getByRole('checkbox', { name: '390' }));
+			await user.click(section().getByRole('radio', { name: 'Both' }));
+			await user.type(section().getByLabelText('Languages'), ' en, hr ,, ');
+			await user.click(section().getByRole('checkbox', { name: 'Card numbers' }));
+			await user.type(section().getByLabelText('Also cover'), '.account{Enter}  {Enter}[[data-private]  ');
+			await user.type(section().getByLabelText('Allowed write paths'), '/api/search{Enter}');
+			await user.click(section().getByRole('switch', { name: 'Claude may submit forms' }));
+			await user.click(screen.getByRole('button', { name: 'Save project' }));
+
+			await waitFor(() => expect(bridge.saveProject).toHaveBeenCalledTimes(1));
+			expect(bridge.saveProject).toHaveBeenCalledWith({
+				name: 'Shop',
+				testAddress: 'https://shop.example.com',
+				appRepo: null,
+				e2eRepo: null,
+				figmaPage: null,
+				screenshotFolder: null,
+				variants: { widths: [1440, 390], themes: ['light', 'dark'], languages: ['en', 'hr'] },
+				masking: {
+					detectors: { email: true, iban: true, phone: true, card: false },
+					selectors: ['.account', '[data-private]'],
+				},
+				allowFormSubmit: true,
+				allowedWritePaths: ['/api/search'],
+			});
+		});
+
+		test('shows each setting error under its field', async () => {
+			const { user } = renderWithApp(<ProjectForm project={projectFixture()} {...handlers()} />, {
+				bridge: fakeBridge({
+					saveProject: vi.fn(async () => ({
+						ok: false as const,
+						errors: {
+							'variants.languages': 'Use language codes such as en, hr or en-GB, at most 8.',
+							'variants.widths': 'Pick at least one width.',
+							'masking.selectors': 'Use at most 50 selectors of up to 200 characters.',
+							allowedWritePaths: 'Start each path with /, e.g. /api/search.',
+						},
+					})),
+				}),
+			});
+
+			await user.click(screen.getByRole('button', { name: 'Save project' }));
+
+			const languages = await section().findByText('Use language codes such as en, hr or en-GB, at most 8.');
+
+			expect(section().getByLabelText('Languages')).toBeInvalid();
+			expect(section().getByLabelText('Languages')).toHaveAccessibleDescription(
+				expect.stringContaining('Use language codes such as en, hr or en-GB, at most 8.')
+			);
+			expect(languages).toBeInTheDocument();
+			expect(section().getByText('Pick at least one width.')).toBeInTheDocument();
+			expect(section().getByText('Use at most 50 selectors of up to 200 characters.')).toBeInTheDocument();
+			expect(section().getByText('Start each path with /, e.g. /api/search.')).toBeInTheDocument();
+		});
 	});
 });

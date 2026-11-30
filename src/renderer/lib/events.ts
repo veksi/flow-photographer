@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { LoginEvent, ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, LoginEvent, ScanEvent } from '../../shared/types.ts';
 import type { LoginStatus } from './loginStatus.ts';
 import { checkSession, keys } from './queries.ts';
 
@@ -33,13 +33,24 @@ function onScanEvent(client: QueryClient, event: ScanEvent) {
 	}
 }
 
-/** Pushed events (`login:state`, `scan:state`) go into the query cache here and nowhere else. Returns how to stop. */
+function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
+	client.setQueryData(keys.capture(event.projectId), event);
+	// A run saves screenshots and recipes as it goes, so anything but its start has something new to read.
+	if (event.state !== 'starting') {
+		void client.invalidateQueries({ queryKey: keys.captures(event.projectId) });
+		void client.invalidateQueries({ queryKey: keys.recipes(event.projectId) });
+	}
+}
+
+/** Pushed events (`login:state`, `scan:state`, `capture:state`) go into the query cache here and nowhere else. Returns how to stop. */
 export function subscribeToEvents(client: QueryClient, bridge: FlowBridge): () => void {
 	const stopLogin = bridge.onLoginState((event) => void onLoginEvent(client, bridge, event));
 	const stopScan = bridge.onScanState((event) => onScanEvent(client, event));
+	const stopCapture = bridge.onCaptureState((event) => onCaptureEvent(client, event));
 
 	return () => {
 		stopLogin();
 		stopScan();
+		stopCapture();
 	};
 }

@@ -1,7 +1,7 @@
 import { QueryClient, skipToken, useQuery } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from './loginStatus.ts';
-import type { ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, ScanEvent } from '../../shared/types.ts';
 import { useBridge } from './bridge.tsx';
 import { errorText } from './text.ts';
 
@@ -16,6 +16,9 @@ export const keys = {
 	session: (id: string) => ['session', id],
 	flows: (id: string) => ['flows', id],
 	scan: (id: string) => ['scan', id],
+	capture: (id: string) => ['capture', id],
+	captures: (id: string) => ['captures', id],
+	recipes: (id: string) => ['recipes', id],
 };
 
 /**
@@ -84,4 +87,16 @@ export function useFlows(id: string) {
 /** A project's latest scan event. Only `lib/events.ts` and the page's own actions write it, so there is nothing to fetch. */
 export function useScan(id: string) {
 	return useQuery<ScanEvent | null>({ queryKey: keys.scan(id), queryFn: skipToken, initialData: null });
+}
+
+/** A project's latest screenshot-run event. Like `useScan`, only `lib/events.ts` and the page's own actions write it. */
+export function useCaptureEvent(id: string) {
+	return useQuery<CaptureEvent | null>({ queryKey: keys.capture(id), queryFn: skipToken, initialData: null });
+}
+
+/** What the project's runs have taken so far. Events say when to read it again. */
+export function useCaptures(id: string) {
+	const bridge = useBridge();
+
+	return useQuery({ queryKey: keys.captures(id), queryFn: () => bridge.getCaptures(id) });
 }
