@@ -1,5 +1,7 @@
 import { accessValues, screenKinds } from '../shared/types.ts';
 import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/types.ts';
+import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
+import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
 import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
@@ -8,7 +10,6 @@ import type { ScanSummary } from './merge-scan.ts';
 import { parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
-import { run } from './run.ts';
 import { detectStacks } from './stack.ts';
 
 /**
@@ -22,11 +23,6 @@ import { detectStacks } from './stack.ts';
  */
 
 export type ScanManager = ReturnType<typeof createScanManager>;
-
-const scanTimeoutMs = 15 * 60_000;
-
-/** Files Claude may never read or search: secrets, keys and saved logins. */
-const deniedFiles = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.auth/**'];
 
 /** The hidden item a new flow or screen looks like. Optional on the item; both parts are required when given. */
 const similarTo = {
@@ -130,29 +126,8 @@ Do not return these flow ids, which the designer deleted earlier: ${JSON.stringi
  *
  * `list` is the current list, so Claude can reuse its ids. `stacks` tell it where the routes live.
  */
-export function scanArgs(list: FlowList, stacks: Stack[]): string[] {
-	const deny = deniedFiles.flatMap((pattern) => [`Read(${pattern})`, `Grep(${pattern})`, `Glob(${pattern})`]);
-
-	return [
-		'-p',
-		prompt(list, stacks),
-		'--output-format',
-		'json',
-		'--json-schema',
-		JSON.stringify(schema),
-		'--tools',
-		'Read,Grep,Glob',
-		'--permission-mode',
-		'dontAsk',
-		'--settings',
-		JSON.stringify({ permissions: { deny } }),
-		// Only the designer's own settings. A scanned repo can carry hooks in `.claude/settings.json`,
-		// which run commands when Claude starts there: a read-only scan must not run them.
-		'--setting-sources',
-		'user',
-		'--strict-mcp-config',
-		'--no-session-persistence',
-	];
+export function scanArgs(list: FlowList, stacks: Stack[], denyFolders: string[] = []): string[] {
+	return readOnlyArgs({ prompt: prompt(list, stacks), schema, denyFolders });
 }
 
 /**
@@ -197,15 +172,7 @@ export function doneMessage(summary: ScanSummary, firstScan: boolean): string {
 function failure(result: RunResult): string {
 	const parsed = parseScanResult(result.stdout);
 
-	if (!parsed.ok && result.stdout) return parsed.message;
-
-	const line = result.stderr
-		.split('\n')
-		.map((text) => text.trim())
-		.filter(Boolean)
-		.at(-1);
-
-	return `Claude couldn't scan the repo${line ? `: ${line.slice(0, 300)}` : '.'}`;
+	return !parsed.ok && result.stdout ? parsed.message : claudeFailure(result, 'scan the repo');
 }
 
 /**
@@ -215,16 +182,19 @@ export function createScanManager({
 	projects,
 	flows,
 	emit,
-	runClaude = (args, options) => run('claude', args, { ...options, timeoutMs: scanTimeoutMs }),
+	runClaude = defaultRunClaude,
 	createProber: openProber = createProber,
 	detect = detectStacks,
+	dataDir,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
 	emit: (event: ScanEvent) => void;
-	runClaude?: (args: string[], options: { cwd: string; signal: AbortSignal }) => Promise<RunResult>;
+	runClaude?: RunClaude;
 	createProber?: () => Prober;
 	detect?: (appRepo: string) => Promise<Stack[]>;
+	/** The app's own data folder, which Claude may not read. */
+	dataDir?: string;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -296,7 +266,10 @@ export function createScanManager({
 
 			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			const result = await runClaude(scanArgs(before, stacks), { cwd: project.appRepo, signal });
+			const result = await runClaude(scanArgs(before, stacks, dataDir ? [dataDir] : []), {
+				cwd: project.appRepo,
+				signal,
+			});
 
 			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
 

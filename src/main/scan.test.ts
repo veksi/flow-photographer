@@ -537,3 +537,22 @@ test('cancelling while the stack is checked stops before Claude runs', async () 
 	assert.equal(events.at(-1)?.state, 'cancelled');
 	assert.equal(calls.length, 0);
 });
+
+test("the scan also denies the app's data folder", () => {
+	const args = scanArgs(emptyList, [], ['/tmp/data']);
+	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
+
+	assert.ok(deny.includes('Read(//tmp/data/**)'));
+	assert.ok(deny.includes('Read(**/.env)'));
+});
+
+test("a scan run by the app denies Claude the app's data folder", async () => {
+	const { project, calls, manager } = await setup({ dataDir: '/tmp/app-data' });
+
+	await manager.start(project.id);
+
+	const args = calls[0]?.args ?? [];
+	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
+
+	assert.ok(deny.includes('Read(//tmp/app-data/**)'));
+});

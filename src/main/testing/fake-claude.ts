@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { startToolServer } from '../capture-tools/server.ts';
 import type { ToolResult, ToolSession } from '../capture-tools/tools.ts';
+import type { RunClaude } from '../claude.ts';
 import { firstLine } from '../probe.ts';
 import type { RunResult } from '../run.ts';
 
@@ -19,12 +20,6 @@ export type FakeScript = (
 	tools: { call(name: string, args?: Record<string, unknown>): Promise<ToolResult> },
 	prompt: string
 ) => Promise<FakeAnswer>;
-
-/** Switched to the type of `claude.ts` in Task 9. */
-type RunClaude = (
-	args: string[],
-	options: { cwd: string; signal: AbortSignal; timeoutMs?: number }
-) => Promise<RunResult>;
 
 const stopped: RunResult = { ok: false, stdout: '', stderr: '', code: null };
 
