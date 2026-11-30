@@ -59,7 +59,9 @@ export function maskString(
 		email: (value) =>
 			value.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (match) => cover('email', match)),
 		phone: (value) =>
-			value.replace(/(?<![\w+])[+0](?:[ \-./()]?\d)+/g, (match) =>
+			// Digits with one separator between groups, and a group may sit in parentheses: `+44 (0)20 7946 0958`.
+			// A time after the digits (`01.12.2026 10:30`) is not part of a number.
+			value.replace(/(?<![\w+])[+0](?:(?:[ \-./]?\(?|\)[ \-./]?)\d)+(?![:\d])/g, (match) =>
 				countOf(match, /\d/g) >= 9 ? cover('phone', match) : match
 			),
 	};
@@ -177,11 +179,50 @@ function applyMask(
 			addArea(range.getBoundingClientRect(), node.ownerDocument.defaultView);
 		}
 	};
+	// One-time codes, the way `probeLoginFields` (login-page.ts) sees them: marked as such, one box per
+	// digit, or a short numeric field among few others. Worked out once per document or shadow root.
+	const codeFields = new Map<Node, Set<Element>>();
+	const isCode = (field: HTMLInputElement) => {
+		const root = field.getRootNode();
+		let codes = codeFields.get(root);
+
+		if (!codes) {
+			codes = new Set();
+
+			const inputs = [...(root as Document | ShadowRoot).querySelectorAll('input')].filter((input) =>
+				input.checkVisibility()
+			);
+			const textLike = inputs.filter((input) => [...textTypes, 'number', 'password'].includes(input.type));
+			const digitBoxes = textLike.filter((input) => input.maxLength === 1);
+
+			for (const input of inputs) {
+				const numeric = input.inputMode === 'numeric' || input.type === 'number';
+				const marked = input.autocomplete.split(/\s+/).includes('one-time-code');
+				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
+
+				if (marked || short) codes.add(input);
+			}
+
+			if (digitBoxes.length >= 4 && digitBoxes.length <= 8) for (const input of digitBoxes) codes.add(input);
+
+			codeFields.set(root, codes);
+		}
+
+		return codes.has(field);
+	};
 	const hideValue = (field: HTMLInputElement | HTMLTextAreaElement, force: boolean) => {
 		const type = field.localName === 'input' ? (field as HTMLInputElement).type : '';
-		const secret = type === 'password';
+		const secret = type === 'password' || (field.localName === 'input' && isCode(field as HTMLInputElement));
 
 		if (!field.value || type === 'hidden' || type === 'file') return;
+
+		if (secret && type !== 'password' && !textTypes.has(type)) {
+			// A number field can't hold bullets.
+			blank(field);
+			report.counts.secret++;
+
+			return;
+		}
 
 		if (!secret && !force && field.localName === 'input' && !textTypes.has(type)) return;
 
@@ -263,16 +304,21 @@ function applyMask(
 		for (let node = walker.nextNode(); node; node = walker.nextNode()) process(node, force);
 	};
 
-	const documents: Document[] = [document];
+	// Every place a selector can match: the document, each open shadow root and each same-origin frame.
+	const roots: Array<Document | ShadowRoot> = [document];
 
-	for (let index = 0; index < documents.length; index++) {
-		for (const frame of documents[index]?.querySelectorAll('iframe, frame') ?? []) {
-			try {
-				const inner = (frame as HTMLIFrameElement).contentDocument;
+	for (let index = 0; index < roots.length; index++) {
+		for (const element of roots[index]?.querySelectorAll('*') ?? []) {
+			if (element.shadowRoot) roots.push(element.shadowRoot);
 
-				if (inner) documents.push(inner);
-			} catch {
-				// Another origin.
+			if (element.localName === 'iframe' || element.localName === 'frame') {
+				try {
+					const inner = (element as HTMLIFrameElement).contentDocument;
+
+					if (inner) roots.push(inner);
+				} catch {
+					// Another origin.
+				}
 			}
 		}
 	}
@@ -280,11 +326,11 @@ function applyMask(
 	for (const selector of arg.selectors) {
 		let hits = 0;
 
-		for (const inner of documents) {
+		for (const root of roots) {
 			let found: Element[];
 
 			try {
-				found = [...inner.querySelectorAll(selector)];
+				found = [...root.querySelectorAll(selector)];
 			} catch {
 				if (!report.invalid.includes(selector)) report.invalid.push(selector);
 

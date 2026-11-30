@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
  * (to the same server under another host name), `/account/password` and `/logout-now` (logged in
  * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
  * width-dependent menu), `/people` (made-up personal data in text, fields, attributes, a shadow root
- * and a frame, for the masking tests), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
+ * and a frame, for the masking tests), `/code` (one-time-code fields), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
 
@@ -114,6 +114,7 @@ const peoplePage = page(
 	<p>Not a card: 4111 1111 1111 1112</p>
 	<p>Price: 1.234,00 € · Date: 01.12.2026 · Order 123456789</p>
 	<p class="client-name">Ada Example</p>
+	<p class="account-name">Light Ltd</p>
 	<input aria-label="Contact" value="jane.doe@example.com">
 	<input type="password" aria-label="Secret" value="test-secret-1">
 	<input aria-label="Search" placeholder="jane.doe@example.com">
@@ -121,8 +122,23 @@ const peoplePage = page(
 	<div id="host"></div>
 	<iframe srcdoc="<p>frame jane.doe@example.com</p>" width="300" height="60"></iframe>
 	<script>
-		document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<p>shadow jane.doe@example.com</p>';
+		document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<p>shadow jane.doe@example.com</p><p class="account-name">Shadow Ltd</p>';
 	</script>`
+);
+
+/** One-time-code fields in the three ways a page makes them, and an ordinary field that stays as it is. */
+const codePage = page(
+	'Code',
+	`<h1>Code</h1>
+	<input aria-label="Code" autocomplete="one-time-code" value="123456">
+	<input aria-label="Number code" type="number" autocomplete="one-time-code" value="654321">
+	<div>
+		<input aria-label="Digit 1" maxlength="1" value="1">
+		<input aria-label="Digit 2" maxlength="1" value="2">
+		<input aria-label="Digit 3" maxlength="1" value="3">
+		<input aria-label="Digit 4" maxlength="1" value="4">
+	</div>
+	<input aria-label="Name" value="Ada">`
 );
 
 /** A worker that takes over a page and then writes: it shows whether service workers are blocked. */
@@ -211,6 +227,7 @@ export function startLoginSite(): Promise<LoginSite> {
 
 			html(prefsPage(language));
 		} else if (pathname === '/people') html(peoplePage);
+		else if (pathname === '/code') html(codePage);
 		else if (pathname === '/sw.js') text('text/javascript', serviceWorker);
 		else if (pathname === '/file.txt') text('text/plain; charset=utf-8', 'Made-up file content.\n');
 		else if (pathname === '/') redirect(loggedIn ? '/app' : '/login');

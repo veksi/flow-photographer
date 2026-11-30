@@ -64,6 +64,20 @@ test('maskString leaves what only looks like personal data', () => {
 	}
 });
 
+test('maskString covers phone numbers with a group in parentheses', () => {
+	for (const phone of ['+1 (555) 123-4567', '+44 (0)20 7946 0958', '+44(0)20 7946 0958']) {
+		assert.deepEqual(maskString(`Call ${phone} now`, all), {
+			text: `Call ${bullets(phone)} now`,
+			counts: { phone: 1 },
+		});
+	}
+
+	// Parentheses and times don't turn prices, dates or IDs into phone numbers.
+	for (const text of ['01.12.2026 10:30', '01.12.2026 (10:30)', 'Total (0) 12 (3) 45', '0.99 (10 pcs)']) {
+		assert.deepEqual(maskString(text, all), { text, counts: {} }, text);
+	}
+});
+
 test('maskString applies only the enabled detectors', () => {
 	assert.deepEqual(maskString(email, ['phone']), { text: email, counts: {} });
 	assert.deepEqual(maskString(`${email} 020 7946 0958`, ['phone']), {
@@ -85,16 +99,18 @@ const nothing: Masking = {
 	selectors: [],
 };
 
-async function peoplePage(): Promise<Page> {
+async function openPage(path: string): Promise<Page> {
 	assert.ok(browser);
 
 	const context = await browser.newContext();
 	const page = await context.newPage();
 
-	await page.goto(`${site.url}people`);
+	await page.goto(`${site.url}${path}`);
 
 	return page;
 }
+
+const peoplePage = () => openPage('people');
 
 /** Everything the masking could touch, read the way a person would: texts, values, attributes. */
 const readPage = (page: Page) =>
@@ -315,6 +331,76 @@ test('a screenshot is taken while covered, and the page is back afterwards', { s
 
 		assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 		assert.ok(report.counts.email >= 5);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('the screenshot is taken while the page is covered', { skip }, async (t) => {
+	const page = await peoplePage();
+
+	try {
+		const original = page.screenshot.bind(page);
+		let seen: string | null = null;
+
+		t.mock.method(page, 'screenshot', async (...args: Parameters<Page['screenshot']>) => {
+			seen = await textOf(page);
+
+			return original(...args);
+		});
+
+		await maskedScreenshot(page, everything);
+
+		assert.ok(seen !== null, 'the screenshot was taken');
+
+		for (const gone of ['example.com', 'GB82', '+44', 'Ada Example', 'test-secret-1']) {
+			assert.ok(!(seen as string).includes(gone), `${gone} showed in the screenshot`);
+		}
+
+		assert.ok((seen as string).includes('•'));
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('one-time-code fields are covered whatever the settings', { skip }, async () => {
+	const page = await openPage('code');
+
+	try {
+		const before = await readPage(page);
+		const report = await maskPage(page, nothing);
+		const { fields } = await readPage(page);
+		const field = (label: string) => fields.find((candidate) => candidate['aria-label'] === label);
+
+		assert.equal(field('Code')?.value, bullets('123456'));
+		// A number field can't hold bullets, so it is hidden instead.
+		assert.equal(field('Number code')?.style, 'visibility: hidden;');
+
+		for (const digit of [1, 2, 3, 4]) assert.equal(field(`Digit ${digit}`)?.value, '•');
+
+		assert.equal(field('Name')?.value, 'Ada');
+		assert.equal(report.counts.secret, 6);
+
+		await unmaskPage(page);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});
+
+test('a chosen selector also covers matches inside open shadow roots', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		const before = await readPage(page);
+		const report = await maskPage(page, { ...nothing, selectors: ['.account-name'] });
+		const text = await textOf(page);
+
+		assert.deepEqual(report.selectors, { '.account-name': 2 });
+		assert.ok(!text.includes('Light Ltd') && !text.includes('Shadow Ltd'), text);
+
+		await unmaskPage(page);
 		assert.deepEqual(await readPage(page), before);
 	} finally {
 		await page.context().close();
