@@ -1,5 +1,5 @@
 import { act, screen, within } from '@testing-library/react';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi, type Mock } from 'vitest';
 import type { Flow, FlowList } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
@@ -61,7 +61,6 @@ describe('FlowEditor', () => {
 				id: 'a',
 				name: 'Flow a',
 				start: '/a',
-				access: 'logged-out',
 				state: 'active',
 				screens: [
 					{ id: 's1', name: 'A', kind: 'page', deleted: true },
@@ -116,7 +115,6 @@ describe('FlowEditor', () => {
 				id: 'a',
 				name: 'Flow a',
 				start: '/a',
-				access: 'logged-out',
 				state: 'active',
 				screens: [{ id: 's1', name: 'A', kind: 'page', deleted: false }],
 			},
@@ -253,6 +251,41 @@ describe('FlowEditor', () => {
 		await user.click(screen.getByRole('button', { name: 'Save flow' }));
 
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ id: 'a', access: 'logged-in' })]);
+	});
+
+	test('a save leaves the login setting out when the designer did not change it', async () => {
+		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.type(screen.getByLabelText('Name'), ' 2');
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		const [edit] = (bridge.saveFlows as Mock).mock.calls[0]?.[1] ?? [];
+
+		expect(edit).toMatchObject({ id: 'a', name: 'Flow a 2' });
+		expect(edit).not.toHaveProperty('access');
+	});
+
+	test('a login setting changed and changed back is left out too', async () => {
+		const list = listOf(flowFixture('a', []));
+		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+		await user.click(screen.getByRole('radio', { name: 'Logged in' }));
+		await user.click(screen.getByRole('radio', { name: 'Logged out' }));
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect((bridge.saveFlows as Mock).mock.calls[0]?.[1][0]).not.toHaveProperty('access');
+	});
+
+	test('a new flow always sends its login setting', async () => {
+		const { bridge, user } = renderWithApp(
+			<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />
+		);
+
+		await user.type(screen.getByLabelText('Name'), 'Checkout');
+		await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ access: 'unknown' })]);
 	});
 
 	test('the top bar shows the breadcrumb, and "Unsaved changes" once the form differs from what was opened', async () => {
@@ -473,7 +506,7 @@ describe('FlowEditor', () => {
 
 		expect(confirm).toHaveBeenCalledWith("Delete Flow a? A scan won't add it back.");
 		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			{ id: 'a', name: 'Flow a', start: '/a', access: 'logged-out', state: 'deleted', screens: [] },
+			{ id: 'a', name: 'Flow a', start: '/a', state: 'deleted', screens: [] },
 		]);
 		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 		vi.unstubAllGlobals();

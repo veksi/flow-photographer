@@ -26,13 +26,12 @@ const flow = (id: string, screens: string[]): Flow => ({
 });
 
 describe('toEdits', () => {
-	test('keeps what the editor sends, with the state and the deleted flags, and drops the rest', () => {
+	test('keeps what the editor sends, with the state and the deleted flags, and drops the rest, access included', () => {
 		expect(toEdits([flow('a', ['one'])])).toEqual([
 			{
 				id: 'a',
 				name: 'Flow a',
 				start: '/a',
-				access: 'logged-in',
 				state: 'ignored',
 				screens: [{ id: 'one', name: 'Screen one', kind: 'state', deleted: true }],
 			},

@@ -118,7 +118,8 @@ export interface FlowEdit {
 	id?: string;
 	name: string;
 	start: string;
-	access: Access;
+	/** Left out when the designer did not touch it: a save then keeps the stored setting. A new flow must carry it. */
+	access?: Access;
 	state: FlowState;
 	screens: ScreenEdit[];
 }

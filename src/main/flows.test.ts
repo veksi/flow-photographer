@@ -846,3 +846,77 @@ test('a resolved-in flow whose id is taken gets a free one', async () => {
 	);
 	assert.equal(list.flows.at(-1)?.start, '/contracts/1/signature');
 });
+
+test('a save without access keeps the login setting a scan filled in meanwhile', async () => {
+	const store = await freshStore();
+	const flow = (access: 'unknown' | 'logged-in'): ScannedFlow => ({
+		id: 'pay',
+		name: 'Pay',
+		start: '/pay',
+		access,
+		screens: [
+			{ id: 'form', name: 'Form', kind: 'page' },
+			{ id: 'done', name: 'Done', kind: 'page' },
+		],
+	});
+
+	// The editor opens on "Not sure", then a scan fills the login setting in.
+	const opened = (await store.applyScan(projectId, [flow('unknown')], now)).list.flows[0];
+
+	assert.ok(opened);
+	await store.applyScan(projectId, [flow('logged-in')], t1);
+
+	const { access: _access, ...reorder } = edit(opened, { screens: [...edit(opened).screens].reverse() });
+	const saved = await store.saveEdits(projectId, [reorder]);
+
+	assert.ok(saved.ok, JSON.stringify(!saved.ok && saved.errors));
+	assert.deepEqual(
+		saved.list.flows[0]?.screens.map((screen) => screen.id),
+		['done', 'form']
+	);
+	assert.deepEqual([saved.list.flows[0]?.access, saved.list.flows[0]?.accessFrom], ['logged-in', 'scan']);
+
+	const rescanned = (await store.applyScan(projectId, [flow('unknown')], t1)).list.flows[0];
+
+	assert.deepEqual([rescanned?.access, rescanned?.accessFrom], ['logged-in', 'scan']);
+});
+
+test('an edit with a changed access sets it as the designer’s, and an unchanged one does not', async () => {
+	const store = await freshStore();
+	const [pay] = (await scanned(store, ['pay'])).flows;
+
+	assert.ok(pay);
+
+	const unchanged = await store.saveEdits(projectId, [edit(pay)]);
+
+	assert.ok(unchanged.ok);
+	assert.deepEqual([unchanged.list.flows[0]?.access, unchanged.list.flows[0]?.accessFrom], ['unknown', 'scan']);
+
+	const changed = await store.saveEdits(projectId, [edit(pay, { access: 'logged-out' })]);
+
+	assert.ok(changed.ok);
+	assert.deepEqual([changed.list.flows[0]?.access, changed.list.flows[0]?.accessFrom], ['logged-out', 'designer']);
+});
+
+test('a new flow must say whether it needs a login', async () => {
+	const store = await freshStore();
+	const [pay] = (await scanned(store, ['pay'])).flows;
+
+	assert.ok(pay);
+
+	const noAccess = { name: 'Own', start: '/own', state: 'active' as const, screens: [] };
+	const refused = await store.saveEdits(projectId, [noAccess]);
+
+	assert.equal(refused.ok, false);
+	assert.deepEqual(!refused.ok && refused.errors, { '0.access': 'Choose whether it needs a login.' });
+
+	// An id that is not in the list is a new flow too.
+	const unknownId = await store.saveEdits(projectId, [{ ...noAccess, id: 'nope' }]);
+
+	assert.deepEqual(!unknownId.ok && unknownId.errors, { '0.access': 'Choose whether it needs a login.' });
+
+	// An access that is not one of the values is refused for an existing flow as well.
+	const bad = await store.saveEdits(projectId, [edit(pay, { access: 'maybe' as never })]);
+
+	assert.deepEqual(!bad.ok && bad.errors, { '0.access': 'Choose whether it needs a login.' });
+});

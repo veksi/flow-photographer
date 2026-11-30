@@ -34,7 +34,7 @@ export function FlowEditor({
 	const [draft] = useState(() => toEdits(existing ? [existing] : [])[0]);
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
-	const [access, setAccess] = useState<Access>(draft?.access ?? 'unknown');
+	const [access, setAccess] = useState<Access>(existing?.access ?? 'unknown');
 	const { rows, focusKey, addRow, move, change, remove, restore } = useScreenRows(
 		draft?.screens ?? [],
 		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
@@ -58,7 +58,8 @@ export function FlowEditor({
 			...(existing && { id: existing.id }),
 			name,
 			start: start.trim(),
-			access,
+			// Only a choice the designer made, or a new flow's: a scan may have filled in the stored one meanwhile.
+			...((!existing || access !== existing.access) && { access }),
 			state: existing?.state ?? 'active',
 			screens: rows.map((row) => ({
 				...(row.id && { id: row.id }),

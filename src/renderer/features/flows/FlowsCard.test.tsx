@@ -46,7 +46,6 @@ const editOf = (id: string, state: Flow['state']) => ({
 	id,
 	name: `Flow ${id}`,
 	start: `/${id}`,
-	access: 'logged-out',
 	state,
 	screens: [{ id: `${id}-home`, name: 'Home', kind: 'page', deleted: false }],
 });

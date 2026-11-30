@@ -129,7 +129,12 @@ function validateEdits(edits: FlowEdit[], list: FlowList): Record<string, string
 		if (flow?.id) flowIds.add(flow.id);
 		if (!text(flow?.name)) errors[`${i}.name`] = 'Enter a name.';
 		if (!text(flow?.start).startsWith('/')) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
-		if (!accessValues.includes(flow?.access)) errors[`${i}.access`] = 'Choose whether it needs a login.';
+		// Without an access the stored one stays, so only a new flow must carry one.
+		const isNew = !flow?.id || !byId.has(flow.id);
+
+		if (flow?.access === undefined ? isNew : !accessValues.includes(flow.access)) {
+			errors[`${i}.access`] = 'Choose whether it needs a login.';
+		}
 		if (!flowStates.includes(flow?.state)) errors[`${i}.state`] = 'Choose active, ignored or deleted.';
 		if (!Array.isArray(flow?.screens) || flow.screens.length > maxStoredScreens) {
 			errors[`${i}.screens`] = 'Not a list of screens.';
@@ -185,7 +190,7 @@ function keepUnsent<T extends { id: string }>(stored: T[], sent: T[]): T[] {
 
 /**
  * Applies the editor's flows to the list. A save changes only what it sends: changed names mark
- * items as edited, a changed access becomes the designer's, new items get ids, and the state and
+ * items as edited, a changed access becomes the designer's (an edit without one keeps the stored access), new items get ids, and the state and
  * deleted flags are taken as sent. Flows and screens left out are kept, in their place. `now` is
  * the ISO time a flow leaves `active`.
  */
@@ -219,8 +224,9 @@ function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 			id: old?.id ?? uniqueId(slug(name), taken),
 			name,
 			start,
-			access: edit.access,
-			accessFrom: old && old.access === edit.access ? old.accessFrom : ('designer' as const),
+			// An edit without an access keeps the stored one, so a form opened before a scan can't undo it.
+			access: edit.access ?? old?.access ?? 'unknown',
+			accessFrom: !old || (edit.access !== undefined && edit.access !== old.access) ? 'designer' : old.accessFrom,
 			origin: old?.origin ?? 'designer',
 			edited: old ? old.edited || old.name !== name || old.start !== start : true,
 			missing: old?.missing ?? false,
