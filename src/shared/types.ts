@@ -160,6 +160,55 @@ export interface Variant {
  */
 export type Target = ({ testId: string } | { role: string; name: string } | { text: string }) & { nth?: number };
 
+/** What one step of a recipe does, and what it needs. */
+export const stepKinds = ['open', 'click', 'fill', 'choose', 'press', 'wait'] as const;
+export type StepKind = (typeof stepKinds)[number];
+
+/**
+ * One step of a recipe. `open`: `value` is the path. `click`: `target`. `fill`: `target` and `value`.
+ * `choose`: `target` and `value` (the option's label). `press`: `value` is Enter, Escape, Tab, ArrowUp,
+ * ArrowDown, ArrowLeft or ArrowRight. `wait`: `value` (text to see) or `ms` (at most 5000).
+ */
+export interface RecipeStep {
+	do: StepKind;
+	target?: Target;
+	value?: string;
+	ms?: number;
+}
+
+/** Where a recipe must end up for a screen to count as reached. */
+export interface EndCheck {
+	/** The page's path with ids replaced by `*`. */
+	path: string;
+	status: number;
+	/** The first visible heading (else the page title), lower-cased, with digits as `#`. */
+	heading: string;
+}
+
+/** The steps that reach a screen, and how to tell that they did. */
+export interface Recipe {
+	steps: RecipeStep[];
+	end: EndCheck;
+	/** The language the recipe was recorded in; null is the app's default. */
+	language: string | null;
+	/** ISO time. */
+	savedAt: string;
+	/** Why the last replay failed; null while it works. */
+	broken: string | null;
+}
+
+/** A screen's recipes: one for every variant, and one for each language variant that needed its own. */
+export interface ScreenRecipes {
+	recipe: Recipe | null;
+	byVariant: Record<string, Recipe>;
+}
+
+/** All recipes of a project, keyed by `screenStoreKey`. */
+export interface RecipeBook {
+	version: 1;
+	screens: Record<string, ScreenRecipes>;
+}
+
 /** The kinds of personal data that are covered before a screenshot. */
 export const detectors = ['email', 'iban', 'phone', 'card'] as const;
 export type Detector = (typeof detectors)[number];

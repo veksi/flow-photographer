@@ -1,0 +1,160 @@
+import type { Page } from 'playwright-core';
+import type { EndCheck, Recipe, RecipeStep, Target } from '../../shared/types.ts';
+import { stepKinds } from '../../shared/types.ts';
+
+/**
+ * Recipes: the steps that reach a screen, and the check that a replay ended on the right one.
+ * A recipe can come from a teammate's shared project, so `isRecipe` accepts nothing it does not
+ * know, and replay still asks every action's question again (`replay.ts`).
+ */
+
+/** Most steps in a recipe: a flow of 15 screens at 40 actions each, with room to spare. */
+export const maxSteps = 1000;
+const maxText = 2000;
+export const maxWaitMs = 5000;
+export const pressKeys = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] as const;
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** An id looks like all digits, a UUID, or 6 or more letters and digits with a digit among them. */
+function isIdSegment(segment: string): boolean {
+	return /^\d+$/.test(segment) || uuid.test(segment) || (/^[a-z0-9]{6,}$/i.test(segment) && /\d/.test(segment));
+}
+
+function patternOfPath(path: string): string {
+	const pattern = path
+		.split('/')
+		.map((segment) => (isIdSegment(segment) ? '*' : segment))
+		.join('/');
+
+	return pattern.length > 1 ? pattern.replace(/\/+$/, '') || '/' : '/';
+}
+
+/**
+ * The path of a page with its ids as `*`, so `/offers/42` and `/offers/43` are the same screen.
+ * A hash route (`#/offers/42`) counts as a path of its own; a query, and a hash that is not a
+ * route, are left out.
+ */
+export function pathPattern(url: string): string {
+	let parsed: URL;
+
+	try {
+		parsed = new URL(url);
+	} catch {
+		return '/';
+	}
+
+	const path = patternOfPath(parsed.pathname);
+
+	if (!parsed.hash.startsWith('#/')) return path;
+
+	const route = parsed.hash.slice(1).split('?')[0] ?? '';
+
+	return `${path}#${patternOfPath(route)}`;
+}
+
+/** A heading compared across runs: lower case, one space between words, numbers as `#`. */
+export function normalizeHeading(text: string): string {
+	return text.trim().replace(/\s+/g, ' ').toLowerCase().replace(/\d+/g, '#');
+}
+
+/** What the page shows now: its path pattern, the status of its document and its first heading. */
+export async function endCheckOf(page: Page, status: number): Promise<EndCheck> {
+	const heading = await page.evaluate(() => {
+		const visible = [...document.querySelectorAll('h1')].find((element) => element.checkVisibility());
+
+		return (visible?.textContent?.trim() || document.title).slice(0, 200);
+	});
+
+	return { path: pathPattern(page.url()), status, heading: normalizeHeading(heading) };
+}
+
+/** Null when the page is the one the recipe ended on, otherwise why not. */
+export function matchesEnd(
+	expected: EndCheck,
+	seen: EndCheck & { loginPage: boolean },
+	compareHeading: boolean
+): string | null {
+	if (seen.loginPage) return 'Ended on a login page.';
+	if (seen.status !== expected.status) return `The page answered ${seen.status}.`;
+	if (seen.path !== expected.path) return `Ended on ${seen.path} instead of ${expected.path}.`;
+	if (compareHeading && seen.heading !== expected.heading) {
+		return `The heading was "${seen.heading}", not "${expected.heading}".`;
+	}
+
+	return null;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === 'string' && value.length <= maxText;
+const hasOnly = (value: Record<string, unknown>, keys: string[]) =>
+	Object.keys(value).every((key) => keys.includes(key));
+
+function isTarget(value: unknown): value is Target {
+	if (!isObject(value)) return false;
+	if (value['nth'] !== undefined && !(Number.isInteger(value['nth']) && (value['nth'] as number) >= 0)) return false;
+
+	if (hasOnly(value, ['testId', 'nth']) && 'testId' in value) return isText(value['testId']);
+	if (hasOnly(value, ['role', 'name', 'nth']) && 'role' in value) return isText(value['role']) && isText(value['name']);
+	if (hasOnly(value, ['text', 'nth']) && 'text' in value) return isText(value['text']);
+
+	return false;
+}
+
+/** A path on the test host: one slash first, no scheme, host or backslash. */
+const isLocalPath = (value: unknown): value is string =>
+	isText(value) && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\');
+
+function isStep(value: unknown): value is RecipeStep {
+	if (!isObject(value) || !hasOnly(value, ['do', 'target', 'value', 'ms'])) return false;
+
+	const { target, value: text, ms } = value;
+	const kind = value['do'];
+
+	if (!stepKinds.includes(kind as RecipeStep['do'])) return false;
+
+	switch (kind) {
+		case 'open':
+			return isLocalPath(text) && target === undefined && ms === undefined;
+		case 'click':
+			return isTarget(target) && text === undefined && ms === undefined;
+		case 'fill':
+		case 'choose':
+			return isTarget(target) && isText(text) && ms === undefined;
+		case 'press':
+			return pressKeys.includes(text as (typeof pressKeys)[number]) && target === undefined && ms === undefined;
+		default:
+			// wait: text to see, or a pause.
+			return (
+				target === undefined &&
+				((isText(text) && ms === undefined) ||
+					(text === undefined && typeof ms === 'number' && Number.isInteger(ms) && ms >= 0 && ms <= maxWaitMs))
+			);
+	}
+}
+
+function isEnd(value: unknown): value is EndCheck {
+	return (
+		isObject(value) &&
+		hasOnly(value, ['path', 'status', 'heading']) &&
+		isText(value['path']) &&
+		Number.isInteger(value['status']) &&
+		isText(value['heading'])
+	);
+}
+
+/** Whether `value` is a recipe this app could have written: known kinds and keys, nothing oversized. */
+export function isRecipe(value: unknown): value is Recipe {
+	return (
+		isObject(value) &&
+		hasOnly(value, ['steps', 'end', 'language', 'savedAt', 'broken']) &&
+		Array.isArray(value['steps']) &&
+		value['steps'].length <= maxSteps &&
+		value['steps'].every(isStep) &&
+		isEnd(value['end']) &&
+		(value['language'] === null || isText(value['language'])) &&
+		isText(value['savedAt']) &&
+		(value['broken'] === null || isText(value['broken']))
+	);
+}

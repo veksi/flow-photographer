@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { RecipeStep } from '../../shared/types.ts';
+import { describeStep } from '../../shared/recipe-text.ts';
+import { offerRecipe } from '../testing/recipes.ts';
+import { isRecipe, matchesEnd, maxSteps, normalizeHeading, pathPattern } from './recipe.ts';
+
+const base = 'https://x.example.com';
+
+test('pathPattern: ids become *, words and the query do not', () => {
+	assert.equal(pathPattern(`${base}/offers/42`), '/offers/*');
+	assert.equal(pathPattern(`${base}/offers/3f2a9c1e-8b7d-4c1a-9e2f-0a1b2c3d4e5f/edit`), '/offers/*/edit');
+	assert.equal(pathPattern(`${base}/users/ab12cd34`), '/users/*');
+	assert.equal(pathPattern(`${base}/offers/new`), '/offers/new');
+	assert.equal(pathPattern(`${base}/offers?page=2`), '/offers');
+	assert.equal(pathPattern(`${base}/offers/`), '/offers');
+	assert.equal(pathPattern(`${base}/`), '/');
+	// Letters only, or too short, stay as they are.
+	assert.equal(pathPattern(`${base}/settings/profile/v2`), '/settings/profile/v2');
+	assert.equal(pathPattern(`${base}/abcdef`), '/abcdef');
+});
+
+test('pathPattern: a hash route counts, its query and a plain hash do not', () => {
+	assert.equal(pathPattern(`${base}/#/offers/42`), '/#/offers/*');
+	assert.equal(pathPattern(`${base}/app#/offers/42?tab=1`), '/app#/offers/*');
+	assert.equal(pathPattern(`${base}/offers#section-2`), '/offers');
+});
+
+test('normalizeHeading: lower case, one space, numbers as #', () => {
+	assert.equal(normalizeHeading('  Offer   42 '), 'offer #');
+	assert.equal(normalizeHeading('Order 12 of 300'), 'order # of #');
+});
+
+const expected = { path: '/offers/*', status: 200, heading: 'offer #' };
+const seen = { ...expected, loginPage: false };
+
+test('matchesEnd says why a screen was not reached', () => {
+	assert.equal(matchesEnd(expected, seen, true), null);
+	assert.equal(matchesEnd(expected, { ...seen, path: '/offers' }, true), 'Ended on /offers instead of /offers/*.');
+	assert.equal(matchesEnd(expected, { ...seen, status: 404 }, true), 'The page answered 404.');
+	assert.equal(matchesEnd(expected, { ...seen, loginPage: true }, true), 'Ended on a login page.');
+	assert.equal(matchesEnd(expected, { ...seen, heading: 'offers' }, true), 'The heading was "offers", not "offer #".');
+});
+
+test('matchesEnd leaves the heading out when asked', () => {
+	assert.equal(matchesEnd(expected, { ...seen, heading: 'offers' }, false), null);
+	assert.equal(matchesEnd(expected, { ...seen, path: '/offers' }, false), 'Ended on /offers instead of /offers/*.');
+});
+
+test('isRecipe accepts a valid recipe', () => {
+	assert.equal(isRecipe(offerRecipe), true);
+	assert.equal(isRecipe({ ...offerRecipe, language: 'hr', broken: 'The page answered 404.' }), true);
+	assert.equal(
+		isRecipe({
+			...offerRecipe,
+			steps: [
+				{ do: 'press', value: 'Enter' },
+				{ do: 'wait', ms: 2000 },
+				{ do: 'wait', value: 'Ready' },
+				{ do: 'click', target: { text: 'Edit', nth: 1 } },
+			],
+		}),
+		true
+	);
+});
+
+const withSteps = (steps: unknown): unknown => ({ ...offerRecipe, steps });
+const step = (value: unknown): unknown => withSteps([value]);
+
+test('isRecipe refuses what a recipe cannot hold', () => {
+	assert.equal(isRecipe(null), false);
+	assert.equal(isRecipe('recipe'), false);
+	assert.equal(isRecipe({ ...offerRecipe, steps: 'none' }), false);
+	assert.equal(isRecipe({ ...offerRecipe, extra: 1 }), false);
+	assert.equal(isRecipe({ ...offerRecipe, end: { path: '/', status: '200', heading: '' } }), false);
+	assert.equal(isRecipe({ ...offerRecipe, language: 5 }), false);
+	assert.equal(isRecipe({ ...offerRecipe, broken: undefined }), false);
+	assert.equal(isRecipe({ ...offerRecipe, savedAt: undefined }), false);
+});
+
+test('isRecipe checks every step', () => {
+	assert.equal(isRecipe(step({ do: 'teleport', value: '/x' })), false);
+	assert.equal(isRecipe(step({ do: 'click', target: { id: 'x' } })), false);
+	assert.equal(isRecipe(step({ do: 'click', target: { testId: 'x', text: 'y' } })), false);
+	assert.equal(isRecipe(step({ do: 'click', target: { role: 'button' } })), false);
+	assert.equal(isRecipe(step({ do: 'click', target: { testId: 'x', nth: -1 } })), false);
+	assert.equal(isRecipe(step({ do: 'click' })), false);
+	assert.equal(isRecipe(step({ do: 'click', target: { testId: 'x' }, extra: true })), false);
+	assert.equal(isRecipe(step({ do: 'fill', target: { testId: 'x' } })), false);
+	assert.equal(isRecipe(step({ do: 'press', value: 'F5' })), false);
+	assert.equal(isRecipe(step({ do: 'wait' })), false);
+	assert.equal(isRecipe(step({ do: 'wait', ms: 5001 })), false);
+	assert.equal(isRecipe(step({ do: 'wait', ms: -1 })), false);
+	// A path is on the test host: one slash, never a host or a scheme.
+	assert.equal(isRecipe(step({ do: 'open', value: '//evil.example.com/x' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: 'https://evil.example.com/x' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/\\evil.example.com' })), false);
+	assert.equal(isRecipe(step({ do: 'open', value: '/offers' })), true);
+});
+
+test('isRecipe caps the size of values and of the recipe', () => {
+	const fill = (value: string): RecipeStep => ({ do: 'fill', target: { testId: 'x' }, value });
+
+	assert.equal(isRecipe(withSteps([fill('a'.repeat(2000))])), true);
+	assert.equal(isRecipe(withSteps([fill('a'.repeat(2001))])), false);
+	// Ruling F8: the cap fits a long flow (15 screens at 40 actions each), so 201 steps are fine.
+	const tabs = (length: number) => withSteps(Array.from({ length }, () => ({ do: 'press', value: 'Tab' })));
+
+	assert.equal(isRecipe(tabs(201)), true);
+	assert.equal(isRecipe(tabs(maxSteps)), true);
+	assert.equal(isRecipe(tabs(maxSteps + 1)), false);
+	assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, heading: 'h'.repeat(2001) } }), false);
+});
+
+test('describeStep says a step in plain words', () => {
+	const steps: [RecipeStep, string][] = [
+		[{ do: 'open', value: '/offers' }, 'Open /offers'],
+		[{ do: 'click', target: { testId: 'new-offer' } }, 'Click test id "new-offer"'],
+		[{ do: 'click', target: { role: 'link', name: 'Offer 42' } }, 'Click "Offer 42"'],
+		[{ do: 'click', target: { text: 'Edit', nth: 1 } }, 'Click "Edit" (number 2)'],
+		[
+			{ do: 'fill', target: { role: 'textbox', name: 'Company name' }, value: 'Test Company' },
+			'Type "Test Company" into "Company name"',
+		],
+		[
+			{ do: 'choose', target: { role: 'combobox', name: 'Country' }, value: 'Slovenia' },
+			'Choose "Slovenia" in "Country"',
+		],
+		[{ do: 'press', value: 'Enter' }, 'Press Enter'],
+		[{ do: 'wait', value: 'Ready' }, 'Wait for "Ready"'],
+		[{ do: 'wait', ms: 2000 }, 'Wait 2 s'],
+		[{ do: 'wait', ms: 500 }, 'Wait 0.5 s'],
+	];
+
+	for (const [input, text] of steps) assert.equal(describeStep(input), text);
+});
