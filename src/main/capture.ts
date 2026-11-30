@@ -35,6 +35,7 @@ export { doneMessage };
  */
 
 const flowTimeoutMs = 10 * 60_000;
+const unreachable = "The test address can't be reached. Check the address, and whether it needs VPN.";
 
 /** The short commit of the app repo; null when it is not a git repo. */
 async function gitCommit(appRepo: string): Promise<string | null> {
@@ -309,15 +310,19 @@ export function createCaptureManager({
 			}
 
 			// Flows that start logged out never need the session; the others use it when it is good.
-			const loggedIn = jobs.some(({ flow }) => flow.access !== 'logged-out')
-				? (await checkSession(projectId)).state === 'logged-in'
-				: false;
+			const session = jobs.some(({ flow }) => flow.access !== 'logged-out') ? await checkSession(projectId) : null;
+			const loggedIn = session?.state === 'logged-in';
 
 			if (!loggedIn && jobs.some(({ flow }) => flow.access === 'logged-in')) {
+				// A site that can't be reached says nothing about the login.
+				const cantTell = session?.state === 'unreachable' || session?.state === 'error';
+
 				return emit({
 					projectId,
 					state: 'failed',
-					message: 'Log in first: use the Log in card, then take the screenshots.',
+					message: cantTell
+						? session.message || unreachable
+						: 'Log in first: use the Log in card, then take the screenshots.',
 				});
 			}
 
@@ -356,7 +361,8 @@ export function createCaptureManager({
 				await server.close().catch(() => undefined);
 			}
 		} catch (error) {
-			emit({ projectId, state: 'failed', message: plain(error) });
+			// A browser launch error carries its whole call log; the first line says what happened.
+			emit({ projectId, state: 'failed', message: firstLine(plain(error)) });
 		} finally {
 			running = null;
 		}

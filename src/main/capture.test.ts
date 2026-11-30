@@ -106,6 +106,7 @@ async function setup(
 	options: {
 		handlers?: Record<string, Handler>;
 		session?: SessionStatus['state'] | (() => SessionStatus['state']);
+		sessionMessage?: string;
 		busy?: string | null;
 		appRepo?: boolean;
 		projectVariants?: Variants;
@@ -154,7 +155,10 @@ async function setup(
 
 			const { session = 'logged-in' } = options;
 
-			return { state: typeof session === 'function' ? session() : session };
+			return {
+				state: typeof session === 'function' ? session() : session,
+				...(options.sessionMessage ? { message: options.sessionMessage } : {}),
+			};
 		},
 		launchServer: async () => {
 			stats.launched += 1;
@@ -277,14 +281,25 @@ test('no Chromium refuses the run', (t) =>
 	refused(t, 'Install the browser for logging in first (see Setup).', some, { browserInstalled: false }));
 
 test('a logged-in flow with a session that is not good refuses the run', async (t) => {
-	for (const session of ['expired', 'none', 'unreachable'] as const) {
-		await refused(
-			t,
-			'Log in first: use the Log in card, then take the screenshots.',
-			[flowOf('a', [screenOf('x')], { access: 'logged-in' }), flowOf('b', [screenOf('y')])],
-			{ session }
-		);
+	const flows = [flowOf('a', [screenOf('x')], { access: 'logged-in' }), flowOf('b', [screenOf('y')])];
+
+	for (const session of ['expired', 'none'] as const) {
+		await refused(t, 'Log in first: use the Log in card, then take the screenshots.', flows, { session });
 	}
+});
+
+test("a test address the session check can't reach is refused as that, not as a missing login", async (t) => {
+	const flows = [flowOf('a', [screenOf('x')], { access: 'logged-in' })];
+	const message = 'net::ERR_CONNECTION_REFUSED Check the address, and whether it needs VPN.';
+
+	await refused(t, message, flows, { session: 'unreachable', sessionMessage: message });
+	await refused(t, "The test address can't be reached. Check the address, and whether it needs VPN.", flows, {
+		session: 'unreachable',
+	});
+	await refused(t, "Couldn't open the browser: Boom.", flows, {
+		session: 'error',
+		sessionMessage: "Couldn't open the browser: Boom.",
+	});
 });
 
 test('scope picks active flows and live screens only', async (t) => {
@@ -614,7 +629,9 @@ test('the browser always closes, and the failure never shows the way into it', a
 	const failing = await setup(t, some, {
 		connect: async () => {
 			server += 1;
-			throw new Error('connect ECONNREFUSED ws://127.0.0.1:1/secret-path');
+			throw new Error(
+				'connect ECONNREFUSED ws://127.0.0.1:1/secret-path\nCall log:\n  - <ws connecting> ws://127.0.0.1:1/secret-path'
+			);
 		},
 	});
 
