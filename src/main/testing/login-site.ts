@@ -16,7 +16,8 @@ import { createServer } from 'node:http';
  * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
  * width-dependent menu), `/people` (made-up personal data in text, fields, attributes, a shadow root
  * and a frame, for the masking tests), `/code` (one-time-code fields), `/late` (an email that arrives
- * from `/late-data` 300 ms after the page loaded), `/no-shot` (its script breaks the masking, so a
+ * from `/late-data` 300 ms after the page loaded), `/spa` (a click changes the route and loads its
+ * heading and an email from `/late-data`), `/no-shot` (its script breaks the masking, so a
  * screenshot of it fails), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
@@ -156,6 +157,29 @@ const latePage = page(
 	</script>`
 );
 
+/**
+ * A single-page app: "Open contact" changes the route without loading a document, and the heading and
+ * an email come from `/late-data` 300 ms later.
+ */
+const spaPage = page(
+	'Contacts',
+	`<h1>Contacts</h1>
+	<p id="contact"></p>
+	<button type="button" id="open">Open contact</button>
+	<script>
+		document.getElementById('open').addEventListener('click', () => {
+			history.pushState(null, '', '/spa/contact');
+			document.querySelector('h1').textContent = 'Loading';
+			fetch('/late-data')
+				.then((response) => response.json())
+				.then((data) => {
+					document.querySelector('h1').textContent = 'Contact';
+					document.getElementById('contact').textContent = 'Contact: ' + data.email;
+				});
+		});
+	</script>`
+);
+
 /** A page whose own script replaces `Symbol.for`, which the masking needs: its screenshot fails. */
 const noShotPage = page('No shot', `<h1>No shot</h1><script>Symbol.for = () => { throw new Error('No.'); };</script>`);
 
@@ -247,6 +271,7 @@ export function startLoginSite(): Promise<LoginSite> {
 		} else if (pathname === '/people') html(peoplePage);
 		else if (pathname === '/code') html(codePage);
 		else if (pathname === '/late') html(latePage);
+		else if (pathname === '/spa') html(spaPage);
 		else if (pathname === '/no-shot') html(noShotPage);
 		else if (pathname === '/late-data') {
 			setTimeout(() => text('application/json', JSON.stringify({ email: 'jane.doe@example.com' })), 300);

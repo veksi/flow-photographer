@@ -749,6 +749,27 @@ test('a replayed screen is shot once the data it loads late is on the page', { s
 	assert.equal(entry?.masked.counts.email, 1);
 });
 
+test('a replayed click that only changes the route waits for the data it loads, and covers it', { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = flowOf('spa', '/spa', [screenOf('contact', 'Contact')]);
+	const fake = fakeClaude(async () => ({ screens: [{ id: 'contact', outcome: 'couldnt', reason: 'Not asked.' }] }));
+
+	// The heading comes with the data, 300 ms after the click; the click loads no new document.
+	await s.recipes.save(s.project.id, refFor('spa', 'contact'), null, {
+		...openRecipe('/spa', 'contacts', [{ do: 'click', target: { role: 'button', name: 'Open contact' } }]),
+		end: { path: '/spa/contact', status: 200, heading: 'contact' },
+	});
+
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake));
+	const entry = (await s.captures.get(s.project.id)).screens[screenStoreKey('spa', 'contact')]?.captures['default'];
+
+	assert.equal(fake.calls.length, 0);
+	assert.equal((await recipesOf(s, 'spa', 'contact'))?.recipe?.broken, null);
+	assert.equal((await attemptOf(s, 'spa', 'contact'))?.outcome, 'taken');
+	assert.equal(outcome.taken, 1);
+	assert.equal(entry?.masked.counts.email, 1);
+});
+
 test('run folders are removed afterwards, also when Claude fails or the runner throws', { skip }, async (t) => {
 	const s = await setup(t);
 	const runs = path.join(s.dataDir, 'runs');

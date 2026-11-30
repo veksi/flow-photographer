@@ -1,4 +1,4 @@
-import type { Browser, BrowserContext, Page, Request } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { detectors } from '../../shared/types.ts';
 import type { EndCheck, RecipeStep } from '../../shared/types.ts';
 import { isSameHost } from '../address.ts';
@@ -6,6 +6,7 @@ import { connectBrowser } from '../browser.ts';
 import { isLoginPage, probeLoginFields } from '../login-page.ts';
 import { probeAddress } from '../probe.ts';
 import { openFlowContext } from './context.ts';
+import type { FlowContext } from './context.ts';
 import type { Guard } from './guards.ts';
 import { maskString, maskedScreenshot } from './mask.ts';
 import { actionRefusal, filePickerRefusal, formatOutline, locate, readOutline, secretFieldRefusal } from './outline.ts';
@@ -135,9 +136,6 @@ const sentences = {
 
 /** Each action gets this long to find its element, act, and for its page to load. */
 const actionTimeoutMs = 10_000;
-/** A page counts as settled after this long with no request in flight, or after `settleMaxMs`. */
-const quietMs = 500;
-const settleMaxMs = 5000;
 /** How long the guard gets to bring a page back from another host. */
 const recoverMs = 10_000;
 
@@ -198,10 +196,9 @@ export function createToolSession(options: {
 			return !(result.ok && result.loginPage);
 		});
 
-	let opened: Promise<{ context: BrowserContext; page: Page; guard: Guard }> | null = null;
+	let opened: Promise<FlowContext> | null = null;
 	let closing: Promise<void> | null = null;
 	let queue: Promise<unknown> = Promise.resolve();
-	const inFlight = new Set<Request>();
 	/** The last outline, so refs resolve. */
 	let outline: OutlineItem[] = [];
 	/** Every action that went through since the flow's start: what a capture's recipe is made of. */
@@ -226,38 +223,17 @@ export function createToolSession(options: {
 			variant: settings.variant,
 			storageStatePath: usesSession ? sessionPath : null,
 			guard: { base, allowFormSubmit: settings.allowFormSubmit, allowedWritePaths: settings.allowedWritePaths },
-		}).then(
-			(flow) => {
-				flow.page.on('request', (request) => inFlight.add(request));
-				flow.page.on('requestfinished', (request) => inFlight.delete(request));
-				flow.page.on('requestfailed', (request) => inFlight.delete(request));
-
-				return flow;
-			},
-			(error: unknown) => {
-				opened = null;
-				throw error;
-			}
-		);
+		}).catch((error: unknown) => {
+			opened = null;
+			throw error;
+		});
 
 		return opened;
 	}
 
-	/** Loaded, and no request in flight for a moment (at most a few seconds), so late data is on the page. */
-	async function settle(page: Page): Promise<void> {
-		await page.waitForLoadState('load', { timeout: actionTimeoutMs }).catch(() => undefined);
-
-		const deadline = Date.now() + settleMaxMs;
-		let quietSince = Date.now();
-
-		while (Date.now() < deadline) {
-			if (inFlight.size > 0) quietSince = Date.now();
-			else if (Date.now() - quietSince >= quietMs) break;
-
-			await delay(50);
-		}
-
-		await page.waitForLoadState('load', { timeout: actionTimeoutMs }).catch(() => undefined);
+	/** Loaded, and no request in flight for a moment, so late data is on the page. */
+	async function settle(): Promise<void> {
+		await (await open()).settle();
 	}
 
 	/**
@@ -273,7 +249,7 @@ export function createToolSession(options: {
 			if (Date.now() - start > recoverMs) return false;
 		}
 
-		await settle(page);
+		await settle();
 
 		return !away();
 	}
@@ -541,7 +517,7 @@ export function createToolSession(options: {
 
 		const outcome = await actionTools[name](page, guard, args);
 
-		if (name !== 'wait') await settle(page);
+		if (name !== 'wait') await settle();
 
 		const recovered = await backOnHost(page);
 		const guardRefusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
@@ -586,7 +562,7 @@ export function createToolSession(options: {
 			items = await readOutline(page);
 		} catch {
 			// The page was between documents; once it has loaded, look again.
-			await settle(page);
+			await settle();
 			items = await readOutline(page);
 		}
 
@@ -614,7 +590,7 @@ export function createToolSession(options: {
 
 		if (!(await backOnHost(page))) return refused(sentences.offHost, detail);
 
-		await settle(page);
+		await settle();
 
 		const status = guard.status();
 

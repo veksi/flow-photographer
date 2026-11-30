@@ -175,7 +175,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 	/** Plays a recipe in a fresh context of the variant and, when it reaches the screen, takes the shot. */
 	async function replay(variant: Variant, recipe: Recipe): Promise<Replayed> {
-		const { context, page, guard } = await openFlowContext(deps.browser, {
+		const { context, page, guard, settle } = await openFlowContext(deps.browser, {
 			variant,
 			storageStatePath: usesSession ? deps.sessionPath : null,
 			guard: {
@@ -196,12 +196,15 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				language: variant.language,
 				guard,
 				allowFormSubmit: project.allowFormSubmit,
+				settle,
 				...(usesSession ? { sessionGone } : {}),
 			});
 
 			if (!result.ok) return { ...result, shotFailed: false, blocked: guard.blockedWrites() };
 
-			// The replay settled the page after its last step, so late data is on it.
+			// Once more right before the masking, so nothing arrives between it and the shot.
+			await settle();
+
 			try {
 				const shot = await maskedScreenshot(page, project.masking);
 

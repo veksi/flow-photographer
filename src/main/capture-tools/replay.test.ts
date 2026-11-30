@@ -53,7 +53,7 @@ async function replay(
 
 	const { loggedIn = true, allowFormSubmit = false, language = null } = options;
 	const path = loggedIn ? await storageState(t) : null;
-	const { context, page, guard } = await openFlowContext(browser, {
+	const { context, page, guard, settle } = await openFlowContext(browser, {
 		variant: defaultVariant,
 		storageStatePath: path,
 		guard: { base: site.url, allowFormSubmit, allowedWritePaths: [] },
@@ -67,6 +67,7 @@ async function replay(
 		language,
 		guard,
 		allowFormSubmit,
+		settle,
 		...(options.sessionGone ? { sessionGone: options.sessionGone } : {}),
 	});
 
@@ -275,6 +276,7 @@ test('replay never throws for what a page does', async () => {
 		language: null,
 		guard,
 		allowFormSubmit: false,
+		settle: async () => undefined,
 	});
 
 	assert.equal(readings, 1);

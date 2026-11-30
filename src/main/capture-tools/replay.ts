@@ -11,6 +11,8 @@ export interface ReplayOptions {
 	language: string | null;
 	guard: Guard;
 	allowFormSubmit: boolean;
+	/** The flow context's settle: after each step, so the data a step loads is on the page before the next. */
+	settle: () => Promise<void>;
 	/**
 	 * Given in a flow that runs with the saved session: asked once, the first time a step lands on a
 	 * login page. True (the session is gone) ends the replay as expired; false makes the page an
@@ -23,7 +25,6 @@ export type ReplayResult = { ok: true } | { ok: false; reason: string; expired: 
 
 /** Each step gets this long to find its element and to act. */
 const stepTimeoutMs = 10_000;
-const idleTimeoutMs = 5000;
 
 /** What a step says about the element it is for, as a name a designer knows. */
 function nameOf(target: Target): string {
@@ -44,12 +45,6 @@ async function onLoginPage(page: Page, testAddress: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
-}
-
-/** Waits for the page to be done with a step: loaded, and quiet for a moment if it can be. */
-async function settle(page: Page): Promise<void> {
-	await page.waitForLoadState('load', { timeout: stepTimeoutMs }).catch(() => undefined);
-	await page.waitForLoadState('networkidle', { timeout: idleTimeoutMs }).catch(() => undefined);
 }
 
 /** Runs one step, asking the live tools' question before anything that acts. Throws a StepFailure. */
@@ -167,7 +162,8 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 
 		if (refusal) return { ok: false, reason: refusal, expired: false };
 
-		if (failure === null) await settle(page);
+		// Also after a click that only changes the route: its data comes later, and the end check reads it.
+		if (failure === null) await options.settle();
 
 		// In a session flow, a login page may mean the session is gone, whatever step got there.
 		if (options.sessionGone && !sessionChecked && (await onLoginPage(page, options.testAddress))) {
