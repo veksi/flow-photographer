@@ -401,6 +401,20 @@ export interface ScanEvent {
 	message?: string;
 }
 
+/** What a run takes: every active flow, some flows, or some screens. */
+export type CaptureScope =
+	| { kind: 'project' }
+	| { kind: 'flows'; flowIds: string[] }
+	| { kind: 'screens'; screens: ScreenRef[] };
+
+export interface CaptureEvent {
+	projectId: string;
+	state: 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
+	message?: string;
+	/** With `done` and `cancelled`. */
+	summary?: RunSummary;
+}
+
 export interface SetupItem {
 	id: string;
 	/** What is checked, as the designer reads it. */

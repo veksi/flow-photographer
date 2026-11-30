@@ -1,0 +1,362 @@
+import type { Browser, BrowserServer } from 'playwright-core';
+import { doneMessage } from '../shared/run-summary.ts';
+import type {
+	BlockedWrite,
+	CaptureEvent,
+	CaptureScope,
+	Flow,
+	Project,
+	RunSummary,
+	Screen,
+	SessionStatus,
+	Variant,
+	Variants,
+} from '../shared/types.ts';
+import { chosenVariants, isSubset } from '../shared/variants.ts';
+import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
+import { expiredReason, takeFlow } from './capture-flow.ts';
+import type { FlowJob, FlowOutcome } from './capture-flow.ts';
+import type { CaptureStore } from './captures.ts';
+import { runClaude as defaultRunClaude } from './claude.ts';
+import type { RunClaude } from './claude.ts';
+import type { FlowStore } from './flows.ts';
+import { firstLine } from './probe.ts';
+import type { ProjectStore } from './projects.ts';
+import type { RecipeStore } from './recipes.ts';
+import { run } from './run.ts';
+
+export { doneMessage };
+
+/**
+ * One run at a time: takes the screens a scope names, flow by flow in list order, in the variants the
+ * designer chose. Each flow is `takeFlow`'s; this adds what spans flows: the refusals before anything
+ * starts, the browser, the session, and the summary.
+ */
+
+const flowTimeoutMs = 10 * 60_000;
+
+/** The short commit of the app repo; null when it is not a git repo. */
+async function gitCommit(appRepo: string): Promise<string | null> {
+	const result = await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: appRepo });
+
+	return result.ok && result.stdout ? result.stdout : null;
+}
+
+type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
+
+/** The flows and live screens a scope names, in list order, each screen once. `place` counts a flow's live screens. */
+function jobsOf(project: Project, flows: Flow[], scope: CaptureScope): Job[] {
+	const wanted = (flow: Flow): Set<string> | null => {
+		if (scope.kind === 'project') return new Set(flow.screens.map((screen) => screen.id));
+		if (scope.kind === 'flows')
+			return scope.flowIds.includes(flow.id) ? new Set(flow.screens.map(({ id }) => id)) : null;
+
+		const ids = scope.screens.filter((ref) => ref.flowId === flow.id).map((ref) => ref.screenId);
+
+		return ids.length ? new Set(ids) : null;
+	};
+
+	return flows.flatMap((flow): Job[] => {
+		const ids = flow.state === 'active' ? wanted(flow) : null;
+		const live = flow.screens.filter((screen) => !screen.deleted);
+		const screens = live.flatMap((screen: Screen, index) =>
+			ids?.has(screen.id) ? [{ screen, place: index + 1 }] : []
+		);
+
+		return screens.length ? [{ project, flow, screens }] : [];
+	});
+}
+
+interface RunContext {
+	project: Project;
+	jobs: Job[];
+	variants: Variant[];
+	loggedIn: boolean;
+	commit: string | null;
+	browser: Browser;
+	endpoint: string;
+	signal: AbortSignal;
+	/** An error's message without the way into the browser. */
+	plain: (error: unknown) => string;
+}
+
+export function createCaptureManager({
+	projects,
+	flows,
+	recipes,
+	captures,
+	emit,
+	dataDir,
+	busy,
+	checkSession,
+	runClaude = defaultRunClaude,
+	launchServer = launchBrowserServer,
+	connect = connectBrowser,
+	browserInstalled = isBrowserInstalled,
+	take = takeFlow,
+	commitOf = gitCommit,
+	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
+	now = () => new Date().toISOString(),
+}: {
+	projects: ProjectStore;
+	flows: FlowStore;
+	recipes: RecipeStore;
+	captures: CaptureStore;
+	emit: (event: CaptureEvent) => void;
+	dataDir: string;
+	/** A refusal while a scan or a login window runs. */
+	busy: () => string | null;
+	checkSession: (projectId: string) => Promise<SessionStatus>;
+	runClaude?: RunClaude;
+	launchServer?: () => Promise<BrowserServer>;
+	/** How main connects to the server's browser; tests have no real one to connect to. */
+	connect?: (endpoint: string) => Promise<Browser>;
+	browserInstalled?: () => Promise<boolean>;
+	take?: typeof takeFlow;
+	commitOf?: (appRepo: string) => Promise<string | null>;
+	flowTimeoutMs?: number;
+	now?: () => string;
+}) {
+	let running: { projectId: string; controller: AbortController } | null = null;
+
+	/** Takes each flow in turn and adds up what they did. */
+	async function runFlows({
+		project,
+		jobs,
+		variants,
+		loggedIn,
+		commit,
+		browser,
+		endpoint,
+		signal,
+		plain,
+	}: RunContext): Promise<RunSummary> {
+		const projectId = project.id;
+		const total: RunSummary = {
+			finishedAt: now(),
+			taken: 0,
+			couldnt: 0,
+			recipeBroke: 0,
+			images: 0,
+			blocked: [],
+			unmatched: [],
+			invalid: [],
+			loginExpired: false,
+			cancelled: false,
+		};
+		const unmatched = new Map<string, number>();
+
+		function add(outcome: FlowOutcome) {
+			total.taken += outcome.taken;
+			total.couldnt += outcome.couldnt;
+			total.recipeBroke += outcome.recipeBroke;
+			total.images += outcome.images;
+			mergeBlocked(total.blocked, outcome.blocked);
+			for (const selector of outcome.invalid) if (!total.invalid.includes(selector)) total.invalid.push(selector);
+			for (const [selector, counts] of Object.entries(outcome.selectorHits)) {
+				const zeros = counts.filter((count) => count === 0).length;
+
+				if (zeros) unmatched.set(selector, (unmatched.get(selector) ?? 0) + zeros);
+			}
+		}
+
+		/** The flow's wanted screens got no attempt from `takeFlow`, so each gets this one. */
+		async function skip(job: Job, reason: string) {
+			for (const { screen } of job.screens) {
+				await captures
+					.recordAttempt(
+						projectId,
+						{ flowId: job.flow.id, screenId: screen.id },
+						{
+							at: now(),
+							outcome: 'couldnt',
+							reason,
+							tried: [],
+							blockedWrites: false,
+						}
+					)
+					.catch(() => undefined);
+			}
+			total.couldnt += job.screens.length;
+		}
+
+		for (const [index, job] of jobs.entries()) {
+			if (signal.aborted) break;
+
+			const usesSession = job.flow.access !== 'logged-out' && loggedIn;
+			const progress = (what: string) =>
+				emit({ projectId, state: 'running', message: `Flow ${index + 1} of ${jobs.length} · ${what}` });
+
+			// The login is gone for good: the flows that need it can't be taken, the others can.
+			if (usesSession && total.loginExpired) {
+				await skip(job, expiredReason);
+				continue;
+			}
+
+			progress(`Taking '${job.flow.name}'…`);
+
+			try {
+				const outcome = await take(
+					{ ...job, variants, usesSession, signal },
+					{
+						browser,
+						endpoint,
+						dataDir,
+						sessionPath: usesSession ? projects.sessionPath(project.id) : null,
+						commit,
+						recipes,
+						captures,
+						runClaude,
+						// A check that can't tell says nothing about the login.
+						checkSession: async () => {
+							const { state } = await checkSession(projectId);
+
+							return state !== 'expired' && state !== 'none';
+						},
+						onScreen: (name) => progress(`Reaching '${name}'…`),
+						flowTimeoutMs: flowLimitMs,
+						now,
+					}
+				);
+
+				add(outcome);
+				if (outcome.expired) total.loginExpired = true;
+			} catch (error) {
+				// Cancel leaves the screens as they were; any other throw fails this flow only.
+				if (signal.aborted) break;
+				await skip(job, `Something went wrong with this flow: ${firstLine(plain(error))}`);
+			}
+		}
+
+		for (const [selector, screens] of unmatched) total.unmatched.push({ selector, screens });
+		total.cancelled = signal.aborted;
+		total.finishedAt = now();
+		await captures.setLastRun(projectId, total);
+
+		return total;
+	}
+
+	async function start(projectId: string, scope: CaptureScope, choice: Variants): Promise<void> {
+		if (running) {
+			emit({ projectId, state: 'failed', message: 'Screenshots are already being taken. Wait for them or cancel.' });
+
+			return;
+		}
+
+		const controller = new AbortController();
+		const { signal } = controller;
+		/** What an error may not show: the way into the browser. */
+		let endpoint = '';
+		const plain = (error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+
+			return endpoint ? message.replaceAll(endpoint, '…') : message;
+		};
+
+		running = { projectId, controller };
+
+		try {
+			const project = await projects.get(projectId);
+
+			if (!project) return emit({ projectId, state: 'failed', message: 'This project no longer exists.' });
+			if (!project.appRepo) {
+				return emit({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
+			}
+
+			const refusal = busy();
+
+			if (refusal) return emit({ projectId, state: 'failed', message: refusal });
+
+			const variants = isSubset(choice, project.variants) ? chosenVariants(project.variants, choice) : [];
+
+			if (!variants.length) {
+				return emit({ projectId, state: 'failed', message: "Pick variants from the project's settings." });
+			}
+
+			const jobs = jobsOf(project, (await flows.get(projectId)).flows, scope);
+
+			if (!jobs.length) return emit({ projectId, state: 'failed', message: 'Nothing to take.' });
+			if (!(await browserInstalled())) {
+				return emit({
+					projectId,
+					state: 'failed',
+					message: 'Install the browser for logging in first (see Setup).',
+				});
+			}
+
+			// Flows that start logged out never need the session; the others use it when it is good.
+			const loggedIn = jobs.some(({ flow }) => flow.access !== 'logged-out')
+				? (await checkSession(projectId)).state === 'logged-in'
+				: false;
+
+			if (!loggedIn && jobs.some(({ flow }) => flow.access === 'logged-in')) {
+				return emit({
+					projectId,
+					state: 'failed',
+					message: 'Log in first: use the Log in card, then take the screenshots.',
+				});
+			}
+
+			emit({ projectId, state: 'starting', message: 'Starting the browser…' });
+
+			const commit = await commitOf(project.appRepo).catch(() => null);
+			const server = await launchServer();
+
+			try {
+				endpoint = server.wsEndpoint();
+
+				const browser = await connect(endpoint);
+
+				try {
+					const summary = await runFlows({
+						project,
+						jobs,
+						variants,
+						loggedIn,
+						commit,
+						browser,
+						endpoint,
+						signal,
+						plain,
+					});
+
+					emit(
+						signal.aborted
+							? { projectId, state: 'cancelled', message: `Cancelled. ${doneMessage(summary)}`, summary }
+							: { projectId, state: 'done', message: doneMessage(summary), summary }
+					);
+				} finally {
+					await browser.close().catch(() => undefined);
+				}
+			} finally {
+				await server.close().catch(() => undefined);
+			}
+		} catch (error) {
+			emit({ projectId, state: 'failed', message: plain(error) });
+		} finally {
+			running = null;
+		}
+	}
+
+	return {
+		start,
+
+		cancel() {
+			running?.controller.abort();
+		},
+
+		runningProjectId() {
+			return running?.projectId ?? null;
+		},
+	};
+}
+
+/** Adds writes to a list, one entry per method and path. */
+function mergeBlocked(into: BlockedWrite[], blocked: BlockedWrite[]) {
+	for (const write of blocked) {
+		const same = into.find((seen) => seen.method === write.method && seen.path === write.path);
+
+		if (same) same.count += write.count;
+		else into.push({ ...write });
+	}
+}

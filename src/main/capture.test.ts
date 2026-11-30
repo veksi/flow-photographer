@@ -1,0 +1,697 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Browser, BrowserServer } from 'playwright-core';
+import { screenStoreKey } from '../shared/screen-key.ts';
+import type {
+	Access,
+	CaptureEvent,
+	CaptureScope,
+	Flow,
+	FlowList,
+	Screen,
+	SessionStatus,
+	Variants,
+} from '../shared/types.ts';
+import { isBrowserInstalled } from './browser.ts';
+import { createCaptureManager, doneMessage } from './capture.ts';
+import { expiredReason, takeFlow } from './capture-flow.ts';
+import type { FlowJob, FlowOutcome } from './capture-flow.ts';
+import { createCaptureStore } from './captures.ts';
+import { createFlowStore } from './flows.ts';
+import { createProjectStore } from './projects.ts';
+import { createRecipeStore } from './recipes.ts';
+import { fakeClaude } from './testing/fake-claude.ts';
+import { startLoginSite } from './testing/login-site.ts';
+import type { LoginSite } from './testing/login-site.ts';
+
+const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
+const oneVariant: Variants = { widths: [1440], themes: ['light'], languages: [] };
+
+let site: LoginSite;
+
+before(async () => {
+	site = await startLoginSite();
+});
+
+after(() => site?.close());
+
+const screenOf = (id: string, deleted = false): Screen => ({
+	id,
+	name: id.toUpperCase(),
+	kind: 'page',
+	origin: 'scan',
+	edited: false,
+	missing: false,
+	deleted,
+});
+
+function flowOf(
+	id: string,
+	screens: Screen[],
+	options: { access?: Access; state?: Flow['state']; start?: string } = {}
+): Flow {
+	return {
+		id,
+		name: `Flow ${id}`,
+		start: options.start ?? `/${id}`,
+		access: options.access ?? 'logged-out',
+		accessFrom: 'scan',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		state: options.state ?? 'active',
+		hiddenAt: null,
+		addedAt: null,
+		screens,
+	};
+}
+
+const zero = (): FlowOutcome => ({
+	taken: 0,
+	couldnt: 0,
+	recipeBroke: 0,
+	images: 0,
+	blocked: [],
+	selectorHits: {},
+	invalid: [],
+	expired: false,
+});
+
+type Handler = (
+	job: FlowJob,
+	deps: Parameters<typeof takeFlow>[1]
+) => Promise<Partial<FlowOutcome>> | Partial<FlowOutcome>;
+
+interface Setup {
+	events: CaptureEvent[];
+	jobs: FlowJob[];
+	deps: Parameters<typeof takeFlow>[1][];
+	stats: { launched: number; serverClosed: number; connected: number; browserClosed: number; sessionChecks: number };
+	projectId: string;
+	root: string;
+	captures: ReturnType<typeof createCaptureStore>;
+	manager: ReturnType<typeof createCaptureManager>;
+}
+
+/** A project and its flows in the real stores in a temp folder; `take`, the browser server and the session are fakes. */
+async function setup(
+	t: TestContext,
+	flows: Flow[],
+	options: {
+		handlers?: Record<string, Handler>;
+		session?: SessionStatus['state'] | (() => SessionStatus['state']);
+		busy?: string | null;
+		appRepo?: boolean;
+		projectVariants?: Variants;
+		browserInstalled?: boolean;
+		commitOf?: (appRepo: string) => Promise<string | null>;
+		connect?: (endpoint: string) => Promise<Browser>;
+	} = {}
+): Promise<Setup> {
+	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
+	const dataDir = path.join(root, 'data');
+	const appRepo = path.join(root, 'repo');
+
+	t.after(() => rm(root, { recursive: true, force: true }));
+	await Promise.all([mkdir(dataDir), mkdir(appRepo), mkdir(path.join(root, 'shots'))]);
+
+	const saved = await createProjectStore({ dataDir, picturesDir: path.join(root, 'pictures') }).save({
+		name: 'Test',
+		testAddress: 'http://localhost:3000',
+		...(options.appRepo === false ? {} : { appRepo }),
+		screenshotFolder: path.join(root, 'shots'),
+		variants: options.projectVariants ?? oneVariant,
+	});
+
+	assert.ok(saved.ok, JSON.stringify(saved));
+
+	const list: FlowList = { scannedAt: null, dismissed: [], flows, conflicts: [], resolved: [] };
+
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(path.join(dataDir, 'flows', `${saved.project.id}.json`), JSON.stringify(list));
+
+	const events: CaptureEvent[] = [];
+	const jobs: FlowJob[] = [];
+	const deps: Setup['deps'] = [];
+	const stats = { launched: 0, serverClosed: 0, connected: 0, browserClosed: 0, sessionChecks: 0 };
+	const captures = createCaptureStore({ dataDir });
+	const manager = createCaptureManager({
+		projects: createProjectStore({ dataDir, picturesDir: path.join(root, 'pictures') }),
+		flows: createFlowStore({ dataDir }),
+		recipes: createRecipeStore({ dataDir }),
+		captures,
+		emit: (event) => events.push(event),
+		dataDir,
+		busy: () => options.busy ?? null,
+		checkSession: async () => {
+			stats.sessionChecks += 1;
+
+			const { session = 'logged-in' } = options;
+
+			return { state: typeof session === 'function' ? session() : session };
+		},
+		launchServer: async () => {
+			stats.launched += 1;
+
+			return {
+				wsEndpoint: () => 'ws://127.0.0.1:1/secret-path',
+				close: async () => {
+					stats.serverClosed += 1;
+				},
+			} as unknown as BrowserServer;
+		},
+		connect:
+			options.connect ??
+			(async () => {
+				stats.connected += 1;
+
+				return {
+					close: async () => {
+						stats.browserClosed += 1;
+					},
+				} as unknown as Browser;
+			}),
+		browserInstalled: async () => options.browserInstalled ?? true,
+		commitOf: options.commitOf ?? (async () => 'abc1234'),
+		take: async (job, jobDeps) => {
+			jobs.push(job);
+			deps.push(jobDeps);
+
+			return { ...zero(), ...(await options.handlers?.[job.flow.id]?.(job, jobDeps)) };
+		},
+		now: () => '2026-11-30T12:00:00.000Z',
+	});
+
+	return { events, jobs, deps, stats, projectId: saved.project.id, root, captures, manager };
+}
+
+const project: CaptureScope = { kind: 'project' };
+const last = (s: { events: CaptureEvent[] }) => s.events.at(-1);
+
+async function refused(t: TestContext, message: string, flows: Flow[], options: Parameters<typeof setup>[2] = {}) {
+	const s = await setup(t, flows, options);
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.deepEqual(s.events, [{ projectId: s.projectId, state: 'failed', message }]);
+	assert.equal(s.jobs.length, 0, 'take is not called');
+	assert.equal(s.stats.launched, 0, 'no browser is launched');
+}
+
+const some = [flowOf('a', [screenOf('x')])];
+
+test('a second start while one runs is refused, also in the same tick', async (t) => {
+	let release = () => {};
+	const s = await setup(t, some, {
+		handlers: { a: () => new Promise((resolve) => (release = () => resolve({ taken: 1 }))) },
+	});
+	const first = s.manager.start(s.projectId, project, oneVariant);
+	const second = s.manager.start(s.projectId, project, oneVariant);
+
+	await second;
+	assert.equal(s.manager.runningProjectId(), s.projectId);
+	assert.deepEqual(s.events, [
+		{
+			projectId: s.projectId,
+			state: 'failed',
+			message: 'Screenshots are already being taken. Wait for them or cancel.',
+		},
+	]);
+
+	while (!s.jobs.length) await new Promise((resolve) => setTimeout(resolve, 5));
+	release();
+	await first;
+	assert.equal(s.jobs.length, 1, 'one run');
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('a project that is gone is refused', async (t) => {
+	const s = await setup(t, some);
+	const gone = randomUUID();
+
+	await s.manager.start(gone, project, oneVariant);
+	assert.deepEqual(s.events, [{ projectId: gone, state: 'failed', message: 'This project no longer exists.' }]);
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('a project with no app repo is refused', (t) =>
+	refused(t, 'Add the app repo to the project first (Edit).', some, { appRepo: false }));
+
+test('a scan or login window running refuses the run with its message', (t) =>
+	refused(t, 'Wait for the scan to finish.', some, { busy: 'Wait for the scan to finish.' }));
+
+test('a choice that is not the project’s, or empty, is refused', async (t) => {
+	const message = "Pick variants from the project's settings.";
+	const s = await setup(t, some, { projectVariants: { widths: [1440, 390], themes: ['light'], languages: [] } });
+
+	for (const choice of [
+		{ widths: [768], themes: ['light'], languages: [] },
+		{ widths: [], themes: ['light'], languages: [] },
+		{ widths: [1440], themes: [], languages: [] },
+		{ widths: [1440], themes: ['light'], languages: ['en'] },
+	] satisfies Variants[]) {
+		s.events.length = 0;
+		await s.manager.start(s.projectId, project, choice);
+		assert.deepEqual(s.events, [{ projectId: s.projectId, state: 'failed', message }]);
+	}
+
+	assert.equal(s.jobs.length, 0);
+	assert.equal(s.stats.launched, 0);
+});
+
+test('a scope with nothing in it is refused', async (t) => {
+	const s = await setup(t, [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')], { state: 'ignored' })]);
+
+	await s.manager.start(s.projectId, { kind: 'flows', flowIds: ['b'] }, oneVariant);
+	assert.deepEqual(s.events, [{ projectId: s.projectId, state: 'failed', message: 'Nothing to take.' }]);
+	assert.equal(s.jobs.length + s.stats.launched, 0);
+});
+
+test('no Chromium refuses the run', (t) =>
+	refused(t, 'Install the browser for logging in first (see Setup).', some, { browserInstalled: false }));
+
+test('a logged-in flow with a session that is not good refuses the run', async (t) => {
+	for (const session of ['expired', 'none', 'unreachable'] as const) {
+		await refused(
+			t,
+			'Log in first: use the Log in card, then take the screenshots.',
+			[flowOf('a', [screenOf('x')], { access: 'logged-in' }), flowOf('b', [screenOf('y')])],
+			{ session }
+		);
+	}
+});
+
+test('scope picks active flows and live screens only', async (t) => {
+	const flows = [
+		flowOf('a', [screenOf('w', true), screenOf('x'), screenOf('y', true)]),
+		flowOf('b', [screenOf('z')], { state: 'ignored' }),
+		flowOf('c', [screenOf('v')]),
+	];
+	const summary = (s: Setup) =>
+		s.jobs.map((job) => [job.flow.id, job.screens.map(({ screen, place }) => [screen.id, place])]);
+	const take = async (scope: CaptureScope) => {
+		const s = await setup(t, flows);
+
+		await s.manager.start(s.projectId, scope, oneVariant);
+
+		return s;
+	};
+
+	const screens = await take({
+		kind: 'screens',
+		screens: [
+			{ flowId: 'a', screenId: 'x' },
+			{ flowId: 'a', screenId: 'y' },
+			{ flowId: 'b', screenId: 'z' },
+			{ flowId: 'a', screenId: 'x' },
+			{ flowId: 'q', screenId: 'r' },
+		],
+	});
+
+	// `place` counts the flow's live screens: w is deleted, so x is the first.
+	assert.deepEqual(summary(screens), [['a', [['x', 1]]]]);
+	assert.deepEqual(summary(await take({ kind: 'project' })), [
+		['a', [['x', 1]]],
+		['c', [['v', 1]]],
+	]);
+	assert.deepEqual(summary(await take({ kind: 'flows', flowIds: ['c', 'a'] })), [
+		['a', [['x', 1]]],
+		['c', [['v', 1]]],
+	]);
+	assert.deepEqual((await take({ kind: 'flows', flowIds: ['b'] })).jobs, []);
+});
+
+test("a smaller choice keeps the project's variant names and its first as the default", async (t) => {
+	const s = await setup(t, some, { projectVariants: { widths: [1440, 390], themes: ['light'], languages: [] } });
+
+	await s.manager.start(s.projectId, project, { widths: [390], themes: ['light'], languages: [] });
+	assert.deepEqual(
+		s.jobs[0]?.variants.map(({ name, width }) => [name, width]),
+		[['390', 390]]
+	);
+});
+
+test('session use follows access', async (t) => {
+	const flows = [
+		flowOf('in', [screenOf('a')], { access: 'logged-in' }),
+		flowOf('unknown', [screenOf('b')], { access: 'unknown' }),
+		flowOf('out', [screenOf('c')]),
+	];
+	const good = await setup(t, flows);
+
+	await good.manager.start(good.projectId, project, oneVariant);
+	assert.deepEqual(
+		good.jobs.map((job) => [job.flow.id, job.usesSession]),
+		[
+			['in', true],
+			['unknown', true],
+			['out', false],
+		]
+	);
+	// Only flows with a session get its path, and the check runs once.
+	assert.deepEqual(
+		good.deps.map((deps) => deps.sessionPath?.endsWith(`${good.projectId}.json`) ?? null),
+		[true, true, null]
+	);
+	assert.equal(good.stats.sessionChecks, 1);
+
+	const none = await setup(t, [flows[1] as Flow, flows[2] as Flow], { session: 'none' });
+
+	await none.manager.start(none.projectId, project, oneVariant);
+	assert.deepEqual(
+		none.jobs.map((job) => [job.flow.id, job.usesSession]),
+		[
+			['unknown', false],
+			['out', false],
+		]
+	);
+	assert.equal(last(none)?.state, 'done');
+
+	const loggedOut = await setup(t, [flows[2] as Flow]);
+
+	await loggedOut.manager.start(loggedOut.projectId, project, oneVariant);
+	assert.equal(loggedOut.stats.sessionChecks, 0);
+});
+
+test("the session check handed to a flow says nothing when the check can't tell", async (t) => {
+	let state: SessionStatus['state'] = 'logged-in';
+	const answers: boolean[] = [];
+	const s = await setup(t, [flowOf('in', [screenOf('a')], { access: 'logged-in' })], {
+		session: () => state,
+		handlers: {
+			in: async (_job, deps) => {
+				for (const next of ['logged-in', 'expired', 'none', 'unreachable', 'error'] as const) {
+					state = next;
+					answers.push(await deps.checkSession());
+				}
+
+				return {};
+			},
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.deepEqual(answers, [true, false, false, true, true]);
+});
+
+test('progress, summary and the last run', async (t) => {
+	const s = await setup(t, [flowOf('a', [screenOf('x'), screenOf('y')]), flowOf('b', [screenOf('z')])], {
+		handlers: {
+			a: (job, deps) => {
+				deps.onScreen('X');
+
+				return {
+					taken: 2,
+					images: 2,
+					selectorHits: { '.missing': [0, 2], '.client': [1, 1] },
+					invalid: ['.a['],
+					blocked: [{ method: 'POST', path: '/api/save', count: 1 }],
+				};
+			},
+			b: () => ({
+				taken: 1,
+				couldnt: 1,
+				recipeBroke: 1,
+				images: 1,
+				selectorHits: { '.missing': [0] },
+				invalid: ['.a['],
+				blocked: [
+					{ method: 'POST', path: '/api/save', count: 2 },
+					{ method: 'PUT', path: '/api/save', count: 1 },
+				],
+			}),
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.deepEqual(
+		s.events.map((event) => [event.state, event.message]),
+		[
+			['starting', 'Starting the browser…'],
+			['running', "Flow 1 of 2 · Taking 'Flow a'…"],
+			['running', "Flow 1 of 2 · Reaching 'X'…"],
+			['running', "Flow 2 of 2 · Taking 'Flow b'…"],
+			['done', "3 screens taken, 1 couldn't be reached."],
+		]
+	);
+
+	const summary = last(s)?.summary;
+
+	assert.deepEqual(summary, {
+		finishedAt: '2026-11-30T12:00:00.000Z',
+		taken: 3,
+		couldnt: 1,
+		recipeBroke: 1,
+		images: 3,
+		blocked: [
+			{ method: 'POST', path: '/api/save', count: 3 },
+			{ method: 'PUT', path: '/api/save', count: 1 },
+		],
+		unmatched: [{ selector: '.missing', screens: 2 }],
+		invalid: ['.a['],
+		loginExpired: false,
+		cancelled: false,
+	});
+	assert.deepEqual((await s.captures.get(s.projectId)).lastRun, summary);
+	assert.equal(s.stats.serverClosed, 1);
+	assert.equal(s.stats.browserClosed, 1);
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('an expired login stops the flows that need it, not the others', async (t) => {
+	const s = await setup(
+		t,
+		[
+			flowOf('a', [screenOf('a1'), screenOf('a2')], { access: 'logged-in' }),
+			flowOf('b', [screenOf('b1'), screenOf('b2'), screenOf('b3', true)], { access: 'logged-in' }),
+			flowOf('c', [screenOf('c1')]),
+		],
+		{ handlers: { a: () => ({ couldnt: 2, expired: true }), c: () => ({ taken: 1 }) } }
+	);
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.deepEqual(
+		s.jobs.map((job) => job.flow.id),
+		['a', 'c']
+	);
+
+	const record = (await s.captures.get(s.projectId)).screens;
+
+	for (const id of ['b1', 'b2']) {
+		const attempt = record[screenStoreKey('b', id)]?.last;
+
+		assert.deepEqual(attempt && [attempt.outcome, attempt.reason], ['couldnt', expiredReason]);
+	}
+	// The deleted screen is not wanted, so it gets nothing.
+	assert.equal(record[screenStoreKey('b', 'b3')], undefined);
+
+	const summary = last(s)?.summary;
+
+	assert.equal(last(s)?.state, 'done');
+	assert.deepEqual(summary && [summary.taken, summary.couldnt, summary.loginExpired], [1, 4, true]);
+	assert.match(last(s)?.message ?? '', /Your login expired\. Log in again, then take the rest\.$/);
+});
+
+test('cancel stops the run, closes the browser and keeps what was taken', async (t) => {
+	let started = () => {};
+	const reached = new Promise<void>((resolve) => (started = resolve));
+	const s = await setup(t, [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')])], {
+		handlers: {
+			a: async (job) => {
+				started();
+				await new Promise((resolve) => job.signal.addEventListener('abort', resolve, { once: true }));
+
+				return { taken: 1, images: 1 };
+			},
+		},
+	});
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await reached;
+	s.manager.cancel();
+	await run;
+
+	assert.equal(s.jobs.length, 1, 'the later flow never runs');
+	assert.equal(s.jobs[0]?.signal.aborted, true);
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.equal(last(s)?.summary?.cancelled, true);
+	assert.equal(last(s)?.summary?.taken, 1);
+	assert.equal(last(s)?.message, 'Cancelled. 1 screen taken.');
+	assert.equal(s.stats.serverClosed, 1);
+	assert.equal(s.stats.browserClosed, 1);
+	assert.equal(s.manager.runningProjectId(), null);
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.cancelled, true);
+	// Screens not reached have no attempt.
+	assert.equal((await s.captures.get(s.projectId)).screens[screenStoreKey('b', 'y')], undefined);
+});
+
+test('a flow that throws is a failed flow; the run goes on', async (t) => {
+	const s = await setup(t, [flowOf('a', [screenOf('x'), screenOf('y')]), flowOf('b', [screenOf('z')])], {
+		handlers: {
+			a: () => {
+				throw new Error('Page crashed at ws://127.0.0.1:1/secret-path\nsecond line');
+			},
+			b: () => ({ taken: 1 }),
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.message, "1 screen taken, 2 couldn't be reached.");
+	assert.equal(s.jobs.length, 2);
+
+	const attempt = (await s.captures.get(s.projectId)).screens[screenStoreKey('a', 'x')]?.last;
+
+	assert.equal(attempt?.outcome, 'couldnt');
+	assert.equal(attempt?.reason, 'Something went wrong with this flow: Page crashed at …');
+	assert.equal(s.stats.serverClosed, 1);
+	assert.equal(s.stats.browserClosed, 1);
+});
+
+test('the browser always closes, and the failure never shows the way into it', async (t) => {
+	let server = 0;
+	const failing = await setup(t, some, {
+		connect: async () => {
+			server += 1;
+			throw new Error('connect ECONNREFUSED ws://127.0.0.1:1/secret-path');
+		},
+	});
+
+	await failing.manager.start(failing.projectId, project, oneVariant);
+	assert.equal(server, 1);
+	assert.equal(last(failing)?.state, 'failed');
+	assert.equal(last(failing)?.message, 'connect ECONNREFUSED …');
+	assert.equal(failing.stats.serverClosed, 1);
+	assert.equal(failing.manager.runningProjectId(), null);
+
+	// Not even a throw in the manager's own work leaves the browser open.
+	const unsaved = await setup(t, some);
+
+	await rm(path.join(unsaved.root, 'data', 'captures'), { recursive: true, force: true });
+	await writeFile(path.join(unsaved.root, 'data', 'captures'), 'not a folder');
+	await unsaved.manager.start(unsaved.projectId, project, oneVariant);
+	assert.equal(last(unsaved)?.state, 'failed');
+	assert.equal(unsaved.stats.serverClosed, 1);
+	assert.equal(unsaved.stats.browserClosed, 1);
+});
+
+test('the commit is read once per run', async (t) => {
+	const asked: string[] = [];
+	const s = await setup(t, [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')])], {
+		commitOf: async (appRepo) => {
+			asked.push(appRepo);
+
+			return 'f00ba12';
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.deepEqual(asked, [path.join(s.root, 'repo')]);
+	assert.deepEqual(
+		s.deps.map((deps) => deps.commit),
+		['f00ba12', 'f00ba12']
+	);
+});
+
+test('a commit that cannot be read is no commit', async (t) => {
+	const s = await setup(t, some, {
+		commitOf: async () => {
+			throw new Error('no git');
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.equal(s.deps[0]?.commit, null);
+	assert.equal(last(s)?.state, 'done');
+});
+
+test('the summary sentence', () => {
+	const base = { taken: 0, couldnt: 0, loginExpired: false };
+
+	assert.equal(doneMessage({ ...base, taken: 14, couldnt: 2 }), "14 screens taken, 2 couldn't be reached.");
+	assert.equal(doneMessage({ ...base, taken: 1 }), '1 screen taken.');
+	assert.equal(doneMessage({ ...base, couldnt: 3 }), "No screens taken, 3 couldn't be reached.");
+	assert.equal(doneMessage(base), 'No screens taken.');
+	assert.equal(
+		doneMessage({ ...base, taken: 2, loginExpired: true }),
+		'2 screens taken. Your login expired. Log in again, then take the rest.'
+	);
+});
+
+const exists = (file: string) =>
+	access(file).then(
+		() => true,
+		() => false
+	);
+
+test('a run end to end: two flows, then recipes replay without Claude', { skip }, async (t) => {
+	const root = await mkdtemp(path.join(tmpdir(), 'capture-e2e-'));
+	const dataDir = path.join(root, 'data');
+	const folder = path.join(root, 'shots');
+	const appRepo = path.join(root, 'repo');
+
+	t.after(() => rm(root, { recursive: true, force: true }));
+	await Promise.all([mkdir(dataDir), mkdir(appRepo), mkdir(folder)]);
+
+	const projects = createProjectStore({ dataDir, picturesDir: path.join(root, 'pictures') });
+	const saved = await projects.save({ name: 'E2E', testAddress: site.url, appRepo, screenshotFolder: folder });
+
+	assert.ok(saved.ok, JSON.stringify(saved));
+
+	const projectId = saved.project.id;
+	const list: FlowList = {
+		scannedAt: null,
+		dismissed: [],
+		conflicts: [],
+		resolved: [],
+		flows: [
+			flowOf('list', [screenOf('new-offer')], { start: '/offers' }),
+			flowOf('detail', [screenOf('offer-42')], { start: '/offers/42' }),
+		],
+	};
+
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(path.join(dataDir, 'flows', `${projectId}.json`), JSON.stringify(list));
+
+	// Claude's part: open the page the prompt's screen lives on and capture it.
+	const fake = fakeClaude(async (tools, prompt) => {
+		const [id, start] = prompt.includes('offer-42') ? ['offer-42', '/offers/42'] : ['new-offer', '/offers'];
+
+		await tools.call('open', { path: start });
+		await tools.call('capture', { screenId: id });
+
+		return { screens: [{ id, outcome: 'reached' }] };
+	});
+	const events: CaptureEvent[] = [];
+	const manager = createCaptureManager({
+		projects,
+		flows: createFlowStore({ dataDir }),
+		recipes: createRecipeStore({ dataDir }),
+		captures: createCaptureStore({ dataDir }),
+		emit: (event) => events.push(event),
+		dataDir,
+		busy: () => null,
+		checkSession: async () => ({ state: 'none' }),
+		runClaude: fake,
+	});
+
+	await manager.start(projectId, project, oneVariant);
+
+	assert.equal(last({ events })?.message, '2 screens taken.', JSON.stringify(events));
+	assert.ok(await exists(path.join(folder, 'list', '01-new-offer', 'default.png')));
+	assert.ok(await exists(path.join(folder, 'detail', '01-offer-42', 'default.png')));
+	assert.equal(fake.calls.length, 2);
+
+	events.length = 0;
+	await manager.start(projectId, project, oneVariant);
+	assert.equal(last({ events })?.message, '2 screens taken.');
+	assert.equal(fake.calls.length, 2, 'recipes replay, so Claude is not called again');
+});
