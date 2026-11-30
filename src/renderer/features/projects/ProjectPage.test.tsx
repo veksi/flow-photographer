@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
-import { projectFixture } from '../../test/fakeBridge.ts';
+import { emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
 import { stackText } from './stackLabels.ts';
@@ -101,6 +101,51 @@ describe('ProjectPage', () => {
 		expect(card?.compareDocumentPosition(screen.getByRole('heading', { name: 'Flows' }))).toBe(
 			Node.DOCUMENT_POSITION_FOLLOWING
 		);
+	});
+
+	test('shows the possible-duplicates banner between the environment card and the flows', async () => {
+		const hidden = {
+			id: 'sign',
+			name: 'Contract signing',
+			start: '/sign',
+			access: 'logged-out' as const,
+			accessFrom: 'scan' as const,
+			origin: 'scan' as const,
+			edited: false,
+			missing: false,
+			state: 'deleted' as const,
+			hiddenAt: '2026-11-24T10:00:00.000Z',
+			addedAt: null,
+			screens: [],
+		};
+		const conflict = {
+			id: 'flow:signature',
+			kind: 'flow' as const,
+			hiddenId: 'sign',
+			reason: 'The route moved.',
+			from: 'claude' as const,
+			item: { name: 'Sign the contract', start: '/signature', access: 'logged-out' as const, screens: [] },
+		};
+		const getFlows = vi.fn(async () => ({ ...emptyFlows, flows: [hidden], conflicts: [conflict] }));
+		renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />, {
+			bridge: fakeBridge({ getFlows }),
+		});
+
+		const banner = await screen.findByRole('status');
+		const card = screen.getByRole('heading', { level: 2, name: 'Test environment' }).closest('section') as HTMLElement;
+
+		expect(card.compareDocumentPosition(banner)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(banner.compareDocumentPosition(screen.getByRole('heading', { name: 'Flows' }))).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING
+		);
+	});
+
+	test('shows no possible-duplicates banner without duplicates', async () => {
+		renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />);
+
+		await screen.findByText(/No flows yet/);
+
+		expect(screen.queryByRole('status')).not.toBeInTheDocument();
 	});
 });
 

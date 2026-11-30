@@ -11,7 +11,8 @@ export type IconName =
 	| 'folder'
 	| 'close'
 	| 'check'
-	| 'camera';
+	| 'camera'
+	| 'duplicate';
 
 type Drawing = { box: number; width?: number; filled?: boolean; shapes: ReactNode };
 
@@ -54,6 +55,16 @@ const drawings: Record<IconName, Drawing> = {
 				<rect x="2.5" y="5.5" width="17" height="12" />
 				<circle cx="11" cy="11.5" r="3.5" />
 				<path d="M7 5.5l1.5-2.5h5L15 5.5" />
+			</>
+		),
+	},
+	duplicate: {
+		box: 20,
+		width: 1.3,
+		shapes: (
+			<>
+				<rect x="2.5" y="4.5" width="9" height="11" />
+				<rect x="8.5" y="2.5" width="9" height="11" />
 			</>
 		),
 	},

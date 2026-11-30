@@ -14,3 +14,14 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 });
+
+// jsdom has `HTMLDialogElement` but not `showModal()` or `close()`. These only set and remove `open`, which is all the
+// tests need: there is no top layer and no Escape key, so a test fires the dialog's `cancel` event itself.
+if (!HTMLDialogElement.prototype.showModal) {
+	HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+		this.setAttribute('open', '');
+	};
+	HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+		this.removeAttribute('open');
+	};
+}

@@ -27,6 +27,11 @@
 	--c-red-tint: light-dark(#fde8e8, #2a1316);
 	--c-red-ink: light-dark(#b01f1f, #ff8a8a);
 	--c-warn-ink: light-dark(#6b4e22, #eacaa0);
+	--c-warn-bg: light-dark(#fdf6ea, #1d1810);
+	--c-warn-line: light-dark(#ecd3a6, #4a3a20);
+	--c-warn-chip: light-dark(#f8e6c4, #3a2d17);
+	--c-warn-btn: light-dark(#6b4e22, #eacaa0);
+	--c-warn-btn-ink: light-dark(#ffffff, #1d1810);
 	--c-page-bar: light-dark(#4f63b8, #8ea2ec);
 	--c-state-bar: light-dark(#c9923f, #eacaa0);
 	--c-avatar-bg: light-dark(#f4f6fa, #1a1f29);
@@ -85,6 +90,11 @@
 	--color-red-tint: var(--c-red-tint);
 	--color-red-ink: var(--c-red-ink);
 	--color-warn-ink: var(--c-warn-ink);
+	--color-warn-bg: var(--c-warn-bg);
+	--color-warn-line: var(--c-warn-line);
+	--color-warn-chip: var(--c-warn-chip);
+	--color-warn-btn: var(--c-warn-btn);
+	--color-warn-btn-ink: var(--c-warn-btn-ink);
 	--color-page-bar: var(--c-page-bar);
 	--color-state-bar: var(--c-state-bar);
 	--color-avatar-bg: var(--c-avatar-bg);
@@ -132,4 +142,9 @@
 		font-size: 16px;
 		font-weight: bold;
 	}
+}
+
+/* The dim behind a modal dialog. */
+dialog::backdrop {
+	background: light-dark(rgb(15 19 32 / 0.45), rgb(0 0 0 / 0.6));
 }

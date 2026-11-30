@@ -48,6 +48,8 @@ Scanning again keeps your edits and your order. New flows go at the end, and flo
 
 Flows you ignore or delete, and screens you delete, are hidden. A Refresh never adds them back. You can bring them back yourself: Hidden in the Flows panel, Deleted in the flow editor. Screens deleted before this version may come back once on the next Refresh.
 
+A scan can find a flow or screen that looks like one you hid, for example a flow whose route moved. It is held back as a possible duplicate: a banner on the project page opens a review that shows the new one and the old one side by side, one at a time. Select the one to keep. The app remembers your choice, so later scans do not ask again.
+
 Each flow shows whether it starts logged in or logged out. Claude decides this from the route guards. When it can't tell, the app opens the start page without a login to check. You can change it on the flow.
 
 Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
