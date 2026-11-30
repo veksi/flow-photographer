@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { startToolServer } from '../capture-tools/server.ts';
-import type { ToolResult } from '../capture-tools/tools.ts';
+import type { ToolResult, ToolSession } from '../capture-tools/tools.ts';
 import { firstLine } from '../probe.ts';
 import type { RunResult } from '../run.ts';
 
@@ -49,7 +49,14 @@ export function fakeClaude(script: FakeScript): RunClaude & { calls: { args: str
 
 		if (signal.aborted) return stopped;
 
-		const session = await startToolServer(await serverEnv(args));
+		let session: ToolSession;
+
+		try {
+			session = await startToolServer(await serverEnv(args));
+		} catch (error) {
+			return { ok: false, code: 1, stderr: firstLine(error), stdout: '' };
+		}
+
 		const aborted = new Promise<'aborted'>((done) =>
 			signal.addEventListener('abort', () => done('aborted'), { once: true })
 		);

@@ -21,8 +21,9 @@ const invalidParams = -32602;
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const firstLine = (error: unknown) =>
-	(error instanceof Error ? error.message : String(error)).split('\n')[0] || 'The tool failed.';
+/** What Claude is told when a tool breaks in a way it did not plan for: an error can name the run folder or a session file. */
+const unexpectedFailure = 'The tool failed. Try another way.';
+const maxNameLength = 60;
 
 type Id = string | number | null;
 
@@ -44,12 +45,16 @@ export async function serveMcp(input: Readable, output: Writable, tools: McpTool
 
 		if (typeof name !== 'string' || !isObject(args)) throw new RangeError('A tool call needs a name and arguments.');
 
-		if (!tools.list.some((tool) => tool.name === name)) return { text: `Unknown tool: ${name}.`, isError: true };
+		if (!tools.list.some((tool) => tool.name === name)) {
+			const shown = name.length > maxNameLength ? `${name.slice(0, maxNameLength)}…` : name;
+
+			return { text: `Unknown tool: ${shown}.`, isError: true };
+		}
 
 		try {
 			return await tools.call(name, args);
-		} catch (error) {
-			return { text: firstLine(error), isError: true };
+		} catch {
+			return { text: unexpectedFailure, isError: true };
 		}
 	}
 
@@ -103,8 +108,8 @@ export async function serveMcp(input: Readable, output: Writable, tools: McpTool
 					const { text, isError } = await callTool(params);
 
 					reply({ content: [{ type: 'text', text }], isError });
-				} catch (error) {
-					send(failure(id, invalidParams, firstLine(error)));
+				} catch {
+					send(failure(id, invalidParams, 'A tool call needs a name and arguments.'));
 				}
 
 				break;

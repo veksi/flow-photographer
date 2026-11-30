@@ -124,12 +124,24 @@ test('tools/call returns the result, and passes a refusal through as an error', 
 	]);
 });
 
-test("a tool that throws becomes an error result with the error's first line", async () => {
+test('a tool that throws gives Claude a fixed sentence, never the error', async () => {
 	const [answer] = await exchange([callTool(1, 'look')], async () => {
-		throw new Error('The browser closed.\n    at somewhere');
+		throw new Error("ENOENT: no such file or directory, open '/run/folder/secret-run/log.jsonl'\n    at somewhere");
 	});
 
-	assert.deepEqual(answer?.['result'], { content: [{ type: 'text', text: 'The browser closed.' }], isError: true });
+	assert.deepEqual(answer?.['result'], {
+		content: [{ type: 'text', text: 'The tool failed. Try another way.' }],
+		isError: true,
+	});
+	assert.ok(!JSON.stringify(answer).includes('secret-run'));
+});
+
+test('an unknown tool name is quoted only up to 60 characters', async () => {
+	const [answer] = await exchange([callTool(1, 'x'.repeat(500))]);
+	const text = answer?.['result'].content[0].text as string;
+
+	assert.equal(answer?.['result'].isError, true);
+	assert.ok(text.length < 100, text);
 });
 
 test('calls are answered one at a time, in the order they arrived', async () => {
@@ -377,4 +389,15 @@ test('fakeClaude answers a signal that is already aborted without starting anyth
 	});
 
 	assert.deepEqual(result, { ok: false, stdout: '', stderr: '', code: null });
+});
+
+test('fakeClaude answers a failed start with code 1 instead of rejecting', async () => {
+	const claude = fakeClaude(async () => ({ screens: [] }));
+	const result = await claude(['-p', 'x', '--mcp-config', '/nowhere/mcp.json'], {
+		cwd: '/',
+		signal: new AbortController().signal,
+	});
+
+	assert.equal(result.ok, false);
+	assert.equal(result.code, 1);
 });

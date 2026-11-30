@@ -35,13 +35,23 @@ export async function startToolServer(env: NodeJS.ProcessEnv): Promise<ToolSessi
 	const sessionPath = env[toolServerEnv.session] || null;
 	const settings = await readRunSettings(runDir);
 	const browser = await connectBrowser(endpoint);
-	const tools = createToolSession({ browser, endpoint, base, runDir, sessionPath, settings });
+	let tools: ToolSession;
+
+	try {
+		tools = createToolSession({ browser, endpoint, base, runDir, sessionPath, settings });
+	} catch (error) {
+		await browser.close().catch(() => undefined);
+		throw error;
+	}
 
 	return {
 		call: (name, args) => tools.call(name, args),
 		async close() {
-			await tools.close();
-			await browser.close().catch(() => undefined);
+			try {
+				await tools.close();
+			} finally {
+				await browser.close().catch(() => undefined);
+			}
 		},
 	};
 }
