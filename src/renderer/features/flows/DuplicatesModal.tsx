@@ -58,11 +58,13 @@ function ConflictReview({
 	project,
 	pending,
 	position,
+	onDecided,
 	onClose,
 }: {
 	project: Project;
 	pending: Pending;
 	position: string;
+	onDecided: () => void;
 	onClose: () => void;
 }) {
 	const bridge = useBridge();
@@ -76,6 +78,9 @@ function ConflictReview({
 	const kept = choice === 'new' ? fresh : old;
 	const max = Math.max(fresh.screens?.length ?? 0, old.screens?.length ?? 0);
 	const hiddenWord = pending.kind === 'flow' && pending.hidden.state === 'ignored' ? 'ignored' : 'deleted';
+
+	// This review is keyed by its conflict, so after a choice the next one is new and the focus would drop to the page.
+	useEffect(() => cards.current[0]?.focus(), []);
 
 	// With two cards, every arrow key moves to the other one.
 	function onKeyDown(event: KeyboardEvent) {
@@ -92,6 +97,7 @@ function ConflictReview({
 		try {
 			const next = await bridge.resolveConflict(project.id, conflict.id, choice);
 
+			onDecided();
 			client.setQueryData<FlowList>(keys.flows(project.id), next);
 			if (!pendingConflicts(next).length) onClose();
 		} catch (failure) {
@@ -165,6 +171,8 @@ export function DuplicatesModal({ project, list, onClose }: { project: Project; 
 	const dialog = useRef<HTMLDialogElement>(null);
 	const all = pendingConflicts(list);
 	const [first] = all;
+	// The count starts when the modal opens. A list that changes under it counts what is pending now.
+	const [decided, setDecided] = useState(0);
 
 	useEffect(() => {
 		const element = dialog.current;
@@ -197,7 +205,8 @@ export function DuplicatesModal({ project, list, onClose }: { project: Project; 
 						key={first.conflict.id}
 						project={project}
 						pending={first}
-						position={`Duplicate 1 of ${all.length}`}
+						position={`Duplicate ${decided + 1} of ${decided + all.length}`}
+						onDecided={() => setDecided((count) => count + 1)}
 						onClose={onClose}
 					/>
 				</div>

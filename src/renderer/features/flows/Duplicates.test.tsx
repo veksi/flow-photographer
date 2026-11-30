@@ -238,9 +238,22 @@ describe('the possible-duplicates modal', () => {
 		await user.click(dialog.getByRole('button', { name: 'Select' }));
 
 		expect(bridge.resolveConflict).toHaveBeenCalledWith('alpha', 'flow:signature', 'old');
-		expect(await dialog.findByText('Duplicate 1 of 1')).toBeInTheDocument();
+		expect(await dialog.findByText('Duplicate 2 of 2')).toBeInTheDocument();
+		expect(dialog.queryByText('Duplicate 1 of 1')).not.toBeInTheDocument();
 		expect(client.getQueryData(keys.flows('alpha'))).toEqual(withScreen);
 		expect(dialog.getByText('Keeps: Pay by card')).toBeInTheDocument();
+	});
+
+	test('after Select, focus moves to the selected card of the next conflict', async () => {
+		const resolveConflict = vi.fn(async () => withScreen);
+		const { user, dialog } = await openReview(withBoth, { resolveConflict });
+
+		await user.click(dialog.getAllByRole('radio')[1] as HTMLElement);
+		await user.click(dialog.getByRole('button', { name: 'Select' }));
+		await dialog.findByText('Duplicate 2 of 2');
+
+		expect(dialog.getAllByRole('radio')[0]).toHaveAttribute('aria-checked', 'true');
+		expect(dialog.getAllByRole('radio')[0]).toHaveFocus();
 	});
 
 	test("Select with the new card sends 'new', and the modal closes after the last conflict", async () => {
