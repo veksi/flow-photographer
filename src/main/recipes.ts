@@ -1,10 +1,10 @@
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type { Recipe, RecipeBook, ScreenRecipes, ScreenRef } from '../shared/types.ts';
 import { isRecipe } from './capture-tools/recipe.ts';
 import { uuidPattern } from './projects.ts';
-import { createQueue, damagedPath, writeAtomic } from './storage.ts';
+import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 /**
  * The recipes of a project: the steps that reach a screen without Claude, kept so later runs cost
@@ -50,26 +50,7 @@ export function createRecipeStore({ dataDir }: { dataDir: string }) {
 		return path.join(recipesDir, `${projectId}.json`);
 	}
 
-	async function read(projectId: string): Promise<RecipeBook> {
-		const file = fileOf(projectId);
-		let content: string;
-
-		try {
-			content = await readFile(file, 'utf8');
-		} catch {
-			return emptyBook();
-		}
-		try {
-			const book = checked(JSON.parse(content));
-
-			if (book) return book;
-		} catch {
-			// Damaged: kept aside below.
-		}
-		await rename(file, damagedPath(file)).catch(() => undefined);
-
-		return emptyBook();
-	}
+	const read = (projectId: string): Promise<RecipeBook> => readStored(fileOf(projectId), checked, emptyBook);
 
 	async function write(projectId: string, book: RecipeBook): Promise<RecipeBook> {
 		await mkdir(recipesDir, { recursive: true });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { screenOutcomes } from '../shared/types.ts';
@@ -16,7 +16,7 @@ import type {
 	TriedStep,
 } from '../shared/types.ts';
 import { uuidPattern } from './projects.ts';
-import { createQueue, damagedPath, writeAtomic } from './storage.ts';
+import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 /**
  * What a run left behind for each screen: where its screenshots are, what they were made from, the
@@ -214,26 +214,7 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 		);
 	}
 
-	async function read(projectId: string): Promise<CaptureRecord> {
-		const file = fileOf(projectId);
-		let content: string;
-
-		try {
-			content = await readFile(file, 'utf8');
-		} catch {
-			return emptyRecord();
-		}
-		try {
-			const record = checkedRecord(JSON.parse(content));
-
-			if (record) return record;
-		} catch {
-			// Damaged: kept aside below.
-		}
-		await rename(file, damagedPath(file)).catch(() => undefined);
-
-		return emptyRecord();
-	}
+	const read = (projectId: string): Promise<CaptureRecord> => readStored(fileOf(projectId), checkedRecord, emptyRecord);
 
 	async function write(projectId: string, record: CaptureRecord): Promise<void> {
 		await mkdir(capturesDir, { recursive: true });
@@ -271,8 +252,6 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 			if (!isPngInside(meta.folder, meta.file)) throw new Error('The file is outside the screenshot folder.');
 
 			const size = pngSize(png);
-			let saved: CaptureEntry | undefined;
-
 			return exclusive(async () => {
 				const record = await read(projectId);
 				const key = screenStoreKey(ref.flowId, ref.screenId);
@@ -299,7 +278,7 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 					await rm(old.file, { force: true });
 				}
 
-				saved = {
+				const saved: CaptureEntry = {
 					file: meta.file,
 					takenAt: meta.takenAt,
 					commit: meta.commit,

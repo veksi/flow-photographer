@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -171,7 +171,7 @@ test('a capture whose old file is gone keeps the earlier previous', async () => 
 
 	await store.saveImage(projectId, ref, 'default', png, info);
 	await store.saveImage(projectId, ref, 'default', otherPng, info);
-	await (await import('node:fs/promises')).rm(info.file);
+	await rm(info.file);
 
 	const entry = await store.saveImage(projectId, ref, 'default', png, info);
 
@@ -329,5 +329,75 @@ test('a project id that is not a UUID is refused', async () => {
 	await assert.rejects(store.get('../evil'), /Not a project id/);
 	await assert.rejects(store.image('../evil', ref, 'default', 'current', folder), /Not a project id/);
 	await assert.rejects(store.remove('../evil'), /Not a project id/);
-	await mkdir(folder, { recursive: true });
+});
+
+test('a record that cannot be read is an error, not an empty record, and stays as it is', async () => {
+	const { store, dataDir, meta } = await setup();
+
+	await mkdir(recordFile(dataDir), { recursive: true });
+	await assert.rejects(store.get(projectId), { code: 'EISDIR' });
+	await assert.rejects(store.saveImage(projectId, ref, 'default', png, meta('default')), { code: 'EISDIR' });
+	await assert.rejects(store.recordAttempt(projectId, ref, attempt([])), { code: 'EISDIR' });
+	assert.ok((await stat(recordFile(dataDir))).isDirectory());
+	assert.deepEqual((await readdir(path.join(dataDir, 'captures'))).sort(), [`${projectId}.json`]);
+});
+
+test('a variant keeps its previous image until that variant is captured again', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+	const summary = {
+		finishedAt: '2026-11-30T10:05:00.000Z',
+		taken: 1,
+		couldnt: 0,
+		recipeBroke: 0,
+		images: 3,
+		blocked: [],
+		unmatched: [],
+		invalid: [],
+		loginExpired: false,
+		cancelled: false,
+	};
+
+	await store.saveImage(projectId, ref, '1440', png, meta('1440'));
+
+	const second = await store.saveImage(projectId, ref, '1440', otherPng, meta('1440', '2026-12-01T10:00:00.000Z'));
+
+	await store.saveImage(projectId, ref, '390', png, meta('390', '2026-12-02T10:00:00.000Z'));
+	await store.recordAttempt(projectId, ref, attempt([step(1)]));
+	await store.setLastRun(projectId, summary);
+	await store.saveImage(projectId, { flowId: 'offers', screenId: 'list' }, '1440', png, {
+		...meta('1440'),
+		file: captureFile(folder, 'offers', 2, 'list', '1440'),
+	});
+
+	// A new store reads the same files, as after a restart.
+	const fresh = createCaptureStore({ dataDir });
+	const kept = (await fresh.get(projectId)).screens[key]?.captures['1440'];
+
+	assert.deepEqual(kept, second);
+	assert.equal(kept?.previous?.sha256, sha(png));
+	assert.deepEqual(await fresh.image(projectId, ref, '1440', 'previous', folder), png);
+	assert.deepEqual(await fresh.image(projectId, ref, '1440', 'current', folder), otherPng);
+	assert.equal((await fresh.get(projectId)).screens[key]?.captures['390']?.previous, null);
+	assert.deepEqual((await fresh.get(projectId)).lastRun, summary);
+});
+
+test('an attempt with blocked writes and a refused step survives a new store', async () => {
+	const { store, dataDir } = await setup();
+	const tried: TriedStep[] = [step(1), { tool: 'click', detail: 'Delete offer', refused: 'That would submit a form.' }];
+
+	await store.recordAttempt(projectId, ref, {
+		at: '2026-11-30T10:00:00.000Z',
+		outcome: 'couldnt',
+		reason: 'Blocked.',
+		tried,
+		blockedWrites: true,
+	});
+
+	assert.deepEqual((await createCaptureStore({ dataDir }).get(projectId)).screens[key]?.last, {
+		at: '2026-11-30T10:00:00.000Z',
+		outcome: 'couldnt',
+		reason: 'Blocked.',
+		tried,
+		blockedWrites: true,
+	});
 });

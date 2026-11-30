@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createQueue, damagedPath, writeAtomic } from './storage.ts';
+import { createQueue, damagedPath, readStored, writeAtomic } from './storage.ts';
 
 test('a queue runs changes one at a time, in the order they were asked for', async () => {
 	const exclusive = createQueue();
@@ -54,4 +54,50 @@ test('writeAtomic writes the text with the mode and leaves no temporary file', a
 	assert.equal(await readFile(file, 'utf8'), 'second');
 	assert.equal((await stat(file)).mode & 0o777, 0o600);
 	assert.deepEqual(await readdir(dir), ['session.json']);
+});
+
+const tempDir = () => mkdtemp(path.join(tmpdir(), 'flow-storage-'));
+const asList = (stored: unknown) => (Array.isArray(stored) ? (stored as number[]) : null);
+
+test('readStored reads a file that passes the check', async () => {
+	const file = path.join(await tempDir(), 'a.json');
+
+	await writeFile(file, '[1, 2]');
+	assert.deepEqual(await readStored(file, asList, () => []), [1, 2]);
+});
+
+test('readStored reads a missing file as empty and creates nothing', async () => {
+	const dir = await tempDir();
+
+	assert.deepEqual(await readStored(path.join(dir, 'a.json'), asList, () => [0]), [0]);
+	assert.deepEqual(await readdir(dir), []);
+});
+
+test('readStored moves a file that is not JSON or fails the check aside', async () => {
+	for (const content of ['{ nope', '{"a": 1}']) {
+		const dir = await tempDir();
+		const file = path.join(dir, 'a.json');
+
+		await writeFile(file, content);
+		assert.deepEqual(await readStored(file, asList, () => []), []);
+		await assert.rejects(stat(file));
+
+		const [aside] = await readdir(dir);
+
+		assert.match(aside ?? '', /^a\.damaged-/);
+		assert.equal(await readFile(path.join(dir, aside ?? ''), 'utf8'), content);
+	}
+});
+
+test('readStored throws a read error that is not a missing file and leaves the file', async () => {
+	const dir = await tempDir();
+	const file = path.join(dir, 'a.json');
+
+	await mkdir(file);
+	await assert.rejects(
+		readStored(file, asList, () => []),
+		{ code: 'EISDIR' }
+	);
+	assert.ok((await stat(file)).isDirectory());
+	assert.deepEqual(await readdir(dir), ['a.json']);
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -138,4 +138,15 @@ test('a project id that is not a UUID is refused', async () => {
 	await assert.rejects(store.get('../evil'), /Not a project id/);
 	await assert.rejects(store.save('../evil', ref, null, offerRecipe), /Not a project id/);
 	await assert.rejects(store.remove('../evil'), /Not a project id/);
+});
+
+test('a file that cannot be read is an error, not an empty book, and stays as it is', async () => {
+	const dataDir = await freshDir();
+	const store = createRecipeStore({ dataDir });
+
+	await mkdir(fileIn(dataDir), { recursive: true });
+	await assert.rejects(store.get(projectId), { code: 'EISDIR' });
+	await assert.rejects(store.save(projectId, ref, null, offerRecipe), { code: 'EISDIR' });
+	assert.ok((await stat(fileIn(dataDir))).isDirectory());
+	assert.deepEqual(await readdir(path.join(dataDir, 'recipes')), [`${projectId}.json`]);
 });
