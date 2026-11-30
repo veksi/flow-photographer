@@ -10,6 +10,7 @@ import { detectors } from '../shared/types.ts';
 import type { Access, Detector, Flow, Masking, Recipe, Screen, ScreenRef, Variants } from '../shared/types.ts';
 import { variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
+import { probeAddress } from './probe.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
 import type { FlowDeps, FlowJob } from './capture-flow.ts';
 import { readRunSettings } from './capture-tools/run-dir.ts';
@@ -698,25 +699,24 @@ test(
 );
 
 test('writes, selector hits and invalid selectors are added up', { skip }, async (t) => {
-	// `/people` has a password field, so it counts as a login page and is never taken.
-	const newOfferLink = '[data-testid="new-offer"]';
 	const s = await setup(t, {
-		masking: { detectors: { ...allDetectors }, selectors: [newOfferLink, '.missing', '.a['] },
+		masking: { detectors: { ...allDetectors }, selectors: ['.client-name', '.missing', '.a['] },
 	});
-	const flow = flowOf('offers', '/offers', [screenOf('offers-list', 'Offers')]);
+	const flow = flowOf('people', '/offers', [screenOf('people-list', 'People')]);
 	const fake = fakeClaude(async (tools) => {
 		await ok(tools, 'open', { path: '/offers' });
 		await ok(tools, 'click', { ref: await refOf(tools, 'button', 'Save draft') });
-		await ok(tools, 'capture', { screenId: 'offers-list' });
+		await ok(tools, 'open', { path: '/people' });
+		await ok(tools, 'capture', { screenId: 'people-list' });
 
-		return { screens: [{ id: 'offers-list', outcome: 'reached' }] };
+		return { screens: [{ id: 'people-list', outcome: 'reached' }] };
 	});
 	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake));
 
 	assert.deepEqual(outcome.blocked, [{ method: 'POST', path: '/api/offers', count: 1 }]);
-	assert.deepEqual(outcome.selectorHits, { [newOfferLink]: [1], '.missing': [0] });
+	assert.deepEqual(outcome.selectorHits, { '.client-name': [1], '.missing': [0] });
 	assert.deepEqual(outcome.invalid, ['.a[']);
-	assert.equal((await attemptOf(s, 'offers', 'offers-list'))?.blockedWrites, true);
+	assert.equal((await attemptOf(s, 'people', 'people-list'))?.blockedWrites, true);
 
 	// A replay's guard counts too.
 	const replayed = flowOf('drafts', '/offers', [screenOf('drafts', 'Offers')]);
@@ -733,7 +733,7 @@ test('writes, selector hits and invalid selectors are added up', { skip }, async
 	assert.equal(fake.calls.length, 1);
 	assert.deepEqual(again.blocked, [{ method: 'POST', path: '/api/offers', count: 1 }]);
 	assert.equal((await attemptOf(s, 'drafts', 'drafts'))?.blockedWrites, true);
-	assert.deepEqual(again.selectorHits, { [newOfferLink]: [1], '.missing': [0] });
+	assert.deepEqual(again.selectorHits, { '.client-name': [0], '.missing': [0] });
 });
 
 test('a replayed screen is shot once the data it loads late is on the page', { skip }, async (t) => {
@@ -774,4 +774,110 @@ test('run folders are removed afterwards, also when Claude fails or the runner t
 		(await attemptOf(s, 'offers', 'offer-42'))?.reason,
 		"Claude couldn't reach the screens: spawn claude ENOENT"
 	);
+});
+
+test("a flow's own login page is taken, by Claude and then by replay", { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = flowOf('sign-in', '/login', [screenOf('log-in', 'Log in')]);
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/login' });
+		await ok(tools, 'capture', { screenId: 'log-in' });
+
+		return { screens: [{ id: 'log-in', outcome: 'reached' }] };
+	});
+
+	assert.equal((await takeFlow(jobOf(s, flow), depsOf(s, fake))).taken, 1);
+	assert.equal((await recipesOf(s, 'sign-in', 'log-in'))?.recipe?.end.loginPage, true);
+
+	const replayOnly = fakeClaude(async () => {
+		throw new Error('Claude is not needed.');
+	});
+	const again = await takeFlow(jobOf(s, flow), depsOf(s, replayOnly));
+
+	assert.equal(replayOnly.calls.length, 0);
+	assert.equal(again.taken, 1);
+	assert.equal((await attemptOf(s, 'sign-in', 'log-in'))?.outcome, 'taken');
+});
+
+test(
+	'a page with a password field is taken with a good session, and ends the flow as expired once it is gone',
+	{ skip },
+	async (t) => {
+		const ownSite = await startLoginSite();
+
+		t.after(() => ownSite.close());
+
+		const s = await setup(t, { site: ownSite });
+		const flow = flowOf('account', '/account/password', [screenOf('password', 'Change password')], 'logged-in');
+		// What the run's `login.check` does: a probe of the test address with the saved session.
+		const checkSession = async () => {
+			const result = await probeAddress(
+				{ url: ownSite.url, testAddress: ownSite.url, storageStatePath: s.sessionPath },
+				() => connectBrowser(server?.wsEndpoint() ?? '')
+			);
+
+			return !(result.ok && result.loginPage);
+		};
+
+		await s.recipes.save(s.project.id, refFor('account', 'password'), null, {
+			...openRecipe('/account/password', 'change password'),
+			end: { path: '/account/password', status: 200, heading: 'change password', loginPage: true },
+		});
+
+		const fake = fakeClaude(never);
+		const good = await takeFlow(jobOf(s, flow, { usesSession: true }), depsOf(s, fake, { checkSession }));
+
+		assert.deepEqual({ taken: good.taken, expired: good.expired }, { taken: 1, expired: false });
+
+		await fetch(new URL('/logout-now', ownSite.url), { headers: { cookie: 'sid=test' }, redirect: 'manual' });
+
+		const gone = await takeFlow(jobOf(s, flow, { usesSession: true }), depsOf(s, fake, { checkSession }));
+		const attempt = await attemptOf(s, 'account', 'password');
+
+		assert.equal(gone.expired, true);
+		assert.deepEqual(attempt && { outcome: attempt.outcome, reason: attempt.reason }, {
+			outcome: 'couldnt',
+			reason: expiredReason,
+		});
+		assert.equal((await recipesOf(s, 'account', 'password'))?.recipe?.broken, null);
+		assert.equal(fake.calls.length, 0);
+	}
+);
+
+test('a screenshot that fails after a good replay keeps the recipe', { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = flowOf('no-shot', '/no-shot', [screenOf('no-shot', 'No shot')]);
+	const fake = fakeClaude(never);
+
+	await s.recipes.save(s.project.id, refFor('no-shot', 'no-shot'), null, openRecipe('/no-shot', 'no shot'));
+
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake));
+	const attempt = await attemptOf(s, 'no-shot', 'no-shot');
+
+	assert.deepEqual(attempt && { outcome: attempt.outcome, reason: attempt.reason }, {
+		outcome: 'couldnt',
+		reason: "Couldn't take the screenshot.",
+	});
+	assert.equal((await recipesOf(s, 'no-shot', 'no-shot'))?.recipe?.broken, null);
+	assert.equal(fake.calls.length, 0);
+	assert.equal(outcome.couldnt, 1);
+});
+
+test('the progress line stops when the Claude run ends', { skip }, async (t) => {
+	const s = await setup(t);
+	let ended = false;
+	const late: string[] = [];
+	const instant: RunClaude = async () => {
+		ended = true;
+
+		return { ok: false, code: 1, stdout: '', stderr: '' };
+	};
+
+	await takeFlow(
+		jobOf(s, offersFlow()),
+		depsOf(s, instant, { onScreen: (name) => (ended ? late.push(name) : undefined) })
+	);
+	await new Promise((done) => setTimeout(done, 100));
+
+	assert.deepEqual(late, []);
 });

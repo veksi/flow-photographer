@@ -183,6 +183,11 @@ export interface EndCheck {
 	status: number;
 	/** The first visible heading (else the page title), lower-cased, with digits as `#`. */
 	heading: string;
+	/**
+	 * The screen is a login page, or a page with a password field (a flow's own Log in screen, or
+	 * Change password). Left out by older recipes, which never ended on one.
+	 */
+	loginPage?: boolean;
 }
 
 /** The steps that reach a screen, and how to tell that they did. */

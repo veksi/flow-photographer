@@ -16,7 +16,8 @@ import { createServer } from 'node:http';
  * only; the logout ends the session on the server too), `/slow`, `/prefs` (theme, language and a
  * width-dependent menu), `/people` (made-up personal data in text, fields, attributes, a shadow root
  * and a frame, for the masking tests), `/code` (one-time-code fields), `/late` (an email that arrives
- * from `/late-data` 300 ms after the page loaded), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
+ * from `/late-data` 300 ms after the page loaded), `/no-shot` (its script breaks the masking, so a
+ * screenshot of it fails), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
  */
 
@@ -155,6 +156,9 @@ const latePage = page(
 	</script>`
 );
 
+/** A page whose own script replaces `Symbol.for`, which the masking needs: its screenshot fails. */
+const noShotPage = page('No shot', `<h1>No shot</h1><script>Symbol.for = () => { throw new Error('No.'); };</script>`);
+
 /** A worker that takes over a page and then writes: it shows whether service workers are blocked. */
 const serviceWorker = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
@@ -243,6 +247,7 @@ export function startLoginSite(): Promise<LoginSite> {
 		} else if (pathname === '/people') html(peoplePage);
 		else if (pathname === '/code') html(codePage);
 		else if (pathname === '/late') html(latePage);
+		else if (pathname === '/no-shot') html(noShotPage);
 		else if (pathname === '/late-data') {
 			setTimeout(() => text('application/json', JSON.stringify({ email: 'jane.doe@example.com' })), 300);
 		} else if (pathname === '/sw.js') text('text/javascript', serviceWorker);

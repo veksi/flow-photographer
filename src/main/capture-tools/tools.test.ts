@@ -465,7 +465,7 @@ test("capture writes a PNG and a recipe from the flow's start", { skip }, async 
 		{ do: 'click', target: { testId: 'new-offer' } },
 		{ do: 'fill', target: { role: 'textbox', name: 'Company name' }, value: 'Test Company' },
 	]);
-	assert.deepEqual(captured.recipe.end, { path: '/offers/new', status: 200, heading: 'new offer' });
+	assert.deepEqual(captured.recipe.end, { path: '/offers/new', status: 200, heading: 'new offer', loginPage: false });
 	assert.equal(captured.recipe.language, null);
 	assert.equal(captured.recipe.broken, null);
 
@@ -499,7 +499,7 @@ test("a second capture's recipe starts at the flow's start too", { skip }, async
 		{ do: 'open', value: '/offers' },
 		{ do: 'click', target: { role: 'link', name: 'Offer 42' } },
 	]);
-	assert.deepEqual(second.recipe.end, { path: '/offers/*', status: 200, heading: 'offer #' });
+	assert.deepEqual(second.recipe.end, { path: '/offers/*', status: 200, heading: 'offer #', loginPage: false });
 
 	// Each log line says which capture came before it, so a run can tell which screen it was for.
 	const afterCaptures = output.log.map((line) => `${line.tool}:${line.afterCapture}`);
@@ -553,7 +553,7 @@ test('back keeps only what Claude typed, never the query or hash the app put in 
 	}
 });
 
-test('capture refuses unknown screens, error pages and login pages', { skip }, async (t) => {
+test('capture refuses unknown screens and error pages', { skip }, async (t) => {
 	const { tools, runDir } = await session(t);
 
 	assert.match(await refused(tools, 'capture', { screenId: 'new-offer' }), /open\(\)/);
@@ -564,12 +564,26 @@ test('capture refuses unknown screens, error pages and login pages', { skip }, a
 		await refused(tools, 'capture', { screenId: 'new-offer' }),
 		"This page answered with an error (503), so it isn't the screen."
 	);
-	await ok(tools, 'open', { path: '/login' });
-	assert.equal(
-		await refused(tools, 'capture', { screenId: 'new-offer' }),
-		"This is a login page, so it isn't the screen."
-	);
 	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+});
+
+test("in a flow without the session, the flow's own login page is a screen", { skip }, async (t) => {
+	let checks = 0;
+	const { tools, runDir } = await session(t, {}, { checkSession: async () => (checks++, false) });
+
+	await ok(tools, 'open', { path: '/login' });
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const [captured] = (await readRunOutput(runDir)).captured;
+
+	assert.deepEqual(captured?.recipe.end, { path: '/login', status: 200, heading: 'log in', loginPage: true });
+	assert.equal(checks, 0);
+	// Still never typed into or submitted.
+	assert.equal(
+		await refused(tools, 'fill', { ref: await refOf(tools, 'textbox', 'Password'), text: 'made-up-secret' }),
+		secretSentence
+	);
+	assert.equal(await refused(tools, 'click', { ref: await refOf(tools, 'button', 'Log in') }), loginSentence);
 });
 
 test(
@@ -581,12 +595,6 @@ test(
 		});
 
 		await ok(tools, 'open', { path: '/people' });
-		// A page with a password field counts as a login page and is never captured.
-		assert.equal(
-			await refused(tools, 'capture', { screenId: 'new-offer' }),
-			"This is a login page, so it isn't the screen."
-		);
-		await sessionPage().evaluate(() => document.querySelector('input[type=password]')?.remove());
 		await ok(tools, 'capture', { screenId: 'new-offer' });
 
 		const [captured] = (await readRunOutput(runDir)).captured;
@@ -747,34 +755,63 @@ test('an open of the login page itself is not an expiry', { skip }, async (t) =>
 	assert.equal((await readRunOutput(runDir)).expired, false);
 });
 
-test('a login page with a good session is only a failed step', { skip }, async (t) => {
-	let checks = 0;
-	const { tools, runDir } = await session(t, sessionFlow, {
-		checkSession: async () => {
-			checks++;
+test(
+	'a login page with a good session is an in-app page: the step counts and it can be captured',
+	{ skip },
+	async (t) => {
+		let checks = 0;
+		const { tools, runDir } = await session(t, sessionFlow, {
+			checkSession: async () => {
+				checks++;
 
-			return true;
-		},
-		site: await ownSite(t),
-	});
+				return true;
+			},
+			site: await ownSite(t),
+		});
 
-	await ok(tools, 'open', { path: '/app' });
-	assert.equal(
-		await refused(tools, 'click', { ref: await refOf(tools, 'link', 'Log out now') }),
-		'That step ended on a login page.'
-	);
-	assert.equal(checks, 1);
-	assert.equal((await readRunOutput(runDir)).expired, false);
-	await ok(tools, 'open', { path: '/offers/42' });
-	await ok(tools, 'capture', { screenId: 'offer-42' });
+		await ok(tools, 'open', { path: '/app' });
+		await ok(tools, 'click', { ref: await refOf(tools, 'link', 'Log out now') });
+		assert.equal(checks, 1);
+		assert.equal((await readRunOutput(runDir)).expired, false);
+		await ok(tools, 'capture', { screenId: 'offer-42' });
+		assert.equal(checks, 2);
 
-	// The failed step is not part of the recipe.
-	const [captured] = (await readRunOutput(runDir)).captured;
+		const [captured] = (await readRunOutput(runDir)).captured;
 
-	assert.deepEqual(captured?.recipe.steps, [
-		{ do: 'open', value: '/app' },
-		{ do: 'open', value: '/offers/42' },
-	]);
+		assert.deepEqual(captured?.recipe.steps, [
+			{ do: 'open', value: '/app' },
+			{ do: 'click', target: { role: 'link', name: 'Log out now' } },
+		]);
+		assert.equal(captured?.recipe.end.loginPage, true);
+	}
+);
+
+test(
+	'a page with a password field is captured with a good session, and ends as expired once it is gone',
+	{ skip },
+	async (t) => {
+		const own = await ownSite(t);
+		// The real check: a probe of the test address with the saved session.
+		const { tools, runDir } = await session(t, sessionFlow, { site: own });
+
+		await ok(tools, 'open', { path: '/account/password' });
+		await ok(tools, 'capture', { screenId: 'new-offer' });
+		assert.equal((await readRunOutput(runDir)).captured[0]?.recipe.end.loginPage, true);
+
+		await fetch(`${own.url}logout-now`, { headers: { cookie: 'sid=test' }, redirect: 'manual' });
+		await ok(tools, 'open', { path: '/offers' });
+		assert.equal(await refused(tools, 'open', { path: '/account/password' }), expirySentence);
+		assert.equal((await readRunOutput(runDir)).expired, true);
+	}
+);
+
+test('capture of a login page in a session flow whose session is gone ends as expired', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, sessionFlow, { checkSession: async () => false, site: await ownSite(t) });
+
+	await ok(tools, 'open', { path: '/login' });
+	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), expirySentence);
+	assert.equal((await readRunOutput(runDir)).expired, true);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
 });
 
 test('opening a page that has a password field is not an expiry', { skip }, async (t) => {

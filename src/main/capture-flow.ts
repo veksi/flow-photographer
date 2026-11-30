@@ -97,7 +97,8 @@ type Wanted = FlowJob['screens'][number];
 
 type Replayed =
 	| { ok: true; png: Buffer; report: MaskReport; blocked: BlockedWrite[] }
-	| { ok: false; reason: string; loginPage: boolean; blocked: BlockedWrite[] };
+	/** `shotFailed`: the replay reached the screen and only the screenshot failed, so the recipe is fine. */
+	| { ok: false; reason: string; expired: boolean; shotFailed: boolean; blocked: BlockedWrite[] };
 
 export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcome> {
 	const { project, flow, usesSession } = job;
@@ -195,9 +196,10 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				language: variant.language,
 				guard,
 				allowFormSubmit: project.allowFormSubmit,
+				...(usesSession ? { sessionGone } : {}),
 			});
 
-			if (!result.ok) return { ...result, blocked: guard.blockedWrites() };
+			if (!result.ok) return { ...result, shotFailed: false, blocked: guard.blockedWrites() };
 
 			// The replay settled the page after its last step, so late data is on it.
 			try {
@@ -205,7 +207,13 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 				return { ok: true, ...shot, blocked: guard.blockedWrites() };
 			} catch {
-				return { ok: false, reason: "Couldn't take the screenshot.", loginPage: false, blocked: guard.blockedWrites() };
+				return {
+					ok: false,
+					reason: "Couldn't take the screenshot.",
+					expired: false,
+					shotFailed: true,
+					blocked: guard.blockedWrites(),
+				};
 			}
 		} finally {
 			signal.removeEventListener('abort', stop);
@@ -225,8 +233,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		/** Leaves this screen and the rest untried; a recipe already broken stays so. */
 		const stopAt = (index: number) =>
 			left.push(
-				...screens.slice(index).map((rest, at) => {
-					const recipe = at === 0 ? null : recipeOf(rest.screen);
+				...screens.slice(index).map((rest) => {
+					const recipe = recipeOf(rest.screen);
 
 					return { wanted: rest, failed: recipe?.broken ? recipe : null, blocked: false };
 				})
@@ -261,10 +269,17 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				stopAt(index);
 				break;
 			}
-			if (result.loginPage && usesSession && (await sessionGone())) {
+			if (result.expired) {
 				outcome.expired = true;
 				stopAt(index);
 				break;
+			}
+			// The screen was reached; only its screenshot failed. The recipe is kept as it is.
+			if (result.shotFailed) {
+				if (variant === defaultVariant) {
+					await record(wanted.screen, 'couldnt', result.reason, [], result.blocked.length > 0);
+				}
+				continue;
 			}
 
 			const kept = keptAs(wanted.screen, variant);
@@ -361,6 +376,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		const runDir = path.join(deps.dataDir, 'runs', randomUUID());
 		const screens = left.map(({ wanted }) => wanted);
 		let ticker: ReturnType<typeof setInterval> | undefined;
+		/** Set when the run is over, so a check still in flight never reports a screen after it. */
+		let runEnded = false;
 
 		if (!project.appRepo) throw new Error('The project has no app repo.');
 
@@ -400,7 +417,10 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 			const progress = async () => {
 				for (const [index, { screen }] of screens.entries()) {
-					if (!(await exists(capturedPng(runDir, index)))) return deps.onScreen(screen.name);
+					const there = await exists(capturedPng(runDir, index));
+
+					if (runEnded) return;
+					if (!there) return deps.onScreen(screen.name);
 				}
 			};
 
@@ -413,6 +433,9 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 					signal,
 				})
 				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
+
+			runEnded = true;
+			clearInterval(ticker);
 
 			// Screenshots already taken are kept, whatever happened to the run.
 			const output = await readRunOutput(runDir);
@@ -461,6 +484,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				blocked: output.blocked.length > 0,
 			};
 		} finally {
+			runEnded = true;
 			clearInterval(ticker);
 			await rm(runDir, { recursive: true, force: true });
 		}

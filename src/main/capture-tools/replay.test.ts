@@ -44,6 +44,7 @@ async function replay(
 		language?: string | null;
 		/** Runs on the page before the replay: to serve a page the test site does not have. */
 		prepare?: (page: Page) => Promise<unknown>;
+		sessionGone?: () => Promise<boolean>;
 	} = {}
 ) {
 	assert.ok(browser);
@@ -61,7 +62,13 @@ async function replay(
 	t.after(() => context.close());
 	await options.prepare?.(page);
 
-	const result = await replayRecipe(page, recipe, { testAddress: site.url, language, guard, allowFormSubmit });
+	const result = await replayRecipe(page, recipe, {
+		testAddress: site.url,
+		language,
+		guard,
+		allowFormSubmit,
+		...(options.sessionGone ? { sessionGone: options.sessionGone } : {}),
+	});
 
 	return { result, page };
 }
@@ -95,7 +102,7 @@ test('a changed heading breaks the recipe', { skip }, async (t) => {
 	assert.deepEqual(result, {
 		ok: false,
 		reason: 'The heading was "new offer", not "old heading".',
-		loginPage: false,
+		expired: false,
 	});
 });
 
@@ -105,7 +112,7 @@ test('a missing element breaks it with its name', { skip }, async (t) => {
 		withSteps({ do: 'open', value: '/offers' }, { do: 'click', target: { role: 'button', name: 'Archive all' } })
 	);
 
-	assert.deepEqual(result, { ok: false, reason: `Couldn't find "Archive all".`, loginPage: false });
+	assert.deepEqual(result, { ok: false, reason: `Couldn't find "Archive all".`, expired: false });
 });
 
 test('replay keeps the same guardrails', { skip }, async (t) => {
@@ -147,14 +154,56 @@ test('a step that sends a page to another host breaks the recipe', { skip }, asy
 	assert.deepEqual(result, {
 		ok: false,
 		reason: 'That page is on another host, so it was not opened.',
-		loginPage: false,
+		expired: false,
 	});
 });
 
 test('a replay that lands on the login page says so', { skip }, async (t) => {
 	const { result } = await replay(t, withSteps({ do: 'open', value: '/app' }), { loggedIn: false });
 
-	assert.deepEqual(result, { ok: false, reason: 'Ended on a login page.', loginPage: true });
+	assert.deepEqual(result, { ok: false, reason: 'Ended on a login page.', expired: false });
+});
+
+test("a flow's own login page is a screen a recipe can end on", { skip }, async (t) => {
+	const loginRecipe = withSteps({ do: 'open', value: '/login' });
+	const { result } = await replay(
+		t,
+		{ ...loginRecipe, end: { path: '/login', status: 200, heading: 'log in', loginPage: true } },
+		{ loggedIn: false }
+	);
+
+	assert.deepEqual(result, { ok: true });
+
+	// A recipe that recorded a login page is not reached by one that is not.
+	const { result: other } = await replay(t, {
+		...withSteps({ do: 'open', value: '/offers' }),
+		end: { path: '/offers', status: 200, heading: 'offers', loginPage: true },
+	});
+
+	assert.deepEqual(other, { ok: false, reason: 'Ended on a page that is not a login page.', expired: false });
+});
+
+test('in a session flow a login page asks the session check once, and it decides', { skip }, async (t) => {
+	const passwordRecipe = {
+		...withSteps({ do: 'open', value: '/account/password' }),
+		end: { path: '/account/password', status: 200, heading: 'change password', loginPage: true },
+	};
+	let checks = 0;
+	const good = await replay(t, passwordRecipe, { sessionGone: async () => (checks++, false) });
+
+	// With a good session, a page with a password field is an in-app page.
+	assert.deepEqual(good.result, { ok: true });
+	assert.equal(checks, 1);
+
+	const gone = await replay(t, withSteps({ do: 'open', value: '/app' }, { do: 'open', value: '/offers' }), {
+		loggedIn: false,
+		sessionGone: async () => (checks++, true),
+	});
+
+	assert.deepEqual(gone.result, { ok: false, reason: 'The saved login no longer works.', expired: true });
+	assert.equal(checks, 2);
+	// It stopped at the login page: the next step never ran.
+	assert.match(gone.page.url(), /\/login$/);
 });
 
 test('heading is skipped in another language', { skip }, async (t) => {
@@ -182,7 +231,7 @@ test('keys and waits replay, and an invalid recipe is not run', { skip }, async 
 	// A shared recipe is data from someone else: a step that is not valid is never run.
 	const { result } = await replay(t, withSteps({ do: 'open', value: '//evil.example.com/x' }));
 
-	assert.deepEqual(result, { ok: false, reason: 'The saved recipe is not valid.', loginPage: false });
+	assert.deepEqual(result, { ok: false, reason: 'The saved recipe is not valid.', expired: false });
 });
 
 test('an end on an error page is never reached', { skip }, async (t) => {
@@ -193,7 +242,7 @@ test('an end on an error page is never reached', { skip }, async (t) => {
 		end: { path: '/missing', status: 200, heading: 'not found' },
 	});
 
-	assert.deepEqual(result, { ok: false, reason: 'The page answered 404.', loginPage: false });
+	assert.deepEqual(result, { ok: false, reason: 'The page answered 404.', expired: false });
 
 	// A shared recipe that records the error page as its end is not valid, so it is not even run.
 	const shared = await replay(t, {
@@ -202,7 +251,7 @@ test('an end on an error page is never reached', { skip }, async (t) => {
 		end: { path: '/missing', status: 404, heading: '' },
 	});
 
-	assert.deepEqual(shared.result, { ok: false, reason: 'The saved recipe is not valid.', loginPage: false });
+	assert.deepEqual(shared.result, { ok: false, reason: 'The saved recipe is not valid.', expired: false });
 });
 
 test('replay never throws for what a page does', async () => {
@@ -229,7 +278,7 @@ test('replay never throws for what a page does', async () => {
 	});
 
 	assert.equal(readings, 1);
-	assert.deepEqual(result, { ok: false, reason: `Couldn't read the page it ended on.`, loginPage: false });
+	assert.deepEqual(result, { ok: false, reason: `Couldn't read the page it ended on.`, expired: false });
 });
 
 test('replay never types into a secret field that is not on a login page', { skip }, async (t) => {
@@ -251,7 +300,7 @@ test('replay never types into a secret field that is not on a login page', { ski
 	assert.deepEqual(result, {
 		ok: false,
 		reason: 'That is a password or one-time-code field. The app never types into those.',
-		loginPage: false,
+		expired: false,
 	});
 	assert.equal(await page.getByRole('textbox', { name: 'Password' }).inputValue(), '');
 });

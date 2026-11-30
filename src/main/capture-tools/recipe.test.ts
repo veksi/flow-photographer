@@ -42,6 +42,23 @@ test('matchesEnd says why a screen was not reached', () => {
 	assert.equal(matchesEnd(expected, { ...seen, heading: 'offers' }, true), 'The heading was "offers", not "offer #".');
 });
 
+test('matchesEnd counts a login page only where the recipe recorded one', () => {
+	const login = { ...expected, loginPage: true };
+
+	assert.equal(matchesEnd(login, { ...seen, loginPage: true }, true), null);
+	assert.equal(matchesEnd(login, seen, true), 'Ended on a page that is not a login page.');
+	assert.equal(
+		matchesEnd({ ...expected, loginPage: false }, { ...seen, loginPage: true }, true),
+		'Ended on a login page.'
+	);
+});
+
+test('isRecipe takes the login-page flag only as a boolean', () => {
+	assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, loginPage: true } }), true);
+	assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, loginPage: false } }), true);
+	assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, loginPage: 'true' } }), false);
+});
+
 test('matchesEnd never accepts an error page, whatever the recipe recorded', () => {
 	const recorded = (status: number) => ({ ...expected, status });
 

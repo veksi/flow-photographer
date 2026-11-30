@@ -128,8 +128,6 @@ const sentences = {
 	budget:
 		'Took too many steps. Return this screen as couldn\'t reach with the reason "Took too many steps", then open() the next one.',
 	expired: 'Your login expired. Log in again, then take the rest.',
-	loginAfterStep: 'That step ended on a login page.',
-	captureLogin: "This is a login page, so it isn't the screen.",
 	nothingOpen: 'Nothing is open yet. Call open() with a path first.',
 	offHost: 'That page is on another host, so it was not opened.',
 	tooLong: `This screen is more than ${maxSteps} steps from the flow's start, too many to keep. Took too many steps: return it as couldn't reach with that reason.`,
@@ -212,6 +210,16 @@ export function createToolSession(options: {
 	let overBudget = false;
 	let expired = false;
 	let lastCapture: string | null = null;
+
+	/** True when the session check says the saved session is gone; then every later call is refused. */
+	async function sessionGone(): Promise<boolean> {
+		if (await checkSession().catch(() => true)) return false;
+
+		expired = true;
+		await markExpired(runDir);
+
+		return true;
+	}
 
 	function open() {
 		opened ??= openFlowContext(browser, {
@@ -550,15 +558,9 @@ export function createToolSession(options: {
 			isHttp(page.url()) &&
 			new URL(page.url()).pathname === new URL(String(args['path']), origin).pathname;
 
-		if (usesSession && wasLogin === false && isLogin === true && !landedOnOwnPath) {
-			if (!(await checkSession().catch(() => true))) {
-				expired = true;
-				await markExpired(runDir);
-
-				return refused(sentences.expired, outcome.detail);
-			}
-
-			return refused(withNotes(sentences.loginAfterStep), outcome.detail);
+		// With a good session, the page is an in-app page (Change password), and the step goes through.
+		if (usesSession && wasLogin === false && isLogin === true && !landedOnOwnPath && (await sessionGone())) {
+			return refused(sentences.expired, outcome.detail);
 		}
 
 		if (outcome.step) steps.push(outcome.step);
@@ -624,9 +626,11 @@ export function createToolSession(options: {
 
 		const login = await onLoginPage(page);
 
-		if (login !== false) {
-			return refused(login ? sentences.captureLogin : "Couldn't read this page. Call capture() again.", detail);
-		}
+		if (login === null) return refused("Couldn't read this page. Call capture() again.", detail);
+
+		// A login page is a screen of its own (a flow's Log in page). In a session flow it may instead
+		// mean the session is gone, and only the session check can tell.
+		if (login && usesSession && (await sessionGone())) return refused(sentences.expired, detail);
 
 		if (steps.length > maxSteps) return refused(sentences.tooLong, detail);
 
@@ -634,7 +638,7 @@ export function createToolSession(options: {
 		let end: EndCheck;
 
 		try {
-			end = await endCheckOf(page, status);
+			end = { ...(await endCheckOf(page, status)), loginPage: login };
 		} catch {
 			return refused("Couldn't read this page. Call capture() again.", detail);
 		}

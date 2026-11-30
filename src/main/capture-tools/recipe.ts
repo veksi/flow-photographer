@@ -75,7 +75,10 @@ export function matchesEnd(
 	seen: EndCheck & { loginPage: boolean },
 	compareHeading: boolean
 ): string | null {
-	if (seen.loginPage) return 'Ended on a login page.';
+	// A login page is a screen of its own: it counts only where the recipe recorded one.
+	if (seen.loginPage !== (expected.loginPage === true)) {
+		return seen.loginPage ? 'Ended on a login page.' : 'Ended on a page that is not a login page.';
+	}
 	// An error page is never the screen, whatever the recipe says it ended on.
 	if (seen.status < 200 || seen.status >= 400) return `The page answered ${seen.status}.`;
 	if (seen.path !== expected.path) return `Ended on ${seen.path} instead of ${expected.path}.`;
@@ -150,7 +153,8 @@ function isStep(value: unknown): value is RecipeStep {
 function isEnd(value: unknown): value is EndCheck {
 	return (
 		isObject(value) &&
-		hasOnly(value, ['path', 'status', 'heading']) &&
+		hasOnly(value, ['path', 'status', 'heading', 'loginPage']) &&
+		(value['loginPage'] === undefined || typeof value['loginPage'] === 'boolean') &&
 		isText(value['path']) &&
 		// A recipe ends on a page that loaded: never an error page.
 		Number.isInteger(value['status']) &&

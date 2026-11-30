@@ -11,9 +11,15 @@ export interface ReplayOptions {
 	language: string | null;
 	guard: Guard;
 	allowFormSubmit: boolean;
+	/**
+	 * Given in a flow that runs with the saved session: asked once, the first time a step lands on a
+	 * login page. True (the session is gone) ends the replay as expired; false makes the page an
+	 * ordinary in-app page, such as Change password.
+	 */
+	sessionGone?: () => Promise<boolean>;
 }
 
-export type ReplayResult = { ok: true } | { ok: false; reason: string; loginPage: boolean };
+export type ReplayResult = { ok: true } | { ok: false; reason: string; expired: boolean };
 
 /** Each step gets this long to find its element and to act. */
 const stepTimeoutMs = 10_000;
@@ -121,10 +127,11 @@ async function runStep(page: Page, step: RecipeStep, options: ReplayOptions): Pr
  * Plays a recipe on a page of a flow context, with no Claude. Every action goes through the
  * question the live tools ask (`actionRefusal`), because a recipe may have come from a teammate:
  * what was fine once is not assumed fine now. It ends as broken on the first refusal, on a step
- * that can't be done, on a login page, or when the page it ends on is not the one recorded.
+ * that can't be done, or when the page it ends on is not the one recorded; as expired when the
+ * session check says the saved session is gone.
  */
 export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOptions): Promise<ReplayResult> {
-	if (!isRecipe(recipe)) return { ok: false, reason: 'The saved recipe is not valid.', loginPage: false };
+	if (!isRecipe(recipe)) return { ok: false, reason: 'The saved recipe is not valid.', expired: false };
 
 	/** The end check, as the result of a replay that stopped here. */
 	const finish = async (): Promise<ReplayResult> => {
@@ -134,15 +141,17 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 			const seen = { ...(await endCheckOf(page, options.guard.status())), loginPage };
 			const reason = matchesEnd(recipe.end, seen, recipe.language === options.language);
 
-			return reason === null ? { ok: true } : { ok: false, reason, loginPage };
+			return reason === null ? { ok: true } : { ok: false, reason, expired: false };
 		} catch {
 			// The page changed under the check (a script redirected it): that is the page's doing, not an error.
-			return { ok: false, reason: `Couldn't read the page it ended on.`, loginPage };
+			return { ok: false, reason: `Couldn't read the page it ended on.`, expired: false };
 		}
 	};
 
 	// Anything the guard stopped before the replay started is not this replay's.
 	options.guard.takeRefusal();
+
+	let sessionChecked = false;
 
 	for (const step of recipe.steps) {
 		let failure: string | null = null;
@@ -156,14 +165,20 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 		// A navigation the guard stopped explains a failure, and ends a replay that seemed to go on.
 		const refusal = options.guard.takeRefusal();
 
-		if (refusal) return { ok: false, reason: refusal, loginPage: false };
+		if (refusal) return { ok: false, reason: refusal, expired: false };
 
 		if (failure === null) await settle(page);
 
-		// A page that asks for a login ends the replay, whatever step got it there.
-		if (await onLoginPage(page, options.testAddress)) return finish();
+		// In a session flow, a login page may mean the session is gone, whatever step got there.
+		if (options.sessionGone && !sessionChecked && (await onLoginPage(page, options.testAddress))) {
+			sessionChecked = true;
 
-		if (failure !== null) return { ok: false, reason: failure, loginPage: false };
+			if (await options.sessionGone().catch(() => false)) {
+				return { ok: false, reason: 'The saved login no longer works.', expired: true };
+			}
+		}
+
+		if (failure !== null) return { ok: false, reason: failure, expired: false };
 	}
 
 	return finish();
