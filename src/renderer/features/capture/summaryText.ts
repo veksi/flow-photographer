@@ -2,6 +2,18 @@ import { doneMessage } from '../../../shared/run-summary.ts';
 import type { RunSummary } from '../../../shared/types.ts';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+/** How many missed images the summary names; the rest are counted. */
+const namedMissed = 3;
+
+/** "3 images couldn't be taken: Offer summary at 390-dark, …", or nothing. */
+function missedLine(missed: string[]): string[] {
+	if (!missed.length) return [];
+
+	const rest = missed.length - namedMissed;
+	const names = missed.slice(0, namedMissed).join(', ');
+
+	return [`${plural(missed.length, 'image')} couldn't be taken: ${names}${rest > 0 ? ` and ${rest} more` : ''}.`];
+}
 
 /** What a run did, one sentence per line: the result first, then what the designer should know about. */
 export function summaryLines(summary: RunSummary): string[] {
@@ -10,6 +22,7 @@ export function summaryLines(summary: RunSummary): string[] {
 
 	return [
 		summary.cancelled ? `Cancelled. ${first}` : first,
+		...missedLine(summary.missedImages),
 		...(blocked
 			? [
 					`Blocked ${plural(blocked, 'write request')}: ${summary.blocked

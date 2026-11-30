@@ -476,6 +476,7 @@ test('other variants replay the new recipe; one that fails gets Claude for that 
 	assert.ok(await exists(captureFile(s.folder, 'prefs', 1, 'prefs-settings', '390')));
 	assert.equal((await attemptOf(s, 'prefs', 'prefs-settings'))?.outcome, 'taken');
 	assert.equal(outcome.images, 2);
+	assert.deepEqual(outcome.missedImages, []);
 });
 
 test(
@@ -513,6 +514,8 @@ test(
 				images: 1,
 			}
 		);
+		// The 390 image the designer asked for is missing, and the summary says so.
+		assert.deepEqual(outcome.missedImages, ['Offer 42 at 390']);
 	}
 );
 
@@ -532,23 +535,59 @@ test('the flow time limit stops Claude, and the screens not taken took too many 
 	assert.equal(outcome.couldnt, 2);
 });
 
-test('the flow time limit stops a replay by closing its page, and the recipe is not blamed', { skip }, async (t) => {
+test("the flow time limit counts only Claude's time: a slow replay is not cut off by it", { skip }, async (t) => {
 	const s = await setup(t);
-	const flow = flowOf('offers', '/offers', [screenOf('new-offer', 'New offer')]);
 	const fake = fakeClaude(never);
 
-	await s.recipes.save(s.project.id, refFor('offers', 'new-offer'), null, endlessRecipe);
+	// This replay alone takes longer than the whole limit.
+	await s.recipes.save(
+		s.project.id,
+		refFor('offers', 'new-offer'),
+		null,
+		openRecipe('/offers', 'offers', [{ do: 'wait', ms: 1500 }])
+	);
 
-	const started = Date.now();
+	const outcome = await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { flowTimeoutMs: 500 }));
+	const other = await attemptOf(s, 'offers', 'offer-42');
 
-	await takeFlow(jobOf(s, flow), depsOf(s, fake, { flowTimeoutMs: 1500 }));
-
-	// The wait step alone would take 10 s.
-	assert.ok(Date.now() - started < 6000, `took ${Date.now() - started} ms`);
-	assert.equal(fake.calls.length, 0);
-	assert.equal((await attemptOf(s, 'offers', 'new-offer'))?.reason, tooManySteps);
+	assert.equal((await attemptOf(s, 'offers', 'new-offer'))?.outcome, 'taken');
 	assert.equal((await recipesOf(s, 'offers', 'new-offer'))?.recipe?.broken, null);
+	// Claude still got its time for the other screen, and ran out of it.
+	assert.equal(fake.calls.length, 1);
+	assert.deepEqual(other && { outcome: other.outcome, reason: other.reason }, {
+		outcome: 'couldnt',
+		reason: tooManySteps,
+	});
+	assert.deepEqual({ taken: outcome.taken, couldnt: outcome.couldnt }, { taken: 1, couldnt: 1 });
 });
+
+test(
+	"once Claude's time is used up, other variants get no Claude run and their images are reported missing",
+	{ skip },
+	async (t) => {
+		const s = await setup(t, { variants: { widths: [1440, 390], themes: ['light'], languages: [] } });
+		const flow = flowOf('offers', '/offers', [screenOf('offer-42', 'Offer 42')]);
+
+		// The 390 recipe breaks, and the default variant's Claude run used all the time.
+		await s.recipes.save(s.project.id, refFor('offers', 'offer-42'), '390', {
+			...offer42Recipe,
+			end: { ...offer42Recipe.end, heading: 'old' },
+		});
+
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/offers/42' });
+			await ok(tools, 'capture', { screenId: 'offer-42' });
+			await new Promise((done) => setTimeout(done, 2500));
+
+			return { screens: [{ id: 'offer-42', outcome: 'reached' }] };
+		});
+		const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { flowTimeoutMs: 2000 }));
+
+		assert.equal(fake.calls.length, 1);
+		assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.outcome, 'taken');
+		assert.deepEqual(outcome.missedImages, ['Offer 42 at 390']);
+	}
+);
 
 test(
 	'cancel during Claude keeps the screenshots already taken and leaves the other screens as they were',

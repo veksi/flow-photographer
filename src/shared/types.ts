@@ -321,6 +321,8 @@ export interface RunSummary {
 	couldnt: number;
 	recipeBroke: number;
 	images: number;
+	/** The images of screens taken that the run couldn't take, as "Offer summary at 390-dark". */
+	missedImages: string[];
 	blocked: BlockedWrite[];
 	/** Selectors that matched nothing, and on how many screens. */
 	unmatched: { selector: string; screens: number }[];

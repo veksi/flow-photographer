@@ -8,6 +8,7 @@ const summary = (overrides: Partial<RunSummary> = {}): RunSummary => ({
 	couldnt: 2,
 	recipeBroke: 0,
 	images: 14,
+	missedImages: [],
 	blocked: [],
 	unmatched: [],
 	invalid: [],
@@ -57,6 +58,15 @@ describe('summaryLines', () => {
 		expect(summaryLines(summary({ invalid: ['.a['] }))[1]).toBe("Rule '.a[' isn't a valid CSS selector");
 	});
 
+	test('names the images not taken, the first three by name', () => {
+		expect(summaryLines(summary({ missedImages: ['Offer summary at 390-dark'] }))[1]).toBe(
+			"1 image couldn't be taken: Offer summary at 390-dark."
+		);
+		expect(
+			summaryLines(summary({ missedImages: ['A at 390', 'B at 390', 'C at 390', 'D at 390', 'E at 390'] }))[1]
+		).toBe("5 images couldn't be taken: A at 390, B at 390, C at 390 and 2 more.");
+	});
+
 	test('says when the login expired', () => {
 		expect(summaryLines(summary({ loginExpired: true }))).toEqual([
 			"14 screens taken, 2 couldn't be reached.",
@@ -71,6 +81,7 @@ describe('summaryLines', () => {
 	test('keeps the lines in order', () => {
 		const lines = summaryLines(
 			summary({
+				missedImages: ['A at 390'],
 				blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
 				unmatched: [{ selector: '.x', screens: 2 }],
 				invalid: ['.a['],
@@ -78,6 +89,6 @@ describe('summaryLines', () => {
 			})
 		);
 
-		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', 'Blocked', 'Rule', 'Rule', 'Your']);
+		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', '1', 'Blocked', 'Rule', 'Rule', 'Your']);
 	});
 });

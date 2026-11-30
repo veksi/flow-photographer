@@ -619,6 +619,7 @@ describe('FlowsCard run status', () => {
 		couldnt: 2,
 		recipeBroke: 0,
 		images: 14,
+		missedImages: [],
 		blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
 		unmatched: [],
 		invalid: [],

@@ -262,6 +262,7 @@ test('setLastRun stores the summary', async () => {
 		couldnt: 1,
 		recipeBroke: 0,
 		images: 6,
+		missedImages: ['Offer summary at 390'],
 		blocked: [{ method: 'POST', path: '/api/offers', count: 2 }],
 		unmatched: [{ selector: '.x', screens: 1 }],
 		invalid: [],
@@ -271,6 +272,27 @@ test('setLastRun stores the summary', async () => {
 
 	await store.setLastRun(projectId, summary);
 	assert.deepEqual((await store.get(projectId)).lastRun, summary);
+});
+
+test('a last run saved before missed images were counted reads as having none', async () => {
+	const { store, dataDir } = await setup();
+	const older = {
+		finishedAt: '2026-11-30T10:05:00.000Z',
+		taken: 1,
+		couldnt: 0,
+		recipeBroke: 0,
+		images: 1,
+		blocked: [],
+		unmatched: [],
+		invalid: [],
+		loginExpired: false,
+		cancelled: false,
+	};
+
+	await mkdir(path.dirname(recordFile(dataDir)), { recursive: true });
+	await writeFile(recordFile(dataDir), JSON.stringify({ version: 1, screens: {}, lastRun: older }));
+
+	assert.deepEqual((await store.get(projectId)).lastRun, { ...older, missedImages: [] });
 });
 
 test('an empty record is returned when nothing is stored', async () => {
@@ -350,6 +372,7 @@ test('a variant keeps its previous image until that variant is captured again', 
 		couldnt: 0,
 		recipeBroke: 0,
 		images: 3,
+		missedImages: [],
 		blocked: [],
 		unmatched: [],
 		invalid: [],

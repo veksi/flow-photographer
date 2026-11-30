@@ -165,11 +165,13 @@ function checkedAttempt(value: unknown): ScreenAttempt | null {
 }
 
 function checkedRun(value: unknown): RunSummary | null {
-	return isObject(value) &&
-		isText(value['finishedAt']) &&
-		[value['blocked'], value['unmatched'], value['invalid']].every(Array.isArray)
-		? (value as unknown as RunSummary)
-		: null;
+	if (!isObject(value) || !isText(value['finishedAt'])) return null;
+	if (![value['blocked'], value['unmatched'], value['invalid']].every(Array.isArray)) return null;
+
+	// A run saved before missed images were counted has none.
+	const missed = value['missedImages'];
+
+	return { ...(value as unknown as RunSummary), missedImages: Array.isArray(missed) ? missed.filter(isText) : [] };
 }
 
 const emptyRecord = (): CaptureRecord => ({ version: 1, screens: {}, lastRun: null });

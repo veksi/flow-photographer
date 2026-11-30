@@ -38,8 +38,9 @@ import type { RunResult } from './run.ts';
  * without Claude; one `claude -p` then takes the rest. The other variants replay the recipes of the
  * screens taken, and only the screens whose replay fails there go to Claude, once per variant.
  *
- * The flow has 10 minutes in all, Claude's runs and the replays together. Replays can't be told to
- * stop, so the time limit and Cancel stop one by closing its browser context.
+ * The flow's Claude runs have 10 minutes in all. Replays don't count against them: each of their
+ * steps has its own wait. A replay can't be told to stop, so Cancel stops one by closing its
+ * browser context.
  */
 
 export interface FlowJob {
@@ -79,6 +80,8 @@ export interface FlowOutcome {
 	/** Of those, the screens whose recipe broke. */
 	recipeBroke: number;
 	images: number;
+	/** The images of screens taken that this run couldn't take, as "Offer summary at 390-dark". */
+	missedImages: string[];
 	blocked: BlockedWrite[];
 	/** Per selector, one count per screen that got an image: what it matched in all of that screen's images. */
 	selectorHits: Record<string, number[]>;
@@ -106,15 +109,18 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 	if (!defaultVariant) throw new Error('A flow needs at least one variant.');
 
-	// One limit for the whole flow, and Cancel: every replay and every Claude run stops on it.
-	const timeout = AbortSignal.timeout(deps.flowTimeoutMs);
-	const signal = AbortSignal.any([job.signal, timeout]);
-	const timedOut = () => timeout.aborted && !job.signal.aborted;
+	// Cancel stops every replay and Claude run; the time limit only Claude's runs, all of them together.
+	const { signal } = job;
+	let claudeMs = 0;
+	let claudeTimedOut = false;
+	const claudeTimeLeft = () => deps.flowTimeoutMs - claudeMs;
+	const timedOut = () => claudeTimedOut && !signal.aborted;
 	const outcome: FlowOutcome = {
 		taken: 0,
 		couldnt: 0,
 		recipeBroke: 0,
 		images: 0,
+		missedImages: [],
 		blocked: [],
 		selectorHits: {},
 		invalid: [],
@@ -122,6 +128,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	};
 	/** Per screen id, what each selector matched in its images. */
 	const hits = new Map<string, Record<string, number>>();
+	/** Per screen id, the variants this run saved an image of. */
+	const saved = new Map<string, Set<string>>();
 	const refOf = (screen: Screen): ScreenRef => ({ flowId: flow.id, screenId: screen.id });
 
 	function addBlocked(blocked: BlockedWrite[]) {
@@ -144,6 +152,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			masked,
 		});
 		outcome.images += 1;
+		saved.set(screen.id, (saved.get(screen.id) ?? new Set()).add(variant.name));
 
 		const counts = hits.get(screen.id) ?? {};
 
@@ -346,7 +355,16 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			return recipes?.byVariant[variant.name] ?? recipes?.recipe ?? null;
 		});
 
-		if (left.length && !outcome.expired && !signal.aborted) await claudeRun(variant, left);
+		if (left.length && !outcome.expired && !signal.aborted && claudeTimeLeft() > 0) await claudeRun(variant, left);
+	}
+
+	// Each screen taken should have an image in every variant; a variant left out keeps its old one.
+	if (!signal.aborted) {
+		for (const { screen } of inOrder) {
+			for (const variant of job.variants) {
+				if (!saved.get(screen.id)?.has(variant.name)) outcome.missedImages.push(`${screen.name} at ${variant.name}`);
+			}
+		}
 	}
 
 	for (const selector of new Set([...hits.values()].flatMap((counts) => Object.keys(counts)))) {
@@ -364,7 +382,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	): string | null {
 		if (outcome.expired) return expiredReason;
 		if (timedOut()) return tooManySteps;
-		if (job.signal.aborted) return null;
+		if (signal.aborted) return null;
 		if (failure !== null) return failure;
 		if (!answer) return unanswered;
 
@@ -430,13 +448,17 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			void progress();
 			ticker = setInterval(() => void progress(), progressEveryMs);
 
+			const startedAt = Date.now();
+			const timeout = AbortSignal.timeout(Math.max(claudeTimeLeft(), 0));
 			const result = await deps
 				.runClaude(captureArgs({ prompt, mcpConfig, dataDir: deps.dataDir }), {
 					cwd,
-					signal,
+					signal: AbortSignal.any([signal, timeout]),
 				})
 				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
 
+			claudeMs += Date.now() - startedAt;
+			if (timeout.aborted) claudeTimedOut = true;
 			runEnded = true;
 			clearInterval(ticker);
 

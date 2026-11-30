@@ -76,6 +76,7 @@ const zero = (): FlowOutcome => ({
 	couldnt: 0,
 	recipeBroke: 0,
 	images: 0,
+	missedImages: [],
 	blocked: [],
 	selectorHits: {},
 	invalid: [],
@@ -408,6 +409,7 @@ test('progress, summary and the last run', async (t) => {
 				return {
 					taken: 2,
 					images: 2,
+					missedImages: ['X at 390'],
 					selectorHits: { '.missing': [0, 2], '.client': [1, 1] },
 					invalid: ['.a['],
 					blocked: [{ method: 'POST', path: '/api/save', count: 1 }],
@@ -418,6 +420,7 @@ test('progress, summary and the last run', async (t) => {
 				couldnt: 1,
 				recipeBroke: 1,
 				images: 1,
+				missedImages: ['Z at 390', 'Z at 1024'],
 				selectorHits: { '.missing': [0] },
 				invalid: ['.a['],
 				blocked: [
@@ -449,6 +452,7 @@ test('progress, summary and the last run', async (t) => {
 		couldnt: 1,
 		recipeBroke: 1,
 		images: 3,
+		missedImages: ['X at 390', 'Z at 390', 'Z at 1024'],
 		blocked: [
 			{ method: 'POST', path: '/api/save', count: 3 },
 			{ method: 'PUT', path: '/api/save', count: 1 },

@@ -138,6 +138,7 @@ export function createCaptureManager({
 			couldnt: 0,
 			recipeBroke: 0,
 			images: 0,
+			missedImages: [],
 			blocked: [],
 			unmatched: [],
 			invalid: [],
@@ -151,6 +152,7 @@ export function createCaptureManager({
 			total.couldnt += outcome.couldnt;
 			total.recipeBroke += outcome.recipeBroke;
 			total.images += outcome.images;
+			total.missedImages.push(...outcome.missedImages);
 			mergeBlocked(total.blocked, outcome.blocked);
 			for (const selector of outcome.invalid) if (!total.invalid.includes(selector)) total.invalid.push(selector);
 			for (const [selector, counts] of Object.entries(outcome.selectorHits)) {
