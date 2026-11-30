@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { Flow, FlowEdit, FlowList, FlowState, ScannedFlow } from '../shared/types.ts';
 import { createFlowStore } from './flows.ts';
-import { flowKey, mergeScan, newFlow, screenKey } from './merge-scan.ts';
+import { flowKey, mergeScan, newFlow, parseKey, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const t0 = '2026-11-27T10:00:00.000Z';
@@ -896,4 +896,38 @@ test('a conflict item and its screens carry no similarTo', async () => {
 	assert.deepEqual(JSON.parse(JSON.stringify(list.conflicts[0])).item.screens, [
 		{ id: 'pad', name: 'Pad', kind: 'page' },
 	]);
+});
+
+test('a screen key ignores spaces and case in the name', () => {
+	assert.equal(screenKey('f', 's', ' Sign Page '), screenKey('f', 's', 'sign page'));
+	assert.notEqual(screenKey('f', 's', 'sign page'), screenKey('f', 's', 'sign pages'));
+});
+
+test('the same dropped screen coming back with another case is still dropped', async () => {
+	const stored = { ...(await withHidden()), resolved: [screenKey('checkout', 'no-items', 'Empty cart')] };
+	const back = { id: 'no-items', name: ' EMPTY Cart ', kind: 'state' as const };
+	const { list, summary } = mergeScan(stored, [{ ...checkout, screens: [...checkout.screens, back] }], t1);
+
+	assert.deepEqual(list.conflicts, []);
+	assert.equal(list.flows[1]?.screens.length, 2);
+	assert.deepEqual(summary, none);
+});
+
+test('parseKey reads the parts of a flow key and a screen key back, and nothing else', () => {
+	assert.deepEqual(parseKey(flowKey('sign', ' /contracts/1/sign/ ')), {
+		kind: 'flow',
+		id: 'sign',
+		start: '/contracts/1/sign',
+	});
+	assert.deepEqual(parseKey(screenKey('checkout', 'no-items', ' Say "hi" \\ there ')), {
+		kind: 'screen',
+		flowId: 'checkout',
+		id: 'no-items',
+		name: 'say "hi" \\ there',
+	});
+	assert.equal(parseKey('nonsense'), null);
+	assert.equal(parseKey('{"a":1}'), null);
+	assert.equal(parseKey(JSON.stringify(['flow', 'a'])), null);
+	assert.equal(parseKey(JSON.stringify(['screen', 'f', 's', 4])), null);
+	assert.equal(parseKey(JSON.stringify(['other', 'a', '/a'])), null);
 });

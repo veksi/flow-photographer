@@ -26,11 +26,33 @@ export function flowKey(id: string, start: string): string {
 	return JSON.stringify(['flow', id, normalizedPath(start)]);
 }
 
+const normalizedName = (name: string) => name.trim().toLowerCase();
+
+/** The key of a scanned screen: its flow, id and name, the name compared as the app's "Same name" check does. */
 export function screenKey(flowId: string, id: string, name: string): string {
-	return JSON.stringify(['screen', flowId, id, name]);
+	return JSON.stringify(['screen', flowId, id, normalizedName(name)]);
 }
 
-const normalizedName = (name: string) => name.trim().toLowerCase();
+/** What a key made by `flowKey` or `screenKey` names (with the start or name as normalised there), or null for any other text. */
+export function parseKey(
+	key: string
+): { kind: 'flow'; id: string; start: string } | { kind: 'screen'; flowId: string; id: string; name: string } | null {
+	let parts: unknown;
+
+	try {
+		parts = JSON.parse(key);
+	} catch {
+		return null;
+	}
+	if (!Array.isArray(parts) || !parts.slice(1).every((part) => typeof part === 'string')) return null;
+
+	const [kind, a, b, c] = parts;
+
+	if (kind === 'flow' && parts.length === 3) return { kind, id: a, start: b };
+	if (kind === 'screen' && parts.length === 4) return { kind, flowId: a, id: b, name: c };
+
+	return null;
+}
 
 /** A scanned flow or screen without its `similarTo`. */
 function withoutSimilar<T extends { similarTo?: Similar }>({

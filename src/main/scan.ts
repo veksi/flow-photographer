@@ -5,6 +5,7 @@ import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
 import type { ScanSummary } from './merge-scan.ts';
+import { parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { run } from './run.ts';
@@ -79,6 +80,16 @@ const stackHints: Record<Stack, string> = {
 	vue: 'This project uses Vue. Routes are the `vue-router` `routes` array; guards are `beforeEach` hooks.',
 };
 
+/** The refused items and the ones waiting for a decision, by id and start path or name, so a rescan can name them the same. */
+function rememberedItems(list: FlowList): string {
+	const parsed = (keys: string[]) => keys.map(parseKey).filter((item) => item !== null);
+
+	return JSON.stringify({
+		refused: parsed(list.resolved),
+		pending: parsed(list.conflicts.map((conflict) => conflict.id)),
+	});
+}
+
 function prompt(list: FlowList, stacks: Stack[]): string {
 	const existing = list.flows.map((flow) => ({
 		id: flow.id,
@@ -87,6 +98,11 @@ function prompt(list: FlowList, stacks: Stack[]): string {
 		state: flow.state,
 		screens: flow.screens.map((screen) => ({ id: screen.id, name: screen.name, deleted: screen.deleted })),
 	}));
+
+	const remembered =
+		list.resolved.length || list.conflicts.length
+			? `\n\nThe designer refused some new items, and others wait for their decision. When you find one of these again, return it with exactly the id listed below, so the app knows it.\nRemembered items (JSON):\n${rememberedItems(list)}`
+			: '';
 
 	return `You are helping a designer list the screens of the web app in this repository, so they can take screenshots of them later.
 
@@ -106,7 +122,7 @@ Do not return flows whose state is ignored or deleted, nor screens marked delete
 
 Compare each flow and screen that is NOT in the existing list with the hidden ones: the ignored or deleted flows, and the deleted screens of the flow it belongs to. When a new one looks like the same thing as a hidden one (the same purpose, the same page, a renamed route), return it anyway and set its similarTo to the hidden item's id and a one-line reason, such as {"id": "sign", "reason": "The same signing page under a new route."}. Leave similarTo out when it is not alike. Never set similarTo to an id that is not hidden.
 
-Do not return these flow ids, which the designer deleted earlier: ${JSON.stringify(list.dismissed)}`;
+Do not return these flow ids, which the designer deleted earlier: ${JSON.stringify(list.dismissed)}${remembered}`;
 }
 
 /**

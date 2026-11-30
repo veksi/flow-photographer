@@ -9,6 +9,7 @@ import type { RunResult } from './run.ts';
 import { accessValues, screenKinds } from '../shared/types.ts';
 import { createFlowStore, maxFlows, maxScreens } from './flows.ts';
 import type { ProbeResult } from './probe.ts';
+import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
 
 const answer = (flows: object[]): RunResult => ({
@@ -140,6 +141,43 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 	);
 	assert.match(prompt, /ignored or deleted/);
 	assert.match(prompt, /\["old"\]/);
+});
+
+test('the prompt lists refused and pending items with their ids, and says to reuse them', () => {
+	const pending: FlowList['conflicts'][number] = {
+		id: flowKey('pay-2', '/pay/new/'),
+		kind: 'flow',
+		item: { id: 'pay-2', name: 'Pay', start: '/pay/new/', access: 'unknown', screens: [] },
+		hiddenId: 'pay',
+		reason: 'Same flow.',
+		from: 'claude',
+	};
+	const list: FlowList = {
+		...emptyList,
+		conflicts: [pending],
+		resolved: [flowKey('sign-2', '/sign/new'), screenKey('checkout', 'no-items', ' Empty Cart ')],
+	};
+	const args = scanArgs(list, []);
+	const prompt = String(args[1]);
+	const remembered = JSON.parse(prompt.split('Remembered items (JSON):\n')[1]?.split('\n')[0] ?? 'null');
+
+	assert.deepEqual(remembered, {
+		refused: [
+			{ kind: 'flow', id: 'sign-2', start: '/sign/new' },
+			{ kind: 'screen', flowId: 'checkout', id: 'no-items', name: 'empty cart' },
+		],
+		pending: [{ kind: 'flow', id: 'pay-2', start: '/pay/new' }],
+	});
+	assert.match(prompt, /return it with exactly the id listed below/);
+
+	// The arguments that keep the scan read-only are the same as for an empty list.
+	const plain = scanArgs(emptyList, []);
+
+	assert.deepEqual(
+		args.filter((_, i) => i !== 1),
+		plain.filter((_, i) => i !== 1)
+	);
+	assert.doesNotMatch(String(plain[1]), /Remembered items/);
 });
 
 test('doneMessage says what the scan added', () => {
