@@ -75,16 +75,65 @@ export function maskString(
 }
 
 /**
- * Runs inside the page (its source is sent there, with `maskString`), so it must not use anything
- * outside its own body. Walks the page's text nodes, field values and the `title`, `aria-label`,
+ * Runs inside the page (its source is sent there), so it must not use anything outside its own
+ * body. Makes the test for secret fields, shared by the masking and the outline (`outline.ts`) so
+ * they can't disagree: a password input, one marked `current-password`, `new-password` or
+ * `one-time-code` (a revealed password is a text input), one box per digit, or a short numeric
+ * field among few others. The code rules are worked out once per document or shadow root.
+ * `probeLoginFields` (login-page.ts) holds a lighter copy of the code rules for the login check.
+ */
+export function makeIsSecret(): (field: Element) => boolean {
+	const textTypes = ['', 'text', 'search', 'tel', 'url', 'email', 'number', 'password'];
+	const secretTokens = ['current-password', 'new-password', 'one-time-code'];
+	const codes = new Map<Node, Set<Element>>();
+
+	return (field) => {
+		if (field.localName !== 'input') return false;
+
+		if ((field as HTMLInputElement).type === 'password') return true;
+
+		const root = field.getRootNode();
+		let found = codes.get(root);
+
+		if (!found) {
+			found = new Set();
+
+			const inputs = [...(root as Document | ShadowRoot).querySelectorAll('input')].filter((input) =>
+				input.checkVisibility()
+			);
+			const textLike = inputs.filter((input) => textTypes.includes(input.type));
+			const digitBoxes = textLike.filter((input) => input.maxLength === 1);
+
+			for (const input of inputs) {
+				const numeric = input.inputMode === 'numeric' || input.type === 'number';
+				const marked = input.autocomplete.split(/\s+/).some((token) => secretTokens.includes(token));
+				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
+
+				if (marked || short) found.add(input);
+			}
+
+			if (digitBoxes.length >= 4 && digitBoxes.length <= 8) for (const input of digitBoxes) found.add(input);
+
+			codes.set(root, found);
+		}
+
+		return found.has(field);
+	};
+}
+
+/**
+ * Runs inside the page (its source is sent there, with `maskString` and `makeIsSecret`), so it must not
+ * use anything outside its own body. Walks the page's text nodes, field values and the `title`, `aria-label`,
  * `placeholder` and `alt` attributes, through open shadow roots and same-origin frames. Elements
  * matching a selector are covered whole. Every change is kept as an undo function under a symbol
  * on `window`; calling it again first puts the page back.
  */
 function applyMask(
 	arg: { detectors: Detector[]; selectors: string[] },
-	mask: (text: string, enabled: Detector[]) => { text: string; counts: Partial<Record<Detector, number>> }
+	mask: (text: string, enabled: Detector[]) => { text: string; counts: Partial<Record<Detector, number>> },
+	makeSecretTest: () => (field: Element) => boolean
 ): MaskReport {
+	const isSecret = makeSecretTest();
 	const key = Symbol.for('flow-photographer.mask');
 	const record = window as unknown as Record<symbol, Array<() => void> | undefined>;
 
@@ -179,40 +228,9 @@ function applyMask(
 			addArea(range.getBoundingClientRect(), node.ownerDocument.defaultView);
 		}
 	};
-	// One-time codes, the way `probeLoginFields` (login-page.ts) sees them: marked as such, one box per
-	// digit, or a short numeric field among few others. Worked out once per document or shadow root.
-	const codeFields = new Map<Node, Set<Element>>();
-	const isCode = (field: HTMLInputElement) => {
-		const root = field.getRootNode();
-		let codes = codeFields.get(root);
-
-		if (!codes) {
-			codes = new Set();
-
-			const inputs = [...(root as Document | ShadowRoot).querySelectorAll('input')].filter((input) =>
-				input.checkVisibility()
-			);
-			const textLike = inputs.filter((input) => [...textTypes, 'number', 'password'].includes(input.type));
-			const digitBoxes = textLike.filter((input) => input.maxLength === 1);
-
-			for (const input of inputs) {
-				const numeric = input.inputMode === 'numeric' || input.type === 'number';
-				const marked = input.autocomplete.split(/\s+/).includes('one-time-code');
-				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
-
-				if (marked || short) codes.add(input);
-			}
-
-			if (digitBoxes.length >= 4 && digitBoxes.length <= 8) for (const input of digitBoxes) codes.add(input);
-
-			codeFields.set(root, codes);
-		}
-
-		return codes.has(field);
-	};
 	const hideValue = (field: HTMLInputElement | HTMLTextAreaElement, force: boolean) => {
 		const type = field.localName === 'input' ? (field as HTMLInputElement).type : '';
-		const secret = type === 'password' || (field.localName === 'input' && isCode(field as HTMLInputElement));
+		const secret = isSecret(field);
 
 		if (!field.value || type === 'hidden' || type === 'file') return;
 
@@ -378,7 +396,7 @@ function restore(): void {
 export function maskPage(page: Page, masking: Masking): Promise<MaskReport> {
 	const arg = { detectors: detectors.filter((detector) => masking.detectors[detector]), selectors: masking.selectors };
 
-	return page.evaluate(`(${applyMask})(${JSON.stringify(arg)}, ${maskString})`);
+	return page.evaluate(`(${applyMask})(${JSON.stringify(arg)}, ${maskString}, ${makeIsSecret})`);
 }
 
 export async function unmaskPage(page: Page): Promise<void> {

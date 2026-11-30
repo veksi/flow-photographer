@@ -1,7 +1,7 @@
 import type { Locator, Page } from 'playwright-core';
 import type { Detector, Target } from '../../shared/types.ts';
 import { isLoginPage, probeLoginFields } from '../login-page.ts';
-import { maskString } from './mask.ts';
+import { makeIsSecret, maskString } from './mask.ts';
 
 /**
  * What Claude sees of a page: a short list of the headings, links, fields and buttons, each with a
@@ -37,51 +37,6 @@ const maxItems = 400;
 
 /** Where the page keeps the elements of the last outline, by position (`e1` is index 0). */
 const refsKey = 'flow-photographer.refs';
-
-/**
- * Runs inside the page (its source is sent there), so it must not use anything outside its own
- * body. Makes the test for password and one-time-code fields, the way `probeLoginFields`
- * (login-page.ts) and the masking see them: a password input, one marked as a one-time code, one
- * box per digit, or a short numeric field among few others. Worked out once per document or
- * shadow root.
- */
-function makeIsSecret(): (field: Element) => boolean {
-	const textTypes = ['', 'text', 'search', 'tel', 'url', 'email', 'number', 'password'];
-	const codes = new Map<Node, Set<Element>>();
-
-	return (field) => {
-		if (field.localName !== 'input') return false;
-
-		if ((field as HTMLInputElement).type === 'password') return true;
-
-		const root = field.getRootNode();
-		let found = codes.get(root);
-
-		if (!found) {
-			found = new Set();
-
-			const inputs = [...(root as Document | ShadowRoot).querySelectorAll('input')].filter((input) =>
-				input.checkVisibility()
-			);
-			const textLike = inputs.filter((input) => textTypes.includes(input.type));
-			const digitBoxes = textLike.filter((input) => input.maxLength === 1);
-
-			for (const input of inputs) {
-				const numeric = input.inputMode === 'numeric' || input.type === 'number';
-				const marked = input.autocomplete.split(/\s+/).includes('one-time-code');
-				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
-
-				if (marked || short) found.add(input);
-			}
-
-			if (digitBoxes.length >= 4 && digitBoxes.length <= 8) for (const input of digitBoxes) found.add(input);
-
-			codes.set(root, found);
-		}
-
-		return found.has(field);
-	};
-}
 
 /**
  * Runs inside the page (its source is sent there, with `makeIsSecret`), so it must not use
@@ -339,7 +294,9 @@ export async function readOutline(page: Page): Promise<OutlineItem[]> {
 	return items.map((item, index) => ({ ref: `e${index + 1}`, ...item }));
 }
 
-const quoted = (text: string) => `"${text.replaceAll('"', "'")}"`;
+// One line each: a value or name with line breaks must not look like another outline line.
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+const quoted = (text: string) => `"${oneLine(text).replaceAll('"', "'")}"`;
 
 /**
  * The outline as text for Claude, one line per item. The enabled text detectors run over all of
@@ -350,7 +307,7 @@ export function formatOutline(
 	meta: { path: string; title: string; status: number },
 	enabled: Detector[]
 ): string {
-	const lines = [`Page: ${meta.path} (${meta.status})`, `Title: ${meta.title}`, ''];
+	const lines = [`Page: ${oneLine(meta.path)} (${meta.status})`, `Title: ${oneLine(meta.title)}`, ''];
 
 	for (const item of items) {
 		let line = `[${item.ref}] ${item.role} ${quoted(item.name)}`;
@@ -438,6 +395,14 @@ function inspectElement(
 	makeSecretTest: () => (field: Element) => boolean
 ): { secret: boolean; submit: boolean; file: boolean; inForm: boolean; multiline: boolean } {
 	let element: Element | null = given ?? document.activeElement;
+
+	// Acting on part of a control acts on the control, and on a label acts on its field: a click on a
+	// span inside a submit button submits, a fill through a label types into the field.
+	if (given && !given.matches('input,textarea,select')) {
+		element =
+			given.closest('button,[role=button],[role=checkbox],[role=radio]') ?? given.closest('label')?.control ?? given;
+	}
+
 	// Focus in a frame of another origin can't be looked into; it counts as inside a form.
 	let unknown = false;
 

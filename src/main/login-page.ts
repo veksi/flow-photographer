@@ -84,7 +84,9 @@ export function createLoginWatcher(testAddress: string) {
 
 /**
  * Runs inside the page (Playwright serializes it), so it must not use anything outside its own
- * body. Looks for a visible password field or a visible one-time-code field.
+ * body. Looks for a visible password field or a visible one-time-code field. The masking and the
+ * outline (`makeIsSecret` in `capture-tools/mask.ts`) decide which fields are secret with a fuller copy
+ * of these code rules; keep them in step.
  */
 export function probeLoginFields(): { hasPasswordField: boolean; hasOneTimeCodeField: boolean } {
 	const visible = (element: Element) => element.checkVisibility();

@@ -389,6 +389,34 @@ test('one-time-code fields are covered whatever the settings', { skip }, async (
 	}
 });
 
+test('a revealed password is covered like any password, whatever the settings', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		await page.evaluate(() => {
+			document.body.innerHTML =
+				'<input aria-label="Revealed" type="text" autocomplete="current-password" value="hunter2hunter2">' +
+				'<input aria-label="New" type="text" autocomplete="section-a new-password" value="hunter3hunter3">' +
+				'<input aria-label="Name" type="text" autocomplete="name" value="Ada">';
+		});
+
+		const before = await readPage(page);
+		const report = await maskPage(page, nothing);
+		const { fields } = await readPage(page);
+		const field = (label: string) => fields.find((candidate) => candidate['aria-label'] === label);
+
+		assert.equal(field('Revealed')?.value, bullets('hunter2hunter2'));
+		assert.equal(field('New')?.value, bullets('hunter3hunter3'));
+		assert.equal(field('Name')?.value, 'Ada');
+		assert.equal(report.counts.secret, 2);
+
+		await unmaskPage(page);
+		assert.deepEqual(await readPage(page), before);
+	} finally {
+		await page.context().close();
+	}
+});
+
 test('a chosen selector also covers matches inside open shadow roots', { skip }, async () => {
 	const page = await peoplePage();
 
