@@ -12,8 +12,10 @@ import type {
 	ScannedFlow,
 	ScannedScreen,
 	Screen,
+	SharedFlowList,
 	Similar,
 } from '../shared/types.ts';
+import { checkFlowList } from './flow-check.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
@@ -438,6 +440,30 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 							? { ...flow, access: checked[flow.id] as Access, accessFrom: 'check' }
 							: flow
 					),
+				});
+			}),
+
+		/**
+		 * Writes a whole flow list from a share, ids, `hiddenAt`, `dismissed` and `resolved` as given, after
+		 * `checkFlowList`. This Mac's scan time stays, with the held-back conflicts whose hidden item is
+		 * still hidden; a project with no list yet starts with neither.
+		 */
+		importList: (projectId: string, shared: SharedFlowList) =>
+			exclusive(async () => {
+				const checked = checkFlowList(shared);
+
+				if (!checked.ok) throw new Error(checked.error);
+
+				const stored = await read(projectId);
+				const { flows } = checked.list;
+
+				return write(projectId, {
+					scannedAt: stored.scannedAt,
+					dismissed: checked.list.dismissed,
+					flows,
+					conflicts: stored.conflicts.filter((conflict) => stillHidden(conflict, flows)),
+					resolved: checked.list.resolved,
+					sharedFiles: checked.list.sharedFiles,
 				});
 			}),
 

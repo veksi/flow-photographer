@@ -4,7 +4,16 @@ import path from 'node:path';
 import type { BrowserContext } from 'playwright-core';
 import { defaultCaptureSettings } from '../shared/capture-defaults.ts';
 import { stacks as knownStacks } from '../shared/types.ts';
-import type { Project, ProjectInput, ProjectList, SaveResult, Session, Stack } from '../shared/types.ts';
+import type {
+	Project,
+	ProjectInput,
+	ProjectList,
+	SaveResult,
+	Session,
+	SharedProject,
+	SharedSettings,
+	Stack,
+} from '../shared/types.ts';
 import { maxNameLength, safeFolderName } from '../shared/folders.ts';
 import { hostKey } from './address.ts';
 import { checkCaptureSettings, normalizeCaptureSettings } from './capture-settings.ts';
@@ -107,6 +116,35 @@ export function projectFieldErrors(fields: {
 	}
 
 	return errors;
+}
+
+/**
+ * `wanted` plus `suffix`, or with " (2)", " (3)" and so on when another project already has that name
+ * (ignoring case, as `save` does). The wanted name is cut so the whole fits `maxNameLength`.
+ */
+export function uniqueProjectName(wanted: string, taken: string[], suffix = ''): string {
+	const names = new Set(taken.map((name) => name.toLowerCase()));
+	const fit = (tail: string) =>
+		`${wanted
+			.trim()
+			.slice(0, maxNameLength - tail.length)
+			.trimEnd()}${tail}`;
+
+	for (let n = 1; ; n++) {
+		const name = fit(n === 1 ? suffix : `${suffix} (${n})`);
+
+		if (!names.has(name.toLowerCase())) return name;
+	}
+}
+
+/**
+ * The login a project keeps when its test address becomes `testAddress`: another host's cookies must
+ * never be sent to the new address, so a host change drops the session (and its file is deleted).
+ */
+export function withAddress(existing: Project, testAddress: string): { session: Session | null; hostChanged: boolean } {
+	const hostChanged = hostKey(existing.testAddress) !== hostKey(testAddress);
+
+	return { session: hostChanged ? null : existing.session, hostChanged };
 }
 
 /** Whether two session records are the same saved login. */
@@ -308,7 +346,7 @@ export function createProjectStore({
 				const testAddress = input.testAddress.trim();
 				const appRepo = optional(input.appRepo);
 				const defaults = defaultCaptureSettings();
-				const hostChanged = existing && hostKey(existing.testAddress) !== hostKey(testAddress);
+				const address = existing ? withAddress(existing, testAddress) : { session: null, hostChanged: false };
 				const project: Project = {
 					id: existing?.id ?? randomUUID(),
 					name,
@@ -321,8 +359,7 @@ export function createProjectStore({
 						existing?.screenshotFolder ??
 						path.join(screenshotsDir, safeFolderName(name)),
 					createdAt: existing?.createdAt ?? new Date().toISOString(),
-					// Another site's cookies must never be sent to the new address.
-					session: hostChanged ? null : (existing?.session ?? null),
+					session: address.session,
 					stacks: appRepo ? (appRepo === existing?.appRepo ? existing.stacks : await detectOrNone(appRepo)) : null,
 					// A setting the form did not send keeps its stored value.
 					variants: input.variants ?? existing?.variants ?? defaults.variants,
@@ -331,10 +368,88 @@ export function createProjectStore({
 					allowedWritePaths: input.allowedWritePaths ?? existing?.allowedWritePaths ?? defaults.allowedWritePaths,
 				};
 
-				if (hostChanged) await deleteSessionFile(project.id);
+				if (address.hostChanged) await deleteSessionFile(project.id);
 				await writeAll(existing ? projects.map((p) => (p.id === project.id ? project : p)) : [...projects, project]);
 
 				return { ok: true, project };
+			});
+		},
+
+		/**
+		 * Writes a project shared from another Mac, with its own id. The folders don't travel, so there are
+		 * no folder checks: the repos start unset and the screenshot folder gets the usual default. The
+		 * field checks are the form's. Forms are never submitted until this designer allows it.
+		 */
+		importProject(shared: SharedProject, options: { suffix?: string } = {}): Promise<Project> {
+			return exclusive(async () => {
+				const projects = await readProjects();
+
+				if (projects.some((project) => project.id === shared.id)) throw new Error('You already have this project.');
+
+				const [error] = Object.values({ ...projectFieldErrors(shared), ...checkCaptureSettings(shared) });
+
+				if (error) throw new Error(error);
+
+				const name = uniqueProjectName(
+					shared.name,
+					projects.map((project) => project.name),
+					options.suffix
+				);
+				const project: Project = {
+					id: shared.id,
+					name,
+					testAddress: shared.testAddress.trim(),
+					appRepo: null,
+					e2eRepo: null,
+					figmaPage: optional(shared.figmaPage),
+					screenshotFolder: path.join(screenshotsDir, safeFolderName(name)),
+					createdAt: new Date().toISOString(),
+					session: null,
+					stacks: shared.stacks,
+					variants: shared.variants,
+					masking: shared.masking,
+					allowFormSubmit: false,
+					allowedWritePaths: shared.allowedWritePaths,
+				};
+
+				await writeAll([...projects, project]);
+
+				return project;
+			});
+		},
+
+		/**
+		 * Update mine: the shared settings the designer chose as theirs, with the form's field checks and its
+		 * login rule, but not its folder checks (a folder that moved on this Mac must not block an unrelated
+		 * choice). A name another project has gets a number.
+		 */
+		applyShared(id: string, changes: Partial<SharedSettings>): Promise<{ project: Project; loggedOut: boolean }> {
+			return exclusive(async () => {
+				const projects = await readProjects();
+				const existing = projects.find((project) => project.id === id);
+
+				if (!existing) throw new Error('No such project.');
+
+				const changed: Project = { ...existing, ...changes };
+				const [error] = Object.values({ ...projectFieldErrors(changed), ...checkCaptureSettings(changed) });
+
+				if (error) throw new Error(error);
+
+				const others = projects.filter((project) => project.id !== id).map((project) => project.name);
+				const testAddress = changed.testAddress.trim();
+				const address = withAddress(existing, testAddress);
+				const project: Project = {
+					...changed,
+					name: changes.name === undefined ? existing.name : uniqueProjectName(changes.name, others),
+					testAddress,
+					figmaPage: optional(changed.figmaPage),
+					session: address.session,
+				};
+
+				if (address.hostChanged) await deleteSessionFile(id);
+				await writeAll(projects.map((item) => (item.id === id ? project : item)));
+
+				return { project, loggedOut: address.hostChanged && existing.session !== null };
 			});
 		},
 

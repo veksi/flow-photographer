@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { defaultCaptureSettings } from '../shared/capture-defaults.ts';
-import type { CaptureTheme, CaptureWidth, SaveResult, Stack } from '../shared/types.ts';
+import type { CaptureTheme, CaptureWidth, SaveResult, SharedProject, Stack } from '../shared/types.ts';
 import { safeFolderName } from '../shared/folders.ts';
-import { createProjectStore } from './projects.ts';
+import { createProjectStore, uniqueProjectName } from './projects.ts';
 
 async function setup(detect: (appRepo: string) => Promise<Stack[]> = async () => []) {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-projects-'));
@@ -611,4 +611,135 @@ test('setAllowFormSubmit changes only that field', async () => {
 	assert.deepEqual(await store.get(shop.id), after);
 	assert.deepEqual(await store.setAllowFormSubmit(shop.id, false), before);
 	await assert.rejects(store.setAllowFormSubmit('00000000-0000-4000-8000-000000000000', true), /No such project/);
+});
+
+test('uniqueProjectName adds a number to a taken name, ignoring case', () => {
+	assert.equal(uniqueProjectName('Shop', ['Other']), 'Shop');
+	assert.equal(uniqueProjectName('Shop', ['shop']), 'Shop (2)');
+	assert.equal(uniqueProjectName('Shop', ['Shop', 'Shop (2)']), 'Shop (3)');
+	assert.equal(uniqueProjectName('Shop', ['Other'], ' (copy)'), 'Shop (copy)');
+	assert.equal(uniqueProjectName('Shop', ['Shop', 'Shop (copy)'], ' (copy)'), 'Shop (copy) (2)');
+	assert.equal(uniqueProjectName('x'.repeat(80), ['x'.repeat(80)]), `${'x'.repeat(76)} (2)`);
+	assert.equal(uniqueProjectName('x'.repeat(80), [], ' (copy)'), `${'x'.repeat(73)} (copy)`);
+});
+
+function sharedProject(overrides: Partial<SharedProject> = {}): SharedProject {
+	return {
+		id: '0b9d3c55-6c2f-4a7e-9d1b-2f4e8a6c1d30',
+		name: 'Shop',
+		testAddress: 'https://shop.example.com',
+		figmaPage: null,
+		stacks: ['react'],
+		variants: { widths: [1440, 390], themes: ['light'], languages: [] },
+		masking: defaultCaptureSettings().masking,
+		allowedWritePaths: ['/api/search'],
+		...overrides,
+	};
+}
+
+test('importProject keeps the shared id and settings, with no folders and no login', async () => {
+	const { store, picturesDir } = await setup();
+	const project = await store.importProject(sharedProject());
+
+	assert.equal(project.id, '0b9d3c55-6c2f-4a7e-9d1b-2f4e8a6c1d30');
+	assert.deepEqual(project.stacks, ['react']);
+	assert.deepEqual(project.variants, { widths: [1440, 390], themes: ['light'], languages: [] });
+	assert.deepEqual(project.allowedWritePaths, ['/api/search']);
+	assert.equal(project.appRepo, null);
+	assert.equal(project.e2eRepo, null);
+	assert.equal(project.screenshotFolder, path.join(picturesDir, 'Flow Photographer', 'Shop'));
+	assert.equal(project.session, null);
+	assert.equal(project.allowFormSubmit, false);
+	assert.deepEqual((await store.list()).projects, [project]);
+});
+
+test('importProject refuses an id this Mac already has', async () => {
+	const { store } = await setup();
+
+	await store.importProject(sharedProject());
+	await assert.rejects(store.importProject(sharedProject({ name: 'Other' })), /You already have this project/);
+	assert.equal((await store.list()).projects.length, 1);
+});
+
+test('importProject checks the fields, not the folders, and writes nothing on a broken one', async () => {
+	const { store } = await setup();
+
+	await assert.rejects(store.importProject(sharedProject({ testAddress: 'ftp://x' })), /starting with http/);
+	await assert.rejects(
+		store.importProject(sharedProject({ variants: { widths: [], themes: ['light'], languages: [] } })),
+		/at least one width/
+	);
+	assert.deepEqual((await store.list()).projects, []);
+});
+
+test('importProject gives a taken name a number, and a copy its suffix', async () => {
+	const { store } = await setup();
+
+	saved(await store.save({ name: 'Shop', testAddress: 'https://example.com' }));
+
+	const imported = await store.importProject(sharedProject());
+	const copy = await store.importProject(sharedProject({ id: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }), {
+		suffix: ' (copy)',
+	});
+
+	assert.equal(imported.name, 'Shop (2)');
+	assert.equal(copy.name, 'Shop (copy)');
+});
+
+/** A saved project with an app repo, a login and forms allowed: what Update mine must leave alone. */
+async function withLogin(store: Awaited<ReturnType<typeof setup>>['store'], root: string) {
+	const appRepo = path.join(root, 'app');
+
+	await mkdir(appRepo);
+
+	const project = saved(
+		await store.save({ name: 'Shop', testAddress: 'https://shop.example.com', appRepo, allowFormSubmit: true })
+	);
+
+	await store.writeSession(project.id, { cookies: [], origins: [] }, 'https://shop.example.com');
+
+	return (await store.get(project.id))!;
+}
+
+test('applyShared changes only what it is sent', async () => {
+	const { store, root } = await setup();
+	const project = await withLogin(store, root);
+	const figmaPage = 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Shop';
+	const result = await store.applyShared(project.id, { figmaPage });
+
+	assert.deepEqual(result, { project: { ...project, figmaPage }, loggedOut: false });
+	assert.deepEqual(await store.get(project.id), { ...project, figmaPage });
+	await stat(store.sessionPath(project.id));
+});
+
+test('their address on another host logs out', async () => {
+	const { store, root } = await setup();
+	const project = await withLogin(store, root);
+	const result = await store.applyShared(project.id, { testAddress: 'https://other.example.com' });
+
+	assert.equal(result.loggedOut, true);
+	assert.equal(result.project.session, null);
+	assert.equal(result.project.testAddress, 'https://other.example.com');
+	await assert.rejects(stat(store.sessionPath(project.id)));
+});
+
+test('their address on the same host keeps the login', async () => {
+	const { store, root } = await setup();
+	const project = await withLogin(store, root);
+	const result = await store.applyShared(project.id, { testAddress: 'https://shop.example.com/app' });
+
+	assert.equal(result.loggedOut, false);
+	assert.deepEqual(result.project.session, project.session);
+	await stat(store.sessionPath(project.id));
+});
+
+test('applyShared gives a taken name a number, checks the fields and knows only existing projects', async () => {
+	const { store, root } = await setup();
+	const project = await withLogin(store, root);
+
+	saved(await store.save({ name: 'Other', testAddress: 'https://example.com' }));
+
+	assert.equal((await store.applyShared(project.id, { name: 'Other' })).project.name, 'Other (2)');
+	await assert.rejects(store.applyShared(project.id, { testAddress: 'ftp://x' }), /starting with http/);
+	await assert.rejects(store.applyShared('1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', { name: 'X' }), /No such project/);
 });

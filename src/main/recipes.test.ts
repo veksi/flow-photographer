@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
-import type { Recipe, ScreenRef } from '../shared/types.ts';
+import type { Recipe, ScreenRecipes, ScreenRef } from '../shared/types.ts';
 import { createRecipeStore } from './recipes.ts';
 import { offer42Recipe, offerRecipe } from './testing/recipes.ts';
 
@@ -149,4 +149,33 @@ test('a file that cannot be read is an error, not an empty book, and stays as it
 	await assert.rejects(store.save(projectId, ref, null, offerRecipe), { code: 'EISDIR' });
 	assert.ok((await stat(fileIn(dataDir))).isDirectory());
 	assert.deepEqual(await readdir(path.join(dataDir, 'recipes')), [`${projectId}.json`]);
+});
+
+test('replace writes the book', async () => {
+	const dataDir = await freshDir();
+	const screens: Record<string, ScreenRecipes> = {
+		[key]: { recipe: offerRecipe, byVariant: { '390': offer42Recipe } },
+		[screenStoreKey(other.flowId, other.screenId)]: { recipe: offer42Recipe, byVariant: {} },
+	};
+
+	await createRecipeStore({ dataDir }).replace(projectId, screens);
+	assert.deepEqual(await createRecipeStore({ dataDir }).get(projectId), { version: 1, screens });
+});
+
+test('replace refuses a broken recipe and writes nothing', async () => {
+	const dataDir = await freshDir();
+	const store = createRecipeStore({ dataDir });
+
+	await store.save(projectId, ref, null, offerRecipe);
+
+	const before = await readFile(fileIn(dataDir), 'utf8');
+	const broken = { ...offerRecipe, steps: [{ do: 'hack' }] } as unknown as Recipe;
+
+	for (const screens of [
+		{ [key]: { recipe: broken, byVariant: {} } },
+		{ '["a"]': { recipe: offerRecipe, byVariant: {} } },
+	]) {
+		await assert.rejects(store.replace(projectId, screens), /Not a recipe book/);
+	}
+	assert.equal(await readFile(fileIn(dataDir), 'utf8'), before);
 });

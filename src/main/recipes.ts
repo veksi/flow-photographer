@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { screenStoreKey } from '../shared/screen-key.ts';
+import { parseScreenStoreKey, screenStoreKey } from '../shared/screen-key.ts';
 import type { Recipe, RecipeBook, ScreenRecipes, ScreenRef } from '../shared/types.ts';
 import { isRecipe } from './capture-tools/recipe.ts';
 import { uuidPattern } from './projects.ts';
@@ -101,6 +101,21 @@ export function createRecipeStore({ dataDir }: { dataDir: string }) {
 
 		/** Removes the screen's recipe and every variant's. */
 		clear: (projectId: string, ref: ScreenRef) => changeScreen(projectId, ref, () => null),
+
+		/** Writes a whole book from a share: every key a screen key and every recipe one `isRecipe` accepts. */
+		replace: (projectId: string, screens: Record<string, ScreenRecipes>) =>
+			exclusive(() => {
+				const valid = Object.entries(screens).every(
+					([key, value]) =>
+						parseScreenStoreKey(key) !== null &&
+						(value.recipe === null || isRecipe(value.recipe)) &&
+						Object.values(value.byVariant).every(isRecipe)
+				);
+
+				if (!valid) throw new Error('Not a recipe book.');
+
+				return write(projectId, { version: 1, screens });
+			}),
 
 		remove: (projectId: string) => exclusive(() => rm(fileOf(projectId), { force: true })),
 	};

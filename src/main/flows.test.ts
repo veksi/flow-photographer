@@ -1039,3 +1039,101 @@ test('a new flow must say whether it needs a login', async () => {
 
 	assert.deepEqual(!bad.ok && bad.errors, { '0.access': 'Choose whether it needs a login.' });
 });
+
+/** A store whose stored list is `list`, written as the store writes it. */
+async function storeWith(list: FlowList) {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const file = path.join(dataDir, 'flows', `${projectId}.json`);
+
+	await mkdir(path.dirname(file), { recursive: true });
+	await writeFile(file, `${JSON.stringify(list, null, '\t')}\n`);
+
+	return { dataDir, file, store: createFlowStore({ dataDir }) };
+}
+
+const importedFlow = (id: string, overrides: Partial<Flow> = {}): Flow => ({
+	id,
+	name: id,
+	start: `/${id}`,
+	access: 'logged-in',
+	accessFrom: 'scan',
+	origin: 'scan',
+	edited: false,
+	missing: false,
+	state: 'active',
+	hiddenAt: null,
+	addedAt: null,
+	files: [],
+	screens: [{ id: 'a', name: 'A', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false }],
+	...overrides,
+});
+
+test('importList writes ids, hiddenAt, dismissed and resolved as given', async () => {
+	const store = await freshStore();
+	const shared = {
+		flows: [importedFlow('x'), importedFlow('y', { state: 'ignored', hiddenAt: '2026-11-29T09:00:00.000Z' })],
+		sharedFiles: ['src/styles.css'],
+		dismissed: ['old'],
+		resolved: [flowKey('x', '/x')],
+	};
+
+	await store.importList(projectId, shared);
+	assert.deepEqual(await store.get(projectId), { ...shared, scannedAt: null, conflicts: [] });
+});
+
+test('importList keeps my scan time and the conflicts that still stand', async () => {
+	const hidden = importedFlow('archive', { state: 'ignored', hiddenAt: '2026-11-29T09:00:00.000Z' });
+	const deleted = importedFlow('drafts', { state: 'deleted', hiddenAt: '2026-11-29T09:00:00.000Z' });
+	const conflict = (hiddenId: string) => ({
+		id: flowKey('new', `/${hiddenId}-new`),
+		kind: 'flow' as const,
+		item: { id: `${hiddenId}-new`, name: 'New', start: `/${hiddenId}-new`, access: 'logged-in' as const, screens: [] },
+		hiddenId,
+		reason: 'Looks the same.',
+		from: 'claude' as const,
+	});
+	const { store } = await storeWith({
+		scannedAt: '2026-11-29T08:00:00.000Z',
+		dismissed: [],
+		flows: [hidden, deleted],
+		conflicts: [conflict('archive'), conflict('drafts')],
+		resolved: [],
+		sharedFiles: [],
+	});
+
+	// The import keeps archive hidden and makes drafts active again.
+	await store.importList(projectId, {
+		flows: [hidden, { ...deleted, state: 'active', hiddenAt: null }],
+		sharedFiles: [],
+		dismissed: [],
+		resolved: [],
+	});
+
+	const list = await store.get(projectId);
+
+	assert.equal(list.scannedAt, '2026-11-29T08:00:00.000Z');
+	assert.deepEqual(list.conflicts, [conflict('archive')]);
+});
+
+test('importList refuses a broken list and writes nothing', async () => {
+	const { store, file } = await storeWith({
+		scannedAt: null,
+		dismissed: [],
+		flows: [importedFlow('x')],
+		conflicts: [],
+		resolved: [],
+		sharedFiles: [],
+	});
+	const before = await readFile(file, 'utf8');
+
+	await assert.rejects(
+		store.importList(projectId, {
+			flows: [importedFlow('x', { start: 'x' })],
+			sharedFiles: [],
+			dismissed: [],
+			resolved: [],
+		}),
+		/This share has a broken flow "x"/
+	);
+	assert.equal(await readFile(file, 'utf8'), before);
+});

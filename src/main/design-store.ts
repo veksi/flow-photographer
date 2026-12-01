@@ -212,6 +212,31 @@ export function createDesignStore({ dataDir }: { dataDir: string }) {
 				return shaPattern.test(sha256) ? readFile(imageOf(projectId, sha256)).catch(() => null) : null;
 			}),
 
+		/**
+		 * Writes all links from a share: every key a screen key and every address a Figma frame link. The
+		 * reviews stay: a review of a link that changed shows as out of date.
+		 */
+		replaceLinks: (projectId: string, links: Record<string, DesignLink>): Promise<DesignFile> =>
+			exclusive(async () => {
+				const parsed = Object.entries(links).map(([key, link]): [string, DesignLink] | null => {
+					const result = parseScreenStoreKey(key) ? parseDesignLink(link.url) : null;
+
+					return result?.ok ? [key, result.link] : null;
+				});
+
+				if (parsed.includes(null)) throw new Error('Not a list of design links.');
+
+				const file = await read(projectId);
+				const next: DesignFile = {
+					...file,
+					links: Object.fromEntries(parsed as [string, DesignLink][]),
+				};
+
+				await write(projectId, next);
+
+				return next;
+			}),
+
 		/** Deletes the record and the pictures. */
 		remove: (projectId: string): Promise<void> =>
 			exclusive(async () => {

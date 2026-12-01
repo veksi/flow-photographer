@@ -236,3 +236,32 @@ test('a project id that is not a UUID is refused', async (t) => {
 	await assert.rejects(store.reviewImage('../x', 'a'.repeat(64)), /Not a project id/);
 	await assert.rejects(store.remove('../x'), /Not a project id/);
 });
+
+test('replaceLinks writes the links and keeps the reviews', async (t) => {
+	const { store, dataDir } = await setup(t);
+
+	await store.link(projectId, x, linkX);
+	await store.saveReview(projectId, x, reviewOf(png), png);
+
+	const links = { [keyX]: linkOf('5-6'), [keyY]: linkOf('7-8') };
+
+	await store.replaceLinks(projectId, links);
+
+	const file = await createDesignStore({ dataDir }).get(projectId);
+
+	assert.deepEqual(file.links, links);
+	assert.deepEqual(file.reviews, { [keyX]: reviewOf(png) });
+});
+
+test('replaceLinks refuses a link that is not a Figma frame and writes nothing', async (t) => {
+	const { store, file } = await setup(t);
+
+	await store.link(projectId, x, linkX);
+
+	const before = await readFile(file, 'utf8');
+
+	for (const links of [{ [keyX]: { ...linkX, url: 'https://example.com/x' } }, { '["a"]': linkX }]) {
+		await assert.rejects(store.replaceLinks(projectId, links), /Not a list of design links/);
+	}
+	assert.equal(await readFile(file, 'utf8'), before);
+});
