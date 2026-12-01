@@ -31,15 +31,18 @@ function drawAreas(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D,
  * @param bytes The PNG's bytes.
  * @param label What a screen reader says about the picture.
  * @param areas Rectangles in the picture's pixels to outline, each with an optional number.
+ * @param scroll Whether the picture has a scrolling box of its own. Off, a parent scrolls it, so several canvases can scroll together.
  */
 export function ImageCanvas({
 	bytes,
 	label,
 	areas = noAreas,
+	scroll = true,
 }: {
 	bytes: Uint8Array;
 	label: string;
 	areas?: (Area & { label?: string })[];
+	scroll?: boolean;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -83,7 +86,7 @@ export function ImageCanvas({
 	if (current && !current.bitmap) return <p className="m-0 text-muted">Couldn't show this picture.</p>;
 
 	return (
-		<div className="max-h-[70vh] overflow-auto rounded-[10px] border border-line">
+		<div className={scroll ? 'max-h-[70vh] overflow-auto rounded-[10px] border border-line' : undefined}>
 			{!bitmap && <p className="m-0 p-4 text-muted">Loading the picture…</p>}
 			<canvas
 				ref={canvas}

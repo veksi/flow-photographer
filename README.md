@@ -76,6 +76,28 @@ Two changes restart change detection, because the files the app compares are no 
 - Changing the screenshot folder. The old files stay in the old folder.
 - Changing the project's widths, themes or languages. The variants are renamed, and with them the files.
 
+## Keeping screenshots up to date
+
+After each run, the screens that were taken again show how they compare with their earlier screenshot:
+
+- **Changed** with the share of the screen that changed (for example "Changed · 4%"), or "Changed · new size" when the picture changed size.
+- **Same**: nothing changed. A difference under 0.1% of the screen counts as the same.
+- **New**: the screen had no earlier screenshot.
+
+The run summary counts them. This is a plain comparison of the pictures and costs no tokens. Click the Changed mark in the flow editor to open the before and after: the two pictures side by side (one scroll for both), under a slider you drag to compare them, or as a difference image. The viewer also says how much of the screen changed and when the screenshot was taken.
+
+**Explain changes with Claude** in the run sheet is off by default. With it on, Claude writes one line about what visibly changed on each changed screen. That costs tokens, so it explains at most 20 screens per run, and the rest say "Not explained (limit of 20 per run)." Claude sees only copies of the default variant's earlier and latest pictures, in a temporary folder, and can read nothing else.
+
+A screenshot can also be behind the code. The app runs `git fetch` in the app repo and compares the files behind each flow (the ones Claude listed when it scanned) between the commit the screenshot was taken at and the upstream branch, the commit the test environment runs. Without an upstream branch it compares with the checked-out commit. Screens are marked:
+
+- **Outdated**: a file behind the screen's flow changed since the screenshot.
+- **Maybe outdated**: only a file that every screen uses changed.
+- **Can't tell**: the app can't compare, for example when the flow lists no files yet (scan or refresh the flows), or the screenshot's commit is gone from the repo. Hover the mark for the reason.
+
+The check never changes the checkout: it only fetches and reads. The marks are best effort, because the files come from Claude's reading of the code, so a change deep in an import chain can be missed. It runs when the project page opens and after each run or scan; the flow editor shows the last result. If the fetch fails, the marks use what was fetched last and a note says so. **Re-take outdated** on the project page takes only the outdated screens.
+
+The difference images live in `captures/<project id>/diff/`, next to `projects.json`. They are not in the screenshot folder, so they never go to Figma.
+
 ## Work on it
 
 ```sh

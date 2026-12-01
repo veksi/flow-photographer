@@ -1108,7 +1108,18 @@ describe('FlowEditor', () => {
 
 			await user.click(await rowOf('New offer').findByRole('button', { name: 'Changed · 4%' }));
 
+			// The before and after, not the screenshot's viewer.
 			expect(screen.getByRole('dialog', { name: 'New offer' })).toBeInTheDocument();
+			expect(screen.getByRole('radiogroup', { name: 'View' })).toBeInTheDocument();
+		});
+
+		test('the status opens the screenshot’s viewer, not the before and after', async () => {
+			const { user } = render();
+
+			await user.click(await rowOf('New offer').findByRole('button', { name: /^Taken/ }));
+
+			expect(screen.getByRole('dialog', { name: 'New offer' })).toBeInTheDocument();
+			expect(screen.queryByRole('radiogroup', { name: 'View' })).not.toBeInTheDocument();
 		});
 
 		test('a report already cached is used without asking again', async () => {

@@ -3,6 +3,7 @@ import type { Access, CaptureScope, FlowEdit, FlowList, Project } from '../../..
 import { useBridge } from '../../lib/bridge.tsx';
 import { CaptureSheet } from '../capture/CaptureSheet.tsx';
 import { CaptureStatus } from '../capture/CaptureStatus.tsx';
+import { BeforeAfterViewer } from '../capture/BeforeAfterViewer.tsx';
 import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
 import { useOutdated } from '../../lib/queries.ts';
@@ -21,7 +22,7 @@ import { useSetFlowState } from './useSetFlowState.ts';
  * types lives here, so the page must not remount it when the flow list reloads. The flow is read from `list` once, when the
  * editor opens, and a save sends only this flow, so the rest of the list is left as it is. A saved screen can be taken
  * from its row: the run sheet opens over the editor, and the run's progress, Cancel and outcome show above the screens.
- * A saved screen's status opens its viewer.
+ * A saved screen's status opens its viewer, and its Changed pill the before and after.
  */
 export function FlowEditor({
 	project,
@@ -52,12 +53,14 @@ export function FlowEditor({
 	const [saving, setSaving] = useState(false);
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
 	const [viewing, setViewing] = useState<string | null>(null);
+	const [comparing, setComparing] = useState<string | null>(null);
 	const { running, record } = useCapture(project);
 	// Reads the report the project page checked; asking again would fetch the app repo for every flow opened.
 	const outdated = useOutdated(project.id, false).data;
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
 	const viewed = existing?.screens.find((screen) => screen.id === viewing);
+	const compared = existing?.screens.find((screen) => screen.id === comparing);
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
 	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
@@ -147,7 +150,7 @@ export function FlowEditor({
 							record={record}
 							outdated={outdated}
 							onView={setViewing}
-							onOpenChange={setViewing}
+							onOpenChange={setComparing}
 						/>
 					</div>
 					<FlowSidePanel
@@ -159,6 +162,15 @@ export function FlowEditor({
 			</form>
 			{existing && viewed && (
 				<CaptureViewer project={project} flow={existing} screen={viewed} onClose={() => setViewing(null)} />
+			)}
+			{existing && compared && record && (
+				<BeforeAfterViewer
+					project={project}
+					flow={existing}
+					screen={compared}
+					record={record}
+					onClose={() => setComparing(null)}
+				/>
 			)}
 			{taking && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}
 		</>

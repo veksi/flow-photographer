@@ -134,4 +134,22 @@ describe('ImageCanvas', () => {
 		expect(await screen.findByText("Couldn't show this picture.")).toBeInTheDocument();
 		expect(container.querySelector('canvas')).toBeNull();
 	});
+
+	test('scroll={false} leaves the scrolling to the parent', async () => {
+		stubCanvas();
+		vi.stubGlobal(
+			'createImageBitmap',
+			vi.fn(async () => bitmap())
+		);
+
+		const { container, rerender } = render(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" />);
+
+		await screen.findByRole('img', { name: 'Offers' });
+		expect(container.querySelector('.overflow-auto')).not.toBeNull();
+
+		rerender(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" scroll={false} />);
+
+		expect(screen.getByRole('img', { name: 'Offers' })).toBeInTheDocument();
+		expect(container.querySelector('.overflow-auto')).toBeNull();
+	});
 });
