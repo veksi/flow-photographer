@@ -1203,6 +1203,20 @@ describe('FlowEditor design actions', () => {
 		expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
 	});
 
+	test('Compare with design opens the review of that screen, and closing it leaves the editor as it was', async () => {
+		const { bridge, user } = render();
+
+		await user.click(await rowOf('Summary').findByRole('button', { name: 'Compare with design' }));
+
+		expect(await screen.findByRole('dialog', { name: 'Summary' })).toBeInTheDocument();
+		expect(bridge.getDesignReview).toHaveBeenCalledWith('alpha', 'offers', 'summary');
+		expect(bridge.startDesignReview).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole('button', { name: 'Close' }));
+
+		expect(screen.queryByRole('dialog', { name: 'Summary' })).not.toBeInTheDocument();
+	});
+
 	test('an ignored flow offers no menu', () => {
 		render(listOf({ ...flow, state: 'ignored' }));
 

@@ -22,6 +22,15 @@ export const keys = {
 	outdated: (id: string) => ['outdated', id],
 	recipes: (id: string) => ['recipes', id],
 	designLinks: (id: string) => ['designLinks', id],
+	// A screen's design link, last comparison and picture. Starts with `['designReview', projectId]`, so a project's can be read again together.
+	designReview: (projectId: string, flowId: string, screenId: string) => ['designReview', projectId, flowId, screenId],
+	// The latest event of the screen's comparison. Per screen, so one screen's refused start can't wipe another's running state.
+	designReviewRun: (projectId: string, flowId: string, screenId: string) => [
+		'designReviewRun',
+		projectId,
+		flowId,
+		screenId,
+	],
 };
 
 /**

@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { CaptureEvent, LoginEvent, ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, DesignReviewEvent, LoginEvent, ScanEvent } from '../../shared/types.ts';
 import type { LoginStatus } from './loginStatus.ts';
 import { checkSession, keys } from './queries.ts';
 
@@ -42,21 +42,33 @@ function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
 		void client.invalidateQueries({ queryKey: keys.captures(event.projectId) });
 		void client.invalidateQueries({ queryKey: keys.recipes(event.projectId) });
 	}
+	// A new screenshot makes a stored comparison stale, and the first one lets a screen be compared.
+	if (event.state !== 'starting') void client.invalidateQueries({ queryKey: ['designReview', event.projectId] });
 	// New screenshots are as new as the code they were taken from, and a cancelled run may have taken some.
 	if (event.state === 'done' || event.state === 'cancelled') {
 		void client.invalidateQueries({ queryKey: keys.outdated(event.projectId) });
 	}
 }
 
-/** Pushed events (`login:state`, `scan:state`, `capture:state`) go into the query cache here and nowhere else. Returns how to stop. */
+function onDesignReviewEvent(client: QueryClient, event: DesignReviewEvent) {
+	const { projectId, flowId, screenId, state } = event;
+
+	client.setQueryData(keys.designReviewRun(projectId, flowId, screenId), event);
+	// A finished run has saved a comparison; one that failed or was cancelled may have changed what the screen shows.
+	if (state !== 'running') void client.invalidateQueries({ queryKey: keys.designReview(projectId, flowId, screenId) });
+}
+
+/** Pushed events (`login:state`, `scan:state`, `capture:state`, `design:state`) go into the query cache here and nowhere else. Returns how to stop. */
 export function subscribeToEvents(client: QueryClient, bridge: FlowBridge): () => void {
 	const stopLogin = bridge.onLoginState((event) => void onLoginEvent(client, bridge, event));
 	const stopScan = bridge.onScanState((event) => onScanEvent(client, event));
 	const stopCapture = bridge.onCaptureState((event) => onCaptureEvent(client, event));
+	const stopDesignReview = bridge.onDesignReviewState((event) => onDesignReviewEvent(client, event));
 
 	return () => {
 		stopLogin();
 		stopScan();
 		stopCapture();
+		stopDesignReview();
 	};
 }

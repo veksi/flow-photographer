@@ -6,6 +6,7 @@ import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { BeforeAfterViewer } from '../capture/BeforeAfterViewer.tsx';
 import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
+import { DesignReviewModal } from '../design/DesignReviewModal.tsx';
 import { ScreenDesignActions } from '../design/ScreenDesignActions.tsx';
 import { useOutdated } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
@@ -55,8 +56,8 @@ export function FlowEditor({
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [comparing, setComparing] = useState<string | null>(null);
-	// The screen whose design comparison is open. Nothing reads it yet, so only the setter is bound.
-	const [, setReviewing] = useState<string | null>(null);
+	// The screen whose design comparison is open.
+	const [reviewing, setReviewing] = useState<string | null>(null);
 	const { running, record } = useCapture(project);
 	// Reads the report the project page checked; asking again would fetch the app repo for every flow opened.
 	const outdated = useOutdated(project.id, false).data;
@@ -64,6 +65,7 @@ export function FlowEditor({
 	const busy = saving || deleting;
 	const viewed = existing?.screens.find((screen) => screen.id === viewing);
 	const compared = existing?.screens.find((screen) => screen.id === comparing);
+	const reviewed = existing?.screens.find((screen) => screen.id === reviewing);
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
 	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
@@ -187,6 +189,14 @@ export function FlowEditor({
 					screen={compared}
 					record={record}
 					onClose={() => setComparing(null)}
+				/>
+			)}
+			{existing && reviewed && (
+				<DesignReviewModal
+					project={project}
+					flowId={existing.id}
+					screen={reviewed}
+					onClose={() => setReviewing(null)}
 				/>
 			)}
 			{taking && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}

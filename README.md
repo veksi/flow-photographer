@@ -98,6 +98,24 @@ The check never changes the checkout: it only fetches and reads. The marks are b
 
 The difference images live in `captures/<project id>/diff/`, next to `projects.json`. They are not in the screenshot folder, so they never go to Figma.
 
+## Design vs build
+
+A screen can be linked to its frame in Figma, and Claude can say where the screenshot differs from it.
+
+- **Link a frame.** In Figma, right-click the frame and choose Copy link to selection. In the flow editor, open the ⋯ menu at the end of the screen's row, choose **Link design frame…** and paste the link. The same menu unlinks it. Nothing about designs shows on a row until it has a link.
+- **Compare.** A linked screen with a screenshot gets a compare icon. It opens the screenshot with each difference outlined and numbered, and a list of notes beside it (layout, spacing, text, color, missing, extra). Click a note to scroll to its area. **Open in Figma** opens the linked frame in your browser.
+- **Compare again.** The last comparison is shown at once when the modal opens, and says when it was made. If the screen was taken again, or linked to another frame, since then, it says "The screenshot changed since this comparison". A comparison compares the default theme and language, in the width closest to the frame's.
+
+Each comparison uses your Claude tokens and runs only when you click **Compare with design** or **Compare again**. Opening the modal, linking a frame and starting the app never run one. Closing the modal doesn't stop a running comparison: open it again to see the run, or the result.
+
+Claude sees the frame through your own Figma connector (claude.ai, Settings, Connectors), so the connector must be connected for your Claude login. The setup page shows whether it is, as a hint that never blocks anything. The comparison runs with these limits:
+
+- Claude gets a copy of the screenshot in a temporary folder, and may use only `Read` inside that folder and the connector's screenshot and metadata tools. Figma's tools that edit or create anything are denied, so a comparison changes nothing in Figma.
+- It isn't allowed to read the app's data (sessions included), the app repo or the screenshot folder, and the prompt holds only the frame's file key and node id and the copy's name.
+- The limits are enforced with Claude's own flags and settings, which also load your `~/.claude/settings.json`. Allow rules you set there for other connectors or tools still apply to the comparison, so check that file if you have allowed anything broad.
+
+Links and the last comparison of each screen are kept in `design/`, next to `projects.json`. The comparison stays on this Mac.
+
 ## Work on it
 
 ```sh
@@ -121,7 +139,7 @@ With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
 - `src/shared/`: what both sides use. The bridge contract, the types, and a few values and rules that must be the same in the window and the main process (the form's fields, how a folder name is made from a project name).
-- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows, capture), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (each holds its light and its dark value, and `data-theme` on `<html>` picks one), and the font is Inter.
+- `src/renderer/`: the window, in React and Tailwind. No Node access. It has `app/` (the sidebar, layout and navigation), `features/` (setup, update, projects, login, flows, capture, design), `ui/` (small shared parts) and `lib/` (the typed bridge, queries, events and theme). The look is the Studio design: colours are tokens in `styles.css` (each holds its light and its dark value, and `data-theme` on `<html>` picks one), and the font is Inter.
 - `scripts/`: small TypeScript scripts, run with node.
 
 The app builds itself on start when the code changed: if `dist/` is missing or from another commit, it runs `pnpm build` first and shows "Updating the app…". This covers updates from the sidebar, `git pull` and the Dock launcher. It does not see uncommitted edits, so use `pnpm dev`, or run `pnpm build` before `pnpm start`.

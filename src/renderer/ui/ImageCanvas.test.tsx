@@ -152,4 +152,76 @@ describe('ImageCanvas', () => {
 		expect(screen.getByRole('img', { name: 'Offers' })).toBeInTheDocument();
 		expect(container.querySelector('.overflow-auto')).toBeNull();
 	});
+	describe('focus', () => {
+		/** Shows the 1440-wide picture 720 wide, and records each stroke with the line width it was drawn with. */
+		function focusSetup() {
+			const context = stubCanvas();
+			const strokes: { rect: number[]; lineWidth: number }[] = [];
+
+			context.strokeRect.mockImplementation(
+				(...rect: number[]) => void strokes.push({ rect, lineWidth: context.lineWidth })
+			);
+			vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(720);
+			vi.stubGlobal(
+				'createImageBitmap',
+				vi.fn(async () => bitmap())
+			);
+
+			const scrollTo = vi.fn();
+
+			Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
+
+			return { strokes, scrollTo };
+		}
+
+		const areas = [
+			{ x: 10, y: 20, width: 30, height: 40, label: '1' },
+			{ x: 100, y: 1000, width: 200, height: 50, label: '2' },
+		];
+
+		afterEach(() => {
+			// @ts-expect-error jsdom has no `scrollTo` on elements; the tests add one.
+			delete Element.prototype.scrollTo;
+		});
+
+		test('scrolls its box so the focused area is in view, and draws it with a thicker outline', async () => {
+			const { strokes, scrollTo } = focusSetup();
+
+			render(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" areas={areas} focus={1} />);
+
+			// 1000 px down a picture shown at half size is 500 px down the box, less the margin that keeps the box's top edge off the outline.
+			await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 500 - 16 })));
+			// Shown at half size, a line of 2 on the screen is 4 in the picture's pixels, and the focused one is twice that.
+			expect(strokes).toContainEqual({ rect: [10, 20, 30, 40], lineWidth: 4 });
+			expect(strokes).toContainEqual({ rect: [100, 1000, 200, 50], lineWidth: 8 });
+		});
+
+		test('scrolls nothing without a focus, and draws every outline the same', async () => {
+			const { strokes, scrollTo } = focusSetup();
+
+			render(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" areas={areas} />);
+
+			await waitFor(() => expect(strokes).toHaveLength(2));
+			expect(scrollTo).not.toHaveBeenCalled();
+			expect(strokes.map((stroke) => stroke.lineWidth)).toEqual([4, 4]);
+		});
+
+		test('with scroll={false} the outline is thicker but nothing scrolls', async () => {
+			const { strokes, scrollTo } = focusSetup();
+
+			render(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" areas={areas} focus={1} scroll={false} />);
+
+			await waitFor(() => expect(strokes).toContainEqual({ rect: [100, 1000, 200, 50], lineWidth: 8 }));
+			expect(scrollTo).not.toHaveBeenCalled();
+		});
+
+		test('a focus on an area that is not there changes nothing', async () => {
+			const { strokes, scrollTo } = focusSetup();
+
+			render(<ImageCanvas bytes={new Uint8Array([1])} label="Offers" areas={areas} focus={5} />);
+
+			await waitFor(() => expect(strokes).toHaveLength(2));
+			expect(scrollTo).not.toHaveBeenCalled();
+		});
+	});
 });

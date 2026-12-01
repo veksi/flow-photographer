@@ -4,6 +4,7 @@ import type { SessionStatus } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
+import { useDesignReview } from '../features/design/useDesignReview.ts';
 import { keys, useCaptures, useFlows, useOutdated, useProjects, useSession } from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
@@ -180,5 +181,77 @@ describe('pushed events', () => {
 		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'starting' }));
 
 		expect(bridge.getOutdated).toHaveBeenCalledTimes(1);
+	});
+
+	describe('design reviews', () => {
+		/** Mounts what the review modal reads for one screen. */
+		function Review({ screenId = 'summary' }: { screenId?: string }) {
+			useDesignReview(projectFixture(), { flowId: 'offers', screenId });
+
+			return null;
+		}
+
+		const event = { projectId: 'alpha', flowId: 'offers', screenId: 'summary' };
+
+		test('a running event is kept for its own screen, without reading the review again', async () => {
+			const { client, bridge } = renderWithApp(
+				<>
+					<Review />
+					<Review screenId="list" />
+				</>
+			);
+
+			await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(2));
+			await act(async () => bridge.emitDesignReview({ ...event, state: 'running' }));
+
+			expect(client.getQueryData(keys.designReviewRun('alpha', 'offers', 'summary'))).toEqual({
+				...event,
+				state: 'running',
+			});
+			expect(client.getQueryData(keys.designReviewRun('alpha', 'offers', 'list'))).toBeNull();
+			expect(bridge.getDesignReview).toHaveBeenCalledTimes(2);
+		});
+
+		test.each(['done', 'failed', 'cancelled'] as const)(
+			"a %s event reads that screen's review again, and no other",
+			async (state) => {
+				const { bridge } = renderWithApp(
+					<>
+						<Review />
+						<Review screenId="list" />
+					</>
+				);
+
+				await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(2));
+				await act(async () => bridge.emitDesignReview({ ...event, state }));
+
+				await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(3));
+				expect(
+					vi.mocked(bridge.getDesignReview).mock.calls.filter(([, , screen]) => screen === 'summary')
+				).toHaveLength(2);
+			}
+		);
+
+		test("a capture event that is not a start reads the project's reviews again, so a new screenshot makes one stale", async () => {
+			const { bridge } = renderWithApp(<Review />);
+
+			await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(1));
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'starting' }));
+
+			expect(bridge.getDesignReview).toHaveBeenCalledTimes(1);
+
+			await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done' }));
+
+			await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(2));
+		});
+
+		test('a capture event of another project leaves the review alone', async () => {
+			const { bridge } = renderWithApp(<Review />);
+
+			await waitFor(() => expect(bridge.getDesignReview).toHaveBeenCalledTimes(1));
+			await act(async () => bridge.emitCapture({ projectId: 'beta', state: 'done' }));
+
+			expect(bridge.getDesignReview).toHaveBeenCalledTimes(1);
+		});
 	});
 });
