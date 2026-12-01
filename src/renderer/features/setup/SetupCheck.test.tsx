@@ -160,6 +160,18 @@ describe('SetupCheck', () => {
 		expect(screen.queryByText('Figma connected to Claude')).not.toBeInTheDocument();
 	});
 
+	test('Check again stays enabled while the Figma hint is still running', async () => {
+		renderWithApp(<SetupCheck />, {
+			bridge: fakeBridge({
+				checkSetup: vi.fn(async () => [git]),
+				checkFigma: vi.fn(() => new Promise<SetupItem>(() => {})),
+			}),
+		});
+
+		await screen.findByText('This Mac has everything the app needs.');
+		expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+	});
+
 	test('a connected Figma shows as ready, after the required rows', async () => {
 		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }) });
 

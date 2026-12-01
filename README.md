@@ -114,7 +114,7 @@ Claude sees the frame through your own Figma connector (claude.ai, Settings, Con
 - It isn't allowed to read the app's data (sessions included), the app repo or the screenshot folder, and the prompt holds only the frame's file key and node id and the copy's name.
 - The limits are enforced with Claude's own flags and settings, which also load your `~/.claude/settings.json`. Allow rules you set there for other connectors or tools still apply to the comparison, so check that file if you have allowed anything broad.
 
-Links and the last comparison of each screen are kept in `design/`, next to `projects.json`. The comparison stays on this Mac.
+Links and the last comparison of each screen are kept in `design/`, next to `projects.json`. The stored comparison stays on this Mac.
 
 ## Work on it
 
