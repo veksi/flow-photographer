@@ -1,4 +1,4 @@
-import { doneMessage } from '../../../shared/run-summary.ts';
+import { doneMessage, explainFailed } from '../../../shared/run-summary.ts';
 import type { RunSummary } from '../../../shared/types.ts';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -22,6 +22,7 @@ export function summaryLines(summary: RunSummary): string[] {
 
 	return [
 		summary.cancelled ? `Cancelled. ${first}` : first,
+		...(summary.explain === 'failed' ? [explainFailed] : []),
 		...missedLine(summary.missedImages),
 		...(blocked
 			? [

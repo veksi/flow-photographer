@@ -88,7 +88,8 @@ export function CaptureSheet({
 	}
 
 	function begin() {
-		void start(scope, choice);
+		// Explain changes is off until the sheet has its checkbox.
+		void start(scope, choice, false);
 		onClose();
 	}
 

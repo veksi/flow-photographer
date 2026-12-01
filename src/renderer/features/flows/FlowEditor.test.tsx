@@ -823,7 +823,8 @@ describe('FlowEditor', () => {
 			expect(bridge.startCapture).toHaveBeenCalledWith(
 				'alpha',
 				{ kind: 'screens', screens: [{ flowId: 'a', screenId: 's2' }] },
-				{ widths: [1440], themes: ['light'], languages: [] }
+				{ widths: [1440], themes: ['light'], languages: [] },
+				false
 			);
 			expect(screen.queryByRole('dialog', { name: 'Take screenshots' })).not.toBeInTheDocument();
 		});

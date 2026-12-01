@@ -269,6 +269,9 @@ test('setLastRun stores the summary', async () => {
 		invalid: [],
 		loginExpired: false,
 		cancelled: false,
+		changed: 1,
+		newScreens: 0,
+		explain: 'done' as const,
 	};
 
 	await store.setLastRun(projectId, summary);
@@ -293,7 +296,43 @@ test('a last run saved before missed images were counted reads as having none', 
 	await mkdir(path.dirname(recordFile(dataDir)), { recursive: true });
 	await writeFile(recordFile(dataDir), JSON.stringify({ version: 1, screens: {}, lastRun: older }));
 
-	assert.deepEqual((await store.get(projectId)).lastRun, { ...older, missedImages: [] });
+	assert.deepEqual((await store.get(projectId)).lastRun, {
+		...older,
+		missedImages: [],
+		changed: 0,
+		newScreens: 0,
+		explain: 'off',
+	});
+});
+
+test('a last run saved before changes were counted reads as none changed, none new and not explained', async () => {
+	const { store, dataDir } = await setup();
+	const stored = {
+		finishedAt: '2026-11-30T10:05:00.000Z',
+		taken: 1,
+		couldnt: 0,
+		recipeBroke: 0,
+		images: 1,
+		missedImages: [],
+		blocked: [],
+		unmatched: [],
+		invalid: [],
+		loginExpired: false,
+		cancelled: false,
+	};
+
+	await mkdir(path.dirname(recordFile(dataDir)), { recursive: true });
+	for (const odd of [{}, { changed: '3', newScreens: null, explain: 'maybe' }, { changed: Infinity, explain: 5 }]) {
+		await writeFile(recordFile(dataDir), JSON.stringify({ version: 1, screens: {}, lastRun: { ...stored, ...odd } }));
+
+		const lastRun = (await store.get(projectId)).lastRun;
+
+		assert.deepEqual(
+			lastRun && [lastRun.changed, lastRun.newScreens, lastRun.explain],
+			[0, 0, 'off'],
+			JSON.stringify(odd)
+		);
+	}
 });
 
 test('an empty record is returned when nothing is stored', async () => {
@@ -379,6 +418,9 @@ test('a variant keeps its previous image until that variant is captured again', 
 		invalid: [],
 		loginExpired: false,
 		cancelled: false,
+		changed: 1,
+		newScreens: 0,
+		explain: 'done' as const,
 	};
 
 	await store.saveImage(projectId, ref, '1440', png, meta('1440'));

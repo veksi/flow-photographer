@@ -634,6 +634,9 @@ describe('FlowsCard run status', () => {
 		invalid: [],
 		loginExpired: false,
 		cancelled: false,
+		changed: 3,
+		newScreens: 1,
+		explain: 'off',
 	};
 	const flows = () => fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) });
 
@@ -674,12 +677,12 @@ describe('FlowsCard run status', () => {
 			bridge.emitCapture({
 				projectId: 'alpha',
 				state: 'done',
-				message: "14 screens taken, 2 couldn't be reached.",
+				message: "14 screens taken: 3 changed, 1 new. 2 couldn't be reached.",
 				summary,
 			})
 		);
 
-		expect(await screen.findByText("14 screens taken, 2 couldn't be reached.")).toBeInTheDocument();
+		expect(await screen.findByText("14 screens taken: 3 changed, 1 new. 2 couldn't be reached.")).toBeInTheDocument();
 		expect(screen.getByText('Blocked 2 write requests: POST /api/offers ×2')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
 		expect(screen.getByText(/^Scanned /)).toBeInTheDocument();
@@ -698,7 +701,9 @@ describe('FlowsCard run status', () => {
 			})
 		);
 
-		expect(await screen.findByText("Cancelled. 14 screens taken, 2 couldn't be reached.")).toBeInTheDocument();
+		expect(
+			await screen.findByText("Cancelled. 14 screens taken: 3 changed, 1 new. 2 couldn't be reached.")
+		).toBeInTheDocument();
 	});
 
 	test('shows a failed run in the error colour', async () => {
@@ -722,7 +727,7 @@ describe('FlowsCard run status', () => {
 		function Starter() {
 			const { start } = useCapture(withRepo);
 
-			return <button onClick={() => void start({ kind: 'project' }, withRepo.variants)}>Go</button>;
+			return <button onClick={() => void start({ kind: 'project' }, withRepo.variants, false)}>Go</button>;
 		}
 
 		const { user } = renderWithApp(

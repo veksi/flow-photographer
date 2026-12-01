@@ -12,7 +12,7 @@ export function useCapture(project: Project): {
 	event: CaptureEvent | null;
 	running: boolean;
 	record: CaptureRecord | undefined;
-	start: (scope: CaptureScope, variants: Variants) => Promise<void>;
+	start: (scope: CaptureScope, variants: Variants, explain: boolean) => Promise<void>;
 	cancel: () => void;
 } {
 	const bridge = useBridge();
@@ -25,10 +25,10 @@ export function useCapture(project: Project): {
 	const setEvent = (state: CaptureEvent['state'], message: string) =>
 		client.setQueryData<CaptureEvent>(keys.capture(id), { projectId: id, state, message });
 
-	async function start(scope: CaptureScope, variants: Variants) {
+	async function start(scope: CaptureScope, variants: Variants, explain: boolean) {
 		setEvent('starting', 'Starting…');
 		try {
-			await bridge.startCapture(id, scope, variants);
+			await bridge.startCapture(id, scope, variants, explain);
 		} catch (error) {
 			setEvent('failed', `Couldn't start the screenshots: ${errorText(error)}`);
 		}

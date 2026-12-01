@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { screenStoreKey } from '../shared/screen-key.ts';
-import { compareResults, screenOutcomes } from '../shared/types.ts';
+import { compareResults, explainStates, screenOutcomes } from '../shared/types.ts';
 import type {
 	CaptureCompare,
 	CaptureEntry,
 	CaptureInfo,
 	CaptureRecord,
+	ExplainState,
 	ImageKind,
 	MaskReport,
 	RunSummary,
@@ -199,10 +200,16 @@ function checkedRun(value: unknown): RunSummary | null {
 	if (!isObject(value) || !isText(value['finishedAt'])) return null;
 	if (![value['blocked'], value['unmatched'], value['invalid']].every(Array.isArray)) return null;
 
-	// A run saved before missed images were counted has none.
+	// A run saved before missed images or changes were counted has none, and explained nothing.
 	const missed = value['missedImages'];
 
-	return { ...(value as unknown as RunSummary), missedImages: Array.isArray(missed) ? missed.filter(isText) : [] };
+	return {
+		...(value as unknown as RunSummary),
+		missedImages: Array.isArray(missed) ? missed.filter(isText) : [],
+		changed: isCount(value['changed']) ? value['changed'] : 0,
+		newScreens: isCount(value['newScreens']) ? value['newScreens'] : 0,
+		explain: explainStates.includes(value['explain'] as never) ? (value['explain'] as ExplainState) : 'off',
+	};
 }
 
 const emptyRecord = (): CaptureRecord => ({ version: 1, screens: {}, lastRun: null });

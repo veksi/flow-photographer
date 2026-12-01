@@ -14,16 +14,36 @@ const summary = (overrides: Partial<RunSummary> = {}): RunSummary => ({
 	invalid: [],
 	loginExpired: false,
 	cancelled: false,
+	changed: 0,
+	newScreens: 0,
+	explain: 'off',
 	...overrides,
 });
 
 describe('summaryLines', () => {
 	test('the first line says what was taken and what was not reached', () => {
-		expect(summaryLines(summary())).toEqual(["14 screens taken, 2 couldn't be reached."]);
+		expect(summaryLines(summary())).toEqual(["14 screens taken: nothing changed. 2 couldn't be reached."]);
+	});
+
+	test('the first line counts the changed and new screens', () => {
+		expect(summaryLines(summary({ couldnt: 0, changed: 3, newScreens: 1 }))).toEqual([
+			'14 screens taken: 3 changed, 1 new.',
+		]);
+		expect(summaryLines(summary({ taken: 1, couldnt: 0, newScreens: 1 }))).toEqual(['1 screen taken: 1 new.']);
 	});
 
 	test('says so when nothing was taken', () => {
 		expect(summaryLines(summary({ taken: 0, couldnt: 0 }))).toEqual(['No screens taken.']);
+		expect(summaryLines(summary({ taken: 0, couldnt: 3 }))).toEqual(["No screens taken. 3 couldn't be reached."]);
+	});
+
+	test('says when the changes could not be explained, and nothing when they were or were not asked for', () => {
+		expect(summaryLines(summary({ changed: 3, explain: 'failed' }))).toEqual([
+			"14 screens taken: 3 changed. 2 couldn't be reached.",
+			"Couldn't explain the changes.",
+		]);
+		expect(summaryLines(summary({ changed: 3, explain: 'done' }))).toHaveLength(1);
+		expect(summaryLines(summary({ changed: 3, explain: 'off' }))).toHaveLength(1);
 	});
 
 	test('lists the blocked writes, with a count only past one', () => {
@@ -69,13 +89,15 @@ describe('summaryLines', () => {
 
 	test('says when the login expired', () => {
 		expect(summaryLines(summary({ loginExpired: true }))).toEqual([
-			"14 screens taken, 2 couldn't be reached.",
+			"14 screens taken: nothing changed. 2 couldn't be reached.",
 			'Your login expired. Log in again, then take the rest.',
 		]);
 	});
 
 	test('a cancelled run starts with Cancelled.', () => {
-		expect(summaryLines(summary({ cancelled: true }))[0]).toBe("Cancelled. 14 screens taken, 2 couldn't be reached.");
+		expect(summaryLines(summary({ cancelled: true }))[0]).toBe(
+			"Cancelled. 14 screens taken: nothing changed. 2 couldn't be reached."
+		);
 	});
 
 	test('keeps the lines in order', () => {
@@ -86,9 +108,10 @@ describe('summaryLines', () => {
 				unmatched: [{ selector: '.x', screens: 2 }],
 				invalid: ['.a['],
 				loginExpired: true,
+				explain: 'failed',
 			})
 		);
 
-		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', '1', 'Blocked', 'Rule', 'Rule', 'Your']);
+		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', "Couldn't", '1', 'Blocked', 'Rule', 'Rule', 'Your']);
 	});
 });

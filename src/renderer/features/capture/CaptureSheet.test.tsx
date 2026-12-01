@@ -129,11 +129,12 @@ describe('CaptureSheet', () => {
 		await user.click(screen.getByRole('checkbox', { name: '390' }));
 		await user.click(screen.getByRole('button', { name: 'Start' }));
 
-		expect(bridge.startCapture).toHaveBeenCalledWith('alpha', scope, {
-			widths: [1440],
-			themes: ['light'],
-			languages: [],
-		});
+		expect(bridge.startCapture).toHaveBeenCalledWith(
+			'alpha',
+			scope,
+			{ widths: [1440], themes: ['light'], languages: [] },
+			false
+		);
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 
@@ -150,11 +151,12 @@ describe('CaptureSheet', () => {
 		await user.click(screen.getByRole('checkbox', { name: 'hr' }));
 		await user.click(screen.getByRole('button', { name: 'Start' }));
 
-		expect(bridge.startCapture).toHaveBeenCalledWith('alpha', scope, {
-			widths: [1440],
-			themes: ['light'],
-			languages: ['en'],
-		});
+		expect(bridge.startCapture).toHaveBeenCalledWith(
+			'alpha',
+			scope,
+			{ widths: [1440], themes: ['light'], languages: ['en'] },
+			false
+		);
 	});
 
 	test('a failed start is kept as the run’s state, for the page to show', async () => {

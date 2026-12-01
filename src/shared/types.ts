@@ -352,7 +352,15 @@ export interface RunSummary {
 	invalid: string[];
 	loginExpired: boolean;
 	cancelled: boolean;
+	/** Screens taken in this run that changed, and those taken for the first time. */
+	changed: number;
+	newScreens: number;
+	/** Whether Claude explained the changes: `off` when not asked, cancelled, or nothing changed. */
+	explain: ExplainState;
 }
+
+export const explainStates = ['off', 'done', 'failed'] as const;
+export type ExplainState = (typeof explainStates)[number];
 
 /** All captures of a project, keyed by `screenStoreKey`. */
 export interface CaptureRecord {

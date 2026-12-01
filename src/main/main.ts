@@ -188,7 +188,8 @@ function registerProjectHandlers() {
 	// Not awaited: the run reports its progress through capture:state events.
 	ipcMain.handle(
 		channels.startCapture,
-		(_event, id, scope, variants) => void capture.start(projectId(id), captureScope(scope), variantsChoice(variants))
+		(_event, id, scope, variants, explain) =>
+			void capture.start(projectId(id), captureScope(scope), variantsChoice(variants), flag(explain))
 	);
 	ipcMain.handle(channels.cancelCapture, () => capture.cancel());
 	ipcMain.handle(channels.getCaptures, (_event, id) => captures.get(projectId(id)));

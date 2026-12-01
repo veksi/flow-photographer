@@ -13,7 +13,9 @@ import type {
 	CaptureScope,
 	Flow,
 	FlowList,
+	MaskReport,
 	Screen,
+	ScreenRef,
 	SessionStatus,
 	Variants,
 } from '../shared/types.ts';
@@ -22,6 +24,7 @@ import { createCaptureManager, doneMessage } from './capture.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import { captureFile, createCaptureStore } from './captures.ts';
+import type { RunClaude } from './claude.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
@@ -29,6 +32,7 @@ import { fakeClaude } from './testing/fake-claude.ts';
 import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
+import { testPng } from './testing/png.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
 const oneVariant: Variants = { widths: [1440], themes: ['light'], languages: [] };
@@ -95,6 +99,8 @@ interface Setup {
 	jobs: FlowJob[];
 	deps: Parameters<typeof takeFlow>[1][];
 	stats: { launched: number; serverClosed: number; connected: number; browserClosed: number; sessionChecks: number };
+	/** What each `claude` run was given. */
+	claude: Parameters<RunClaude>[];
 	projectId: string;
 	root: string;
 	captures: ReturnType<typeof createCaptureStore>;
@@ -117,6 +123,8 @@ async function setup(
 		/** Null: the manager's own default. */
 		commitOf?: ((appRepo: string) => Promise<string | null>) | null;
 		connect?: (endpoint: string) => Promise<Browser>;
+		/** How `claude` answers; by default it fails. Tests never start the real one. */
+		runClaude?: RunClaude;
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
@@ -145,6 +153,7 @@ async function setup(
 	const jobs: FlowJob[] = [];
 	const deps: Setup['deps'] = [];
 	const stats = { launched: 0, serverClosed: 0, connected: 0, browserClosed: 0, sessionChecks: 0 };
+	const claude: Setup['claude'] = [];
 	const captures = createCaptureStore({ dataDir });
 	const manager = createCaptureManager({
 		projects: createProjectStore({ dataDir, picturesDir: path.join(root, 'pictures') }),
@@ -186,6 +195,11 @@ async function setup(
 				} as unknown as Browser;
 			}),
 		browserInstalled: async () => options.browserInstalled ?? true,
+		runClaude: async (...args) => {
+			claude.push(args);
+
+			return options.runClaude ? options.runClaude(...args) : { ok: false, code: 1, stdout: '', stderr: '' };
+		},
 		...(options.commitOf === null ? {} : { commitOf: options.commitOf ?? (async () => 'abc1234') }),
 		take: async (job, jobDeps) => {
 			jobs.push(job);
@@ -196,7 +210,7 @@ async function setup(
 		now: () => '2026-11-30T12:00:00.000Z',
 	});
 
-	return { events, jobs, deps, stats, projectId: saved.project.id, root, captures, manager };
+	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
 }
 
 const project: CaptureScope = { kind: 'project' };
@@ -459,7 +473,7 @@ test('progress, summary and the last run', async (t) => {
 			['running', "Flow 1 of 2 · Taking 'Flow a'…"],
 			['running', "Flow 1 of 2 · Reaching 'X'…"],
 			['running', "Flow 2 of 2 · Taking 'Flow b'…"],
-			['done', "3 screens taken, 1 couldn't be reached."],
+			['done', "3 screens taken: nothing changed. 1 couldn't be reached."],
 		]
 	);
 
@@ -480,6 +494,9 @@ test('progress, summary and the last run', async (t) => {
 		invalid: ['.a['],
 		loginExpired: false,
 		cancelled: false,
+		changed: 0,
+		newScreens: 0,
+		explain: 'off',
 	});
 	assert.deepEqual((await s.captures.get(s.projectId)).lastRun, summary);
 	assert.equal(s.stats.serverClosed, 1);
@@ -546,7 +563,7 @@ test('cancel stops the run, closes the browser and keeps what was taken', async 
 	assert.equal(last(s)?.state, 'cancelled');
 	assert.equal(last(s)?.summary?.cancelled, true);
 	assert.equal(last(s)?.summary?.taken, 1);
-	assert.equal(last(s)?.message, 'Cancelled. 1 screen taken.');
+	assert.equal(last(s)?.message, 'Cancelled. 1 screen taken: nothing changed.');
 	assert.equal(s.stats.serverClosed, 1);
 	assert.equal(s.stats.browserClosed, 1);
 	assert.equal(s.manager.runningProjectId(), null);
@@ -568,7 +585,7 @@ test('a flow that throws is a failed flow; the run goes on', async (t) => {
 	await s.manager.start(s.projectId, project, oneVariant);
 
 	assert.equal(last(s)?.state, 'done');
-	assert.equal(last(s)?.message, "1 screen taken, 2 couldn't be reached.");
+	assert.equal(last(s)?.message, "1 screen taken: nothing changed. 2 couldn't be reached.");
 	assert.equal(s.jobs.length, 2);
 
 	const attempt = (await s.captures.get(s.projectId)).screens[screenStoreKey('a', 'x')]?.last;
@@ -621,7 +638,7 @@ test('a flow that throws keeps the screens it took, and only the rest are marked
 
 	assert.equal(screens[screenStoreKey('a', 'x')]?.last?.outcome, 'taken');
 	assert.equal(screens[screenStoreKey('a', 'y')]?.last?.outcome, 'couldnt');
-	assert.equal(last(s)?.message, "1 screen taken, 1 couldn't be reached.");
+	assert.equal(last(s)?.message, "1 screen taken: 1 new. 1 couldn't be reached.");
 	assert.deepEqual(
 		{ taken: last(s)?.summary?.taken, couldnt: last(s)?.summary?.couldnt, images: last(s)?.summary?.images },
 		{ taken: 1, couldnt: 1, images: 1 }
@@ -728,16 +745,275 @@ test('the capture commit is the compared one', async (t) => {
 	assert.notEqual(await repos.head(repos.app), published, 'the app clone is left as it was');
 });
 
-test('the summary sentence', () => {
-	const base = { taken: 0, couldnt: 0, loginExpired: false };
+const noMasks: MaskReport = {
+	counts: { email: 0, iban: 0, phone: 0, card: 0, secret: 0 },
+	selectors: {},
+	invalid: [],
+	areas: [],
+};
+const changedPng = testPng(100, 100, { block: { x: 10, y: 10, size: 10 } });
+const changeFlows = () => [flowOf('a', [screenOf('x'), screenOf('y')]), flowOf('c', [screenOf('z')])];
 
-	assert.equal(doneMessage({ ...base, taken: 14, couldnt: 2 }), "14 screens taken, 2 couldn't be reached.");
-	assert.equal(doneMessage({ ...base, taken: 1 }), '1 screen taken.');
-	assert.equal(doneMessage({ ...base, couldnt: 3 }), "No screens taken, 3 couldn't be reached.");
+/** Saves a default image of the screen at its place in the flow, as `takeFlow` does. */
+function saveDefault(
+	captures: Pick<Setup['captures'], 'saveImage'>,
+	projectId: string,
+	folder: string,
+	{ flowId, screenId }: ScreenRef,
+	place: number,
+	png: Buffer,
+	takenAt: string
+) {
+	return captures.saveImage(projectId, { flowId, screenId }, 'default', png, {
+		file: captureFile(folder, flowId, place, screenId, 'default'),
+		folder,
+		takenAt,
+		commit: null,
+		masked: noMasks,
+	});
+}
+
+/**
+ * Before the run, `a/x` and `a/y` have a capture from the day before; `c/z` has none. The run takes `a/x` changed,
+ * `a/y` the same and `c/z` for the first time.
+ */
+async function changeSetup(t: TestContext, options: Parameters<typeof setup>[2] = {}): Promise<Setup> {
+	const s = await setup(t, changeFlows(), {
+		handlers: {
+			a: async (job, deps) => {
+				await saveDefault(
+					deps.captures,
+					job.project.id,
+					job.project.screenshotFolder,
+					{ flowId: 'a', screenId: 'x' },
+					1,
+					changedPng,
+					deps.now()
+				);
+				await saveDefault(
+					deps.captures,
+					job.project.id,
+					job.project.screenshotFolder,
+					{ flowId: 'a', screenId: 'y' },
+					2,
+					testPng(100, 100),
+					deps.now()
+				);
+
+				return { taken: 2, images: 2 };
+			},
+			c: async (job, deps) => {
+				await saveDefault(
+					deps.captures,
+					job.project.id,
+					job.project.screenshotFolder,
+					{ flowId: 'c', screenId: 'z' },
+					1,
+					testPng(100, 100),
+					deps.now()
+				);
+
+				return { taken: 1, images: 1 };
+			},
+		},
+		...options,
+	});
+	const folder = path.join(s.root, 'shots');
+	const earlier = '2026-11-29T12:00:00.000Z';
+
+	await saveDefault(s.captures, s.projectId, folder, { flowId: 'a', screenId: 'x' }, 1, testPng(100, 100), earlier);
+	await saveDefault(s.captures, s.projectId, folder, { flowId: 'a', screenId: 'y' }, 2, testPng(100, 100), earlier);
+
+	return s;
+}
+
+const explainedBy =
+	(line: string): RunClaude =>
+	async () => ({
+		ok: true,
+		code: 0,
+		stderr: '',
+		stdout: JSON.stringify({ type: 'result', is_error: false, structured_output: { screens: [{ n: 1, line }] } }),
+	});
+
+const defaultEntry = async (s: Setup, flowId: string, screenId: string) =>
+	(await s.captures.get(s.projectId)).screens[screenStoreKey(flowId, screenId)]?.captures['default'];
+
+test('the summary counts changed and new screens', async (t) => {
+	const s = await changeSetup(t);
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	const summary = last(s)?.summary;
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.message, '3 screens taken: 1 changed, 1 new.');
+	assert.deepEqual(summary && [summary.changed, summary.newScreens, summary.explain], [1, 1, 'off']);
+	assert.deepEqual((await s.captures.get(s.projectId)).lastRun, summary);
+});
+
+test('explain is off unless asked', async (t) => {
+	const s = await changeSetup(t, { runClaude: explainedBy('A square is new.') });
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.equal(s.claude.length, 0);
+	assert.equal((await defaultEntry(s, 'a', 'x'))?.compare?.explanation, null);
+	assert.ok(!s.events.some((event) => event.message?.startsWith('Claude')));
+});
+
+test('explain runs once after the flows, for the changed default variants', async (t) => {
+	const s = await changeSetup(t, { runClaude: explainedBy('A black square is new near the top.') });
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.deepEqual(
+		s.events.map((event) => [event.state, event.message]),
+		[
+			['starting', 'Starting the browser…'],
+			['running', "Flow 1 of 2 · Taking 'Flow a'…"],
+			['running', "Flow 2 of 2 · Taking 'Flow c'…"],
+			['running', 'Claude is explaining 1 change…'],
+			['done', '3 screens taken: 1 changed, 1 new.'],
+		]
+	);
+	assert.equal(s.claude.length, 1);
+
+	const [args, options] = s.claude[0] as Parameters<RunClaude>;
+	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
+	const prompt = String(args[args.indexOf('-p') + 1]);
+
+	for (const folder of ['data', 'repo', 'shots'].map((name) => path.join(s.root, name))) {
+		assert.ok(deny.includes(`Read(/${folder}/**)`), folder);
+		assert.ok(!prompt.includes(folder), folder);
+	}
+	assert.ok(prompt.includes('Flow a') && prompt.includes('X'));
+	assert.ok(!prompt.includes('Flow c'), 'a new screen is not explained');
+	assert.ok(options.cwd.includes('flow-explain-'));
+	assert.equal((await defaultEntry(s, 'a', 'x'))?.compare?.explanation, 'A black square is new near the top.');
+	assert.equal((await defaultEntry(s, 'a', 'y'))?.compare?.result, 'same');
+	assert.equal(last(s)?.summary?.explain, 'done');
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.explain, 'done');
+});
+
+test('explain skips a changed screen taken before this run, and only asks Claude when there is one', async (t) => {
+	const s = await setup(t, some, { runClaude: explainedBy('x') });
+	const folder = path.join(s.root, 'shots');
+
+	await saveDefault(
+		s.captures,
+		s.projectId,
+		folder,
+		{ flowId: 'a', screenId: 'x' },
+		1,
+		testPng(100, 100),
+		'2026-11-28T12:00:00.000Z'
+	);
+	await saveDefault(
+		s.captures,
+		s.projectId,
+		folder,
+		{ flowId: 'a', screenId: 'x' },
+		1,
+		changedPng,
+		'2026-11-29T12:00:00.000Z'
+	);
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.equal(s.claude.length, 0);
+	assert.equal(last(s)?.summary?.explain, 'off');
+});
+
+test('a failure keeps the pills', async (t) => {
+	const s = await changeSetup(t);
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	const entry = await defaultEntry(s, 'a', 'x');
+
+	assert.equal(s.claude.length, 1);
+	assert.equal(entry?.compare?.result, 'changed');
+	assert.equal(entry?.compare?.explanation, null);
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.summary?.explain, 'failed');
+});
+
+test('a cancelled run explains nothing', async (t) => {
+	let started = () => {};
+	const reached = new Promise<void>((resolve) => (started = resolve));
+	const s = await setup(t, some, {
+		runClaude: explainedBy('x'),
+		handlers: {
+			a: async (job, deps) => {
+				const ref = { flowId: 'a', screenId: 'x' };
+
+				await saveDefault(deps.captures, job.project.id, job.project.screenshotFolder, ref, 1, changedPng, deps.now());
+				started();
+				await new Promise((resolve) => job.signal.addEventListener('abort', resolve, { once: true }));
+
+				return { taken: 1, images: 1 };
+			},
+		},
+	});
+	const folder = path.join(s.root, 'shots');
+
+	await saveDefault(
+		s.captures,
+		s.projectId,
+		folder,
+		{ flowId: 'a', screenId: 'x' },
+		1,
+		testPng(100, 100),
+		'2026-11-29T12:00:00.000Z'
+	);
+
+	const run = s.manager.start(s.projectId, project, oneVariant, true);
+
+	await reached;
+	s.manager.cancel();
+	await run;
+
+	assert.equal((await defaultEntry(s, 'a', 'x'))?.compare?.result, 'changed');
+	assert.equal(s.claude.length, 0);
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.equal(last(s)?.summary?.explain, 'off');
+});
+
+test('a cancel while Claude explains stores no line', async (t) => {
+	let cancel = () => {};
+	const answer = explainedBy('x');
+	const s = await changeSetup(t, {
+		runClaude: async (...args) => {
+			cancel();
+
+			return answer(...args);
+		},
+	});
+
+	cancel = () => s.manager.cancel();
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.equal(s.claude.length, 1);
+	assert.equal((await defaultEntry(s, 'a', 'x'))?.compare?.explanation, null);
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.equal(last(s)?.summary?.explain, 'off');
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.cancelled, true);
+});
+
+test('the summary sentence', () => {
+	const base = { taken: 0, couldnt: 0, changed: 0, newScreens: 0, loginExpired: false };
+
+	assert.equal(doneMessage({ ...base, taken: 14, changed: 3, newScreens: 1 }), '14 screens taken: 3 changed, 1 new.');
+	assert.equal(
+		doneMessage({ ...base, taken: 14, couldnt: 2 }),
+		"14 screens taken: nothing changed. 2 couldn't be reached."
+	);
+	assert.equal(doneMessage({ ...base, taken: 1, newScreens: 1 }), '1 screen taken: 1 new.');
+	assert.equal(doneMessage({ ...base, taken: 5, changed: 2 }), '5 screens taken: 2 changed.');
+	assert.equal(doneMessage({ ...base, couldnt: 3 }), "No screens taken. 3 couldn't be reached.");
 	assert.equal(doneMessage(base), 'No screens taken.');
 	assert.equal(
 		doneMessage({ ...base, taken: 2, loginExpired: true }),
-		'2 screens taken. Your login expired. Log in again, then take the rest.'
+		'2 screens taken: nothing changed. Your login expired. Log in again, then take the rest.'
 	);
 });
 
@@ -801,13 +1077,13 @@ test('a run end to end: two flows, then recipes replay without Claude', { skip }
 
 	await manager.start(projectId, project, oneVariant);
 
-	assert.equal(last({ events })?.message, '2 screens taken.', JSON.stringify(events));
+	assert.equal(last({ events })?.message, '2 screens taken: 2 new.', JSON.stringify(events));
 	assert.ok(await exists(path.join(folder, 'list', '01-new-offer', 'default.png')));
 	assert.ok(await exists(path.join(folder, 'detail', '01-offer-42', 'default.png')));
 	assert.equal(fake.calls.length, 2);
 
 	events.length = 0;
 	await manager.start(projectId, project, oneVariant);
-	assert.equal(last({ events })?.message, '2 screens taken.');
+	assert.equal(last({ events })?.message, '2 screens taken: nothing changed.');
 	assert.equal(fake.calls.length, 2, 'recipes replay, so Claude is not called again');
 });

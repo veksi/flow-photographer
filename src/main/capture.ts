@@ -1,9 +1,12 @@
 import type { Browser, BrowserServer } from 'playwright-core';
+import { countChanges } from '../shared/changes.ts';
 import { doneMessage } from '../shared/run-summary.ts';
+import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
 	BlockedWrite,
 	CaptureEvent,
 	CaptureScope,
+	ExplainState,
 	Flow,
 	Project,
 	RunSummary,
@@ -13,13 +16,15 @@ import type {
 	Variant,
 	Variants,
 } from '../shared/types.ts';
-import { chosenVariants, isSubset } from '../shared/variants.ts';
+import { chosenVariants, isSubset, variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import type { CaptureStore } from './captures.ts';
 import { runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
+import { explainChanges, maxExplained } from './explain.ts';
+import type { ExplainItem } from './explain.ts';
 import type { FlowStore } from './flows.ts';
 import { comparedCommit } from './git.ts';
 import { firstLine } from './probe.ts';
@@ -31,7 +36,8 @@ export { doneMessage };
 /**
  * One run at a time: takes the screens a scope names, flow by flow in list order, in the variants the
  * designer chose. Each flow is `takeFlow`'s; this adds what spans flows: the refusals before anything
- * starts, the browser, the session, and the summary.
+ * starts, the browser, the session, Claude's explanation of the changes when the designer asks for it,
+ * and the summary.
  */
 
 const flowTimeoutMs = 10 * 60_000;
@@ -70,6 +76,8 @@ interface RunContext {
 	commit: string | null;
 	browser: Browser;
 	endpoint: string;
+	/** Whether the designer asked Claude to explain the changes. */
+	explain: boolean;
 	signal: AbortSignal;
 	/** An error's message without the way into the browser. */
 	plain: (error: unknown) => string;
@@ -115,6 +123,81 @@ export function createCaptureManager({
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
+	/**
+	 * The default variant of each screen the run took at or after `startedAt` that changed, with both its images. A
+	 * screen whose previous or current image can't be read is left out.
+	 */
+	async function changedScreens(project: Project, jobs: Job[], startedAt: string): Promise<ExplainItem[]> {
+		const variant = variantList(project.variants)[0]?.name ?? 'default';
+		const record = await captures.get(project.id);
+		const since = Date.parse(startedAt);
+		const items: ExplainItem[] = [];
+
+		for (const { flow, screens } of jobs) {
+			for (const { screen } of screens) {
+				const ref = { flowId: flow.id, screenId: screen.id };
+				const saved = record.screens[screenStoreKey(ref.flowId, ref.screenId)]?.captures ?? {};
+				const entry = Object.hasOwn(saved, variant) ? saved[variant] : undefined;
+
+				if (!entry?.compare || entry.compare.result !== 'changed' || !(Date.parse(entry.takenAt) >= since)) continue;
+
+				const before = await captures.image(project.id, ref, variant, 'previous', project.screenshotFolder);
+				const after = await captures.image(project.id, ref, variant, 'current', project.screenshotFolder);
+
+				if (before && after) {
+					items.push({
+						ref,
+						variant,
+						flowName: flow.name,
+						screenName: screen.name,
+						changedShare: entry.compare.changedShare,
+						sizeChanged: entry.compare.sizeChanged,
+						before,
+						after,
+					});
+				}
+			}
+		}
+
+		return items;
+	}
+
+	/**
+	 * One Claude run over the changed screens, then a line on each. Claude may not read the app's data, the app repo or
+	 * the screenshot folder: it sees only copies in a temporary folder. A cancel meanwhile stores nothing.
+	 */
+	async function explainRun(
+		project: Project,
+		jobs: Job[],
+		startedAt: string,
+		signal: AbortSignal
+	): Promise<ExplainState> {
+		const items = await changedScreens(project, jobs, startedAt);
+
+		if (!items.length || signal.aborted) return 'off';
+
+		const count = Math.min(items.length, maxExplained);
+
+		emit({
+			projectId: project.id,
+			state: 'running',
+			message: `Claude is explaining ${count} ${count === 1 ? 'change' : 'changes'}…`,
+		});
+
+		const result = await explainChanges({
+			items,
+			denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
+			runClaude,
+			signal,
+		});
+
+		if (signal.aborted) return 'off';
+		if (!result.ok) return 'failed';
+		await captures.setExplanations(project.id, result.lines);
+
+		return 'done';
+	}
+
 	/** Takes each flow in turn and adds up what they did. */
 	async function runFlows({
 		project,
@@ -124,10 +207,12 @@ export function createCaptureManager({
 		commit,
 		browser,
 		endpoint,
+		explain,
 		signal,
 		plain,
 	}: RunContext): Promise<RunSummary> {
 		const projectId = project.id;
+		const startedAt = now();
 		const total: RunSummary = {
 			finishedAt: now(),
 			taken: 0,
@@ -140,6 +225,9 @@ export function createCaptureManager({
 			invalid: [],
 			loginExpired: false,
 			cancelled: false,
+			changed: 0,
+			newScreens: 0,
+			explain: 'off',
 		};
 		const unmatched = new Map<string, number>();
 
@@ -248,6 +336,15 @@ export function createCaptureManager({
 		}
 
 		for (const [selector, screens] of unmatched) total.unmatched.push({ selector, screens });
+		// A cancelled run explains nothing; an explanation that fails leaves the screens as they were.
+		if (explain && !signal.aborted) {
+			total.explain = await explainRun(project, jobs, startedAt, signal).catch((): ExplainState => 'failed');
+		}
+
+		const counts = countChanges(await captures.get(projectId), startedAt);
+
+		total.changed = counts.changed;
+		total.newScreens = counts.newScreens;
 		total.cancelled = signal.aborted;
 		total.finishedAt = now();
 		await captures.setLastRun(projectId, total);
@@ -255,7 +352,8 @@ export function createCaptureManager({
 		return total;
 	}
 
-	async function start(projectId: string, scope: CaptureScope, choice: Variants): Promise<void> {
+	/** Claude explains the changes only when `explain` is true: it costs the designer tokens. */
+	async function start(projectId: string, scope: CaptureScope, choice: Variants, explain = false): Promise<void> {
 		if (running) {
 			emit({ projectId, state: 'failed', message: 'Screenshots are already being taken. Wait for them or cancel.' });
 
@@ -343,6 +441,7 @@ export function createCaptureManager({
 						commit,
 						browser,
 						endpoint,
+						explain,
 						signal,
 						plain,
 					});

@@ -81,7 +81,8 @@ export interface FlowBridge {
 	startScan: (id: string) => Promise<void>;
 	cancelScan: () => Promise<void>;
 	onScanState: (callback: (event: ScanEvent) => void) => () => void;
-	startCapture: (projectId: string, scope: CaptureScope, variants: Variants) => Promise<void>;
+	/** `explain`: whether Claude explains the changes afterwards. */
+	startCapture: (projectId: string, scope: CaptureScope, variants: Variants, explain: boolean) => Promise<void>;
 	cancelCapture: () => Promise<void>;
 	onCaptureState: (callback: (event: CaptureEvent) => void) => () => void;
 	getCaptures: (projectId: string) => Promise<CaptureRecord>;

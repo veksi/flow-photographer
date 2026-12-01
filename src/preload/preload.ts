@@ -35,7 +35,8 @@ const bridge: FlowBridge = {
 	cancelScan: () => ipcRenderer.invoke(channels.cancelScan),
 	onScanState: (callback) => subscribe(channels.onScanState, callback),
 	onLoginState: (callback) => subscribe(channels.onLoginState, callback),
-	startCapture: (projectId, scope, variants) => ipcRenderer.invoke(channels.startCapture, projectId, scope, variants),
+	startCapture: (projectId, scope, variants, explain) =>
+		ipcRenderer.invoke(channels.startCapture, projectId, scope, variants, explain),
 	cancelCapture: () => ipcRenderer.invoke(channels.cancelCapture),
 	onCaptureState: (callback) => subscribe(channels.onCaptureState, callback),
 	getCaptures: (projectId) => ipcRenderer.invoke(channels.getCaptures, projectId),
