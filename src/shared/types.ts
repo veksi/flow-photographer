@@ -278,7 +278,10 @@ export interface CaptureInfo {
 	file: string;
 	/** ISO time. */
 	takenAt: string;
-	/** The commit of the app repo the run compared against (`@{upstream}`, else `HEAD`); null when it is not a git repo. */
+	/**
+	 * The commit of the app repo the run compared against (`@{upstream}`, else `HEAD`); null when git couldn't say (not a
+	 * git repo, or its upstream can't be read).
+	 */
 	commit: string | null;
 	sha256: string;
 	width: number;
@@ -464,7 +467,7 @@ export interface CaptureEvent {
 	projectId: string;
 	state: 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
 	message?: string;
-	/** With `done` and `cancelled`. */
+	/** With `done`, and with `cancelled` once the browser started; a run cancelled before that has none. */
 	summary?: RunSummary;
 }
 

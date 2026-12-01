@@ -1,10 +1,14 @@
 import { run } from './run.ts';
 import type { RunResult } from './run.ts';
 
-/** Git never waits for a password or a passphrase: a fetch that needs one fails instead. */
+/**
+ * Git never waits for a password or a passphrase, and Git Credential Manager opens no login window: a fetch that
+ * needs one fails instead.
+ */
 export const gitEnv: NodeJS.ProcessEnv = {
 	...process.env,
 	GIT_TERMINAL_PROMPT: '0',
+	GCM_INTERACTIVE: 'never',
 	GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
 };
 
@@ -36,7 +40,7 @@ const noUpstream = /^fatal: (no upstream configured for branch |HEAD does not po
 
 /** The commit screenshots are compared against, and whether the fetch before it failed. */
 export interface ComparedCommit {
-	/** Null when git can't read the app repo (not a repo, no commits). */
+	/** Null when git can't say: it can't read the app repo (not a repo, no commits), or the upstream can't be read. */
 	commit: string | null;
 	fetchFailed: boolean;
 }

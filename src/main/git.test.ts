@@ -127,5 +127,6 @@ test('a folder that is not a git repo has no commit', async (t) => {
 
 test('git never asks for a password', () => {
 	assert.equal(gitEnv.GIT_TERMINAL_PROMPT, '0');
+	assert.equal(gitEnv.GCM_INTERACTIVE, 'never');
 	assert.match(String(gitEnv.GIT_SSH_COMMAND), /BatchMode=yes/);
 });

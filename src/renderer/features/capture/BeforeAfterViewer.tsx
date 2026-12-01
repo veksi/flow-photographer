@@ -179,7 +179,7 @@ export function BeforeAfterViewer({
 							<Segmented label="View" options={[...views]} value={view} onChange={setView} />
 						</div>
 						{view === 'side' && (
-							<div className="max-h-[70vh] overflow-auto rounded-[10px] border border-line">
+							<div className="max-h-[55vh] overflow-auto rounded-[10px] border border-line">
 								<div className="grid grid-cols-2 items-start gap-3 p-3">
 									<div className="grid min-w-0 gap-1.5">
 										<Caption as="span">Before</Caption>
@@ -204,7 +204,7 @@ export function BeforeAfterViewer({
 									className="m-0 w-full cursor-pointer accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 								/>
 								<p className="m-0 text-xs text-muted">After on the left of the slider, before on the right.</p>
-								<div className="max-h-[70vh] overflow-auto rounded-[10px] border border-line">
+								<div className="max-h-[55vh] overflow-auto rounded-[10px] border border-line">
 									<div className="relative">
 										{shot('previous', 'Before')}
 										<div
@@ -222,7 +222,7 @@ export function BeforeAfterViewer({
 							(entry.compare?.sizeChanged ? (
 								<p className="m-0 text-muted">No difference image: the size changed.</p>
 							) : (
-								<div className="max-h-[70vh] overflow-auto rounded-[10px] border border-line">
+								<div className="max-h-[55vh] overflow-auto rounded-[10px] border border-line">
 									{shot('diff', 'Difference')}
 								</div>
 							))}
