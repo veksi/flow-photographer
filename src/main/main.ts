@@ -267,7 +267,11 @@ function registerProjectHandlers() {
 		return parsed;
 	});
 	ipcMain.handle(channels.unlinkDesign, async (_event, id, flowId, screenId) => {
-		await design.unlink(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) });
+		const ref = { flowId: itemId(flowId), screenId: itemId(screenId) };
+
+		// First: a comparison for this screen ends as cancelled, not as a result for a link that is gone.
+		reviews.cancelScreen(projectId(id), ref);
+		await design.unlink(projectId(id), ref);
 	});
 	ipcMain.handle(channels.getDesignReview, async (_event, id, flowId, screenId) => {
 		const view = await reviews.view(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) });
