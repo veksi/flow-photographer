@@ -38,7 +38,7 @@ export type FlowStore = ReturnType<typeof createFlowStore>;
 /** What one scan may return. */
 export const maxFlows = 40;
 export const maxScreens = 15;
-const maxName = 120;
+export const maxName = 120;
 const maxReason = 200;
 /** What one flow, or the shared list, may name: the longest file list and path the store keeps. */
 export const maxFiles = 30;

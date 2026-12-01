@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBundle } from './share-bundle.ts';
-import { now, sampleBook, sampleDesign, sampleList, sampleProject } from './testing/share.ts';
+import { screenStoreKey } from '../shared/screen-key.ts';
+import { buildBundle, checkBundle } from './share-bundle.ts';
+import { figmaKey, now, sampleBook, sampleDesign, sampleList, sampleProject } from './testing/share.ts';
+
+/** A valid bundle as it arrives: built, then through JSON, with any changes on top. */
+function bundleOf(change: (raw: any) => void = () => {}): any {
+	const raw = JSON.parse(
+		JSON.stringify(
+			buildBundle({ project: sampleProject(), list: sampleList(), book: sampleBook(), design: sampleDesign(), now })
+		)
+	);
+
+	change(raw);
+
+	return raw;
+}
 
 test('the bundle holds the project setup', () => {
 	const project = sampleProject();
@@ -69,4 +83,108 @@ test('nothing private is in it', () => {
 	]) {
 		assert.ok(!text.includes(`"${key}"`), key);
 	}
+});
+
+test('a built bundle checks out unchanged', () => {
+	assert.deepEqual(checkBundle(bundleOf()), { ok: true, bundle: bundleOf() });
+});
+
+test('unknown fields are dropped', () => {
+	const result = checkBundle(
+		bundleOf((raw) => {
+			raw.extra = 'x';
+			raw.project.session = { savedAt: now, origin: 'https://private-origin.example.com' };
+			raw.project.appRepo = '/Users/jane/private-app';
+			raw.project.allowFormSubmit = true;
+			raw.flows.conflicts = [];
+		})
+	);
+
+	assert.deepEqual(result, { ok: true, bundle: bundleOf() });
+});
+
+test('the project is checked like the form', () => {
+	const setting = (field: string) => `This share has a broken project setting: ${field}.`;
+	const cases: [string, (raw: any) => void, string][] = [
+		['an id that is no UUID', (raw) => (raw.project.id = 'x'), 'This share has a broken project id.'],
+		['an ftp address', (raw) => (raw.project.testAddress = 'ftp://x'), setting('testAddress')],
+		[
+			'an address with a password',
+			(raw) => (raw.project.testAddress = 'https://me:pw@example.com'),
+			setting('testAddress'),
+		],
+		['an empty name', (raw) => (raw.project.name = ''), setting('name')],
+		['a name too long', (raw) => (raw.project.name = 'x'.repeat(81)), setting('name')],
+		['a figma page elsewhere', (raw) => (raw.project.figmaPage = 'https://example.com'), setting('figmaPage')],
+		['no widths', (raw) => (raw.project.variants.widths = []), setting('variants.widths')],
+		['a masking flag that is text', (raw) => (raw.project.masking.detectors.email = 'no'), setting('masking')],
+		['a write path without /', (raw) => (raw.project.allowedWritePaths = ['api']), setting('allowedWritePaths')],
+		['an unknown stack', (raw) => (raw.project.stacks = ['svelte']), setting('stacks')],
+		['no project at all', (raw) => delete raw.project, 'This share has a broken project id.'],
+	];
+
+	for (const [what, change, error] of cases) {
+		assert.deepEqual(checkBundle(bundleOf(change)), { ok: false, error }, what);
+	}
+});
+
+test('recipes and links must belong to a screen of the bundle', () => {
+	const summary = screenStoreKey('offers', 'summary');
+	const recipe = () => sampleBook().screens[summary];
+	const cases: [string, (raw: any) => void, string][] = [
+		[
+			'a __proto__ key',
+			(raw) => (raw.recipes = JSON.parse(`{"__proto__": ${JSON.stringify(recipe())}}`)),
+			'This share has a broken recipe.',
+		],
+		['a constructor key', (raw) => (raw.recipes.constructor = recipe()), 'This share has a broken recipe.'],
+		['a key that is no screen key', (raw) => (raw.recipes['["a"]'] = recipe()), 'This share has a broken recipe.'],
+		[
+			'a screen not in the bundle',
+			(raw) => (raw.recipes[screenStoreKey('nope', 'x')] = recipe()),
+			'This share has a broken recipe.',
+		],
+		[
+			'steps that are no recipe',
+			(raw) => (raw.recipes[summary].recipe.steps = [{ do: 'hack' }]),
+			'This share has a broken recipe for "Summary".',
+		],
+		[
+			'a variant key that is a path',
+			(raw) => (raw.recipes[summary].byVariant['../x'] = recipe().recipe),
+			'This share has a broken recipe for "Summary".',
+		],
+		['recipes that are a list', (raw) => (raw.recipes = []), 'This share has a broken recipe.'],
+		[
+			'a link to a page elsewhere',
+			(raw) => (raw.designLinks[summary].url = 'https://example.com/x'),
+			'This share has a broken design link for "Summary".',
+		],
+		[
+			'a link for a screen not in the bundle',
+			(raw) => (raw.designLinks[screenStoreKey('nope', 'x')] = raw.designLinks[summary]),
+			'This share has a broken design link.',
+		],
+		['an export time that is a number', (raw) => (raw.exportedAt = 5), 'This share has a broken export time.'],
+	];
+
+	for (const [what, change, error] of cases) {
+		assert.deepEqual(checkBundle(bundleOf(change)), { ok: false, error }, what);
+	}
+});
+
+test('a link is kept as parseDesignLink gives it', () => {
+	const summary = screenStoreKey('offers', 'summary');
+	const result = checkBundle(
+		bundleOf((raw) => {
+			raw.designLinks[summary] = { url: `https://figma.com/design/${figmaKey}/Shop?node-id=12-34&t=abc`, extra: 'x' };
+		})
+	);
+
+	assert.equal(result.ok, true);
+	assert.deepEqual(result.ok && result.bundle.designLinks[summary], {
+		fileKey: figmaKey,
+		nodeId: '12:34',
+		url: `https://www.figma.com/design/${figmaKey}/Shop?node-id=12-34`,
+	});
 });

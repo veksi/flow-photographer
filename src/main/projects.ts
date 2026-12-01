@@ -66,7 +66,7 @@ async function isFolder(folder: string): Promise<boolean> {
 	}
 }
 
-function isFigmaPage(url: string): boolean {
+export function isFigmaPage(url: string): boolean {
 	return figmaUrl(url)?.pathname.startsWith('/design/') ?? false;
 }
 
@@ -78,6 +78,35 @@ function hasCredentials(url: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The checks on a project's name, test address and Figma page that need nothing but the values: the
+ * form's `validate` and a share's check both use them, so the two can't drift.
+ */
+export function projectFieldErrors(fields: {
+	name: string;
+	testAddress: string;
+	figmaPage: string | null;
+}): Record<string, string> {
+	const errors: Record<string, string> = {};
+	const name = fields.name.trim();
+	const testAddress = fields.testAddress.trim();
+	const figmaPage = optional(fields.figmaPage);
+
+	if (!name) errors.name = 'Enter a name.';
+	else if (name.length > maxNameLength) errors.name = `Use at most ${maxNameLength} characters.`;
+	if (!hostKey(testAddress)) {
+		errors.testAddress = 'Enter an address starting with http:// or https://.';
+	} else if (hasCredentials(testAddress)) {
+		// A password in the address would be stored in plain text and sent as basic auth.
+		errors.testAddress = 'Leave the username and password out of the address; you log in in the browser window.';
+	}
+	if (figmaPage && !isFigmaPage(figmaPage)) {
+		errors.figmaPage = 'Paste a Figma design link, starting with https://www.figma.com/design/.';
+	}
+
+	return errors;
 }
 
 /** Whether two session records are the same saved login. */
@@ -232,29 +261,17 @@ export function createProjectStore({
 		projects: Project[],
 		existing: Project | undefined
 	): Promise<Record<string, string>> {
-		const errors: Record<string, string> = {};
 		const name = typeof input.name === 'string' ? input.name.trim() : '';
+		const testAddress = typeof input.testAddress === 'string' ? input.testAddress : '';
+		const errors = projectFieldErrors({ name, testAddress, figmaPage: input.figmaPage ?? null });
 
 		if (input.id !== undefined && !existing) errors.id = 'This project no longer exists.';
-		if (!name) errors.name = 'Enter a name.';
-		else if (name.length > maxNameLength) errors.name = `Use at most ${maxNameLength} characters.`;
-		else if (projects.some((p) => p.id !== existing?.id && p.name.toLowerCase() === name.toLowerCase())) {
+		if (!errors.name && projects.some((p) => p.id !== existing?.id && p.name.toLowerCase() === name.toLowerCase())) {
 			errors.name = 'Another project already has this name.';
 		}
-		if (typeof input.testAddress !== 'string' || !hostKey(input.testAddress.trim())) {
-			errors.testAddress = 'Enter an address starting with http:// or https://.';
-		} else if (hasCredentials(input.testAddress.trim())) {
-			// A password in the address would be stored in plain text and sent as basic auth.
-			errors.testAddress = 'Leave the username and password out of the address; you log in in the browser window.';
-		} else if (existing && input.testAddress.trim() !== existing.testAddress && sessionInUse(existing.id)) {
+		if (!errors.testAddress && existing && testAddress.trim() !== existing.testAddress && sessionInUse(existing.id)) {
 			// A new host would delete the session file the run is using.
 			errors.testAddress = 'Screenshots are being taken at this address. Wait for them or cancel them, then change it.';
-		}
-
-		const figmaPage = optional(input.figmaPage);
-
-		if (figmaPage && !isFigmaPage(figmaPage)) {
-			errors.figmaPage = 'Paste a Figma design link, starting with https://www.figma.com/design/.';
 		}
 		for (const field of ['appRepo', 'e2eRepo', 'screenshotFolder'] as const) {
 			const folder = optional(input[field]);
