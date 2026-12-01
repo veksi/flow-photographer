@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { CaptureRecord } from '../../../shared/types.ts';
+import type { CaptureRecord, OutdatedReport } from '../../../shared/types.ts';
 import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
@@ -31,7 +31,9 @@ export function ScreensPanel({
 	takeDisabled,
 	flowId,
 	record,
+	outdated,
 	onView,
+	onOpenChange,
 }: {
 	rows: ScreenRow[];
 	invalid: ReadonlySet<string>;
@@ -46,7 +48,9 @@ export function ScreensPanel({
 	takeDisabled: boolean;
 	flowId: string | undefined;
 	record: CaptureRecord | undefined;
+	outdated: OutdatedReport | undefined;
 	onView: (screenId: string) => void;
+	onOpenChange: (screenId: string) => void;
 }) {
 	const titleId = useId();
 	const [text, setText] = useState('');
@@ -129,7 +133,9 @@ export function ScreensPanel({
 				takeDisabled={takeDisabled}
 				flowId={flowId}
 				record={record}
+				outdated={outdated}
 				onView={onView}
+				onOpenChange={onOpenChange}
 			/>
 			{formError && (
 				<p role="alert" className="m-0 px-1.5 text-[13px] text-bad-fg">

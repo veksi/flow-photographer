@@ -22,20 +22,37 @@ function TakeButton({ project, onTake }: { project: Project; onTake: () => void 
 	);
 }
 
+/** Starts a run for the screens that no longer match the code; waits while a run is going. */
+function RetakeButton({ project, count, onRetake }: { project: Project; count: number; onRetake: () => void }) {
+	const { running } = useCapture(project);
+
+	return (
+		<Button variant="secondary" size="small" disabled={running} onClick={onRetake}>
+			{`Re-take outdated (${count})`}
+		</Button>
+	);
+}
+
 /**
- * The project's name and app repo with Edit project, Take screenshots and Scan, and under them its other settings in one
+ * The project's name and app repo with Edit project, Take screenshots, Re-take outdated (when some screens are) and Scan, and under them its other settings in one
  * line.
  *
  * @param onTake Open the run sheet for the whole project.
+ * @param outdatedCount How many screens are outdated or maybe outdated.
+ * @param onRetakeOutdated Open the run sheet for those screens.
  */
 export function ProjectHeader({
 	project,
 	onEdit,
 	onTake,
+	outdatedCount,
+	onRetakeOutdated,
 }: {
 	project: Project;
 	onEdit: () => void;
 	onTake: () => void;
+	outdatedCount: number;
+	onRetakeOutdated: () => void;
 }) {
 	const folder = project.figmaPage
 		? `${project.screenshotFolder} (used without a Figma page)`
@@ -67,6 +84,7 @@ export function ProjectHeader({
 						Edit project
 					</Button>
 					<TakeButton project={project} onTake={onTake} />
+					{outdatedCount > 0 && <RetakeButton project={project} count={outdatedCount} onRetake={onRetakeOutdated} />}
 					<ScanButton project={project} />
 				</div>
 			</div>

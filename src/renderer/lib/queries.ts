@@ -18,6 +18,7 @@ export const keys = {
 	scan: (id: string) => ['scan', id],
 	capture: (id: string) => ['capture', id],
 	captures: (id: string) => ['captures', id],
+	outdated: (id: string) => ['outdated', id],
 	recipes: (id: string) => ['recipes', id],
 };
 
@@ -99,6 +100,20 @@ export function useCaptures(id: string) {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.captures(id), queryFn: () => bridge.getCaptures(id) });
+}
+
+/**
+ * Which screenshots no longer match the code. The check fetches the app repo, so it is not made again while a report is
+ * cached, unless `check` says the page wants a fresh one. Events say when the report is stale.
+ */
+export function useOutdated(projectId: string, check: boolean) {
+	const bridge = useBridge();
+
+	return useQuery({
+		queryKey: keys.outdated(projectId),
+		queryFn: () => bridge.getOutdated(projectId),
+		refetchOnMount: check ? 'always' : true,
+	});
 }
 
 /** The recipes of a project, to show a screen's steps in plain words. */

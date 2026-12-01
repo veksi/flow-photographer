@@ -1,7 +1,17 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi, type Mock } from 'vitest';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
-import type { CaptureRecord, Flow, FlowList, ScreenAttempt } from '../../../shared/types.ts';
+import type {
+	CaptureCompare,
+	CaptureEntry,
+	CaptureRecord,
+	Flow,
+	FlowList,
+	OutdatedReport,
+	ScreenAttempt,
+} from '../../../shared/types.ts';
+import { bestEffort } from '../capture/changeText.ts';
+import { createQueryClient, keys } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { FlowEditor } from './FlowEditor.tsx';
@@ -975,6 +985,150 @@ describe('FlowEditor', () => {
 			await user.click(screen.getByRole('button', { name: 'Add screen' }));
 
 			expect(screen.queryByText('Not tried')).not.toBeInTheDocument();
+		});
+	});
+
+	describe('Changed and outdated marks', () => {
+		const list = listOf(
+			flowFixture('offers', [
+				screenFixture('new-offer', 'New offer'),
+				screenFixture('offer-42', 'Offer 42'),
+				screenFixture('offer-new', 'Offer new'),
+			])
+		);
+		const entry = (compare: CaptureCompare): CaptureEntry => ({
+			file: '/tmp/alpha/offers/default.png',
+			takenAt: '2026-11-30T10:00:00.000Z',
+			commit: 'abc1234',
+			sha256: 'hash',
+			width: 1440,
+			height: 900,
+			masked: { counts: { email: 0, iban: 0, phone: 0, card: 0, secret: 0 }, selectors: {}, invalid: [], areas: [] },
+			previous: null,
+			compare,
+			diff: null,
+		});
+		const attempt: ScreenAttempt = {
+			at: new Date(Date.now() - 3 * 60_000).toISOString(),
+			outcome: 'taken',
+			reason: null,
+			tried: [],
+			blockedWrites: false,
+		};
+		const captured = (compare: CaptureCompare) => ({ captures: { default: entry(compare) }, last: attempt });
+		const record: CaptureRecord = {
+			version: 1,
+			lastRun: null,
+			screens: {
+				[screenStoreKey('offers', 'new-offer')]: captured({
+					result: 'changed',
+					changedShare: 0.04,
+					sizeChanged: false,
+					explanation: 'A row is new.',
+				}),
+				[screenStoreKey('offers', 'offer-42')]: captured({
+					result: 'same',
+					changedShare: 0,
+					sizeChanged: false,
+					explanation: null,
+				}),
+				[screenStoreKey('offers', 'offer-new')]: captured({
+					result: 'new',
+					changedShare: null,
+					sizeChanged: false,
+					explanation: null,
+				}),
+			},
+		};
+		const report: OutdatedReport = {
+			commit: 'abc1234',
+			notice: null,
+			screens: {
+				[screenStoreKey('offers', 'new-offer')]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
+				[screenStoreKey('offers', 'offer-42')]: {
+					state: 'cant-tell',
+					reason: 'Refresh the flows to list the files behind this flow.',
+				},
+				[screenStoreKey('offers', 'offer-new')]: { state: 'maybe-outdated', reason: 'src/shared/api.ts changed.' },
+			},
+		};
+		const render = (options: { client?: ReturnType<typeof createQueryClient> } = {}) =>
+			renderWithApp(<FlowEditor project={project} list={list} flowId="offers" {...handlers()} />, {
+				bridge: fakeBridge({
+					getCaptures: vi.fn(async () => record),
+					getOutdated: vi.fn(async () => report),
+				}),
+				...options,
+			});
+		const rowOf = (name: string) =>
+			within(
+				screen
+					.getAllByLabelText('Screen name')
+					.find((input) => (input as HTMLInputElement).value === name)
+					?.closest('li') as HTMLElement
+			);
+
+		test('a changed screen shows its share, the explanation and an outdated mark with the best-effort note', async () => {
+			render();
+
+			const row = rowOf('New offer');
+
+			expect(await row.findByRole('button', { name: 'Changed · 4%' })).toBeInTheDocument();
+			expect(row.getByText('A row is new.')).toBeInTheDocument();
+
+			// The title sits on the element around the pill.
+			const title = (await row.findByText('Outdated')).closest('[title]')?.getAttribute('title') ?? '';
+
+			expect(title).toMatch(/^src\/pages\/offers\.tsx changed\./);
+			expect(title.endsWith(bestEffort)).toBe(true);
+		});
+
+		test('an unchanged screen has no changed pill, and Can’t tell is plain text with the reason as its title', async () => {
+			render();
+
+			const row = rowOf('Offer 42');
+			const text = await row.findByText("Can't tell");
+
+			expect(text).toHaveAttribute('title', 'Refresh the flows to list the files behind this flow.');
+			expect(row.queryByRole('button', { name: /^Changed/ })).not.toBeInTheDocument();
+		});
+
+		test('a new screen is maybe outdated and has no New pill', async () => {
+			render();
+
+			const row = rowOf('Offer new');
+
+			expect(await row.findByText('Maybe outdated')).toBeInTheDocument();
+			expect(row.queryByText('New')).not.toBeInTheDocument();
+			expect(row.queryByRole('button', { name: /^Changed/ })).not.toBeInTheDocument();
+		});
+
+		test('the changed pill opens the screen’s viewer', async () => {
+			const { user } = render();
+
+			await user.click(await rowOf('New offer').findByRole('button', { name: 'Changed · 4%' }));
+
+			expect(screen.getByRole('dialog', { name: 'New offer' })).toBeInTheDocument();
+		});
+
+		test('a report already cached is used without asking again', async () => {
+			const client = createQueryClient();
+
+			client.setQueryData(keys.outdated('alpha'), report);
+
+			const { bridge } = render({ client });
+
+			expect(await rowOf('New offer').findByText('Outdated')).toBeInTheDocument();
+			await screen.findByText('A row is new.');
+			expect(bridge.getOutdated).not.toHaveBeenCalled();
+		});
+
+		test('with nothing cached the editor asks once', async () => {
+			const { bridge } = render();
+
+			expect(await rowOf('New offer').findByText('Outdated')).toBeInTheDocument();
+			expect(bridge.getOutdated).toHaveBeenCalledTimes(1);
+			expect(bridge.getOutdated).toHaveBeenCalledWith('alpha');
 		});
 	});
 });

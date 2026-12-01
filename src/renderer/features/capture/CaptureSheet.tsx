@@ -43,7 +43,7 @@ const toggled = <T,>(list: T[], value: T, on: boolean): T[] =>
 
 /**
  * The sheet that starts a run: what it takes, which of the project's widths, themes and languages to take it in, and the
- * switch for form submits. It is a modal dialog; Start, Cancel, Escape and a click on the backdrop close it. The choice
+ * switch for form submits and the choice to have Claude explain what changed. It is a modal dialog; Start, Cancel, Escape and a click on the backdrop close it. The choice
  * is not saved, and it can only narrow the project's own variants.
  *
  * @param scope What to take: the project, some flows or some screens.
@@ -66,6 +66,8 @@ export function CaptureSheet({
 	const [choice, setChoice] = useState<Variants>(() => structuredClone(project.variants));
 	const [allowSubmit, setAllowSubmit] = useState(project.allowFormSubmit);
 	const [submitError, setSubmitError] = useState('');
+	// Never remembered: each look at the changes costs Claude tokens, so each run asks.
+	const [explain, setExplain] = useState(false);
 	const taken = takenBy(list, scope);
 	const screens = taken.reduce((sum, { screens: own }) => sum + own.length, 0);
 	const variants = chosenVariants(project.variants, choice).length;
@@ -88,8 +90,7 @@ export function CaptureSheet({
 	}
 
 	function begin() {
-		// Explain changes is off until the sheet has its checkbox.
-		void start(scope, choice, false);
+		void start(scope, choice, explain);
 		onClose();
 	}
 
@@ -182,6 +183,12 @@ export function CaptureSheet({
 						onChange={(event) => void allowSubmits(event.target.checked)}
 					/>
 					{submitError && <Notice>{submitError}</Notice>}
+					<Checkbox
+						label="Explain changes with Claude"
+						hint="Uses Claude tokens: one short look per changed screen."
+						checked={explain}
+						onChange={(event) => setExplain(event.target.checked)}
+					/>
 				</div>
 				{loggedOut && <Notice>Log in first. Use the Log in card on the project page.</Notice>}
 				<div className="flex flex-wrap items-center justify-end gap-2.5">

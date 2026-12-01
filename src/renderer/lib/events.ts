@@ -31,6 +31,8 @@ function onScanEvent(client: QueryClient, event: ScanEvent) {
 	if (event.state === 'checking' || event.state === 'done') {
 		void client.invalidateQueries({ queryKey: keys.flows(event.projectId) });
 	}
+	// A scan lists new files behind the flows.
+	if (event.state === 'done') void client.invalidateQueries({ queryKey: keys.outdated(event.projectId) });
 }
 
 function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
@@ -39,6 +41,10 @@ function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
 	if (event.state !== 'starting') {
 		void client.invalidateQueries({ queryKey: keys.captures(event.projectId) });
 		void client.invalidateQueries({ queryKey: keys.recipes(event.projectId) });
+	}
+	// New screenshots are as new as the code they were taken from, and a cancelled run may have taken some.
+	if (event.state === 'done' || event.state === 'cancelled') {
+		void client.invalidateQueries({ queryKey: keys.outdated(event.projectId) });
 	}
 }
 

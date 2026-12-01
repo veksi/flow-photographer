@@ -5,6 +5,7 @@ import { CaptureSheet } from '../capture/CaptureSheet.tsx';
 import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
+import { useOutdated } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { EditorBar } from './EditorBar.tsx';
 import { editErrors, type EditFieldName } from './editErrors.ts';
@@ -52,6 +53,8 @@ export function FlowEditor({
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const { running, record } = useCapture(project);
+	// Reads the report the project page checked; asking again would fetch the app repo for every flow opened.
+	const outdated = useOutdated(project.id, false).data;
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
 	const viewed = existing?.screens.find((screen) => screen.id === viewing);
@@ -142,7 +145,9 @@ export function FlowEditor({
 							takeDisabled={running}
 							flowId={existing?.id}
 							record={record}
+							outdated={outdated}
 							onView={setViewing}
+							onOpenChange={setViewing}
 						/>
 					</div>
 					<FlowSidePanel

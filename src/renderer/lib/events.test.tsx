@@ -4,7 +4,7 @@ import type { SessionStatus } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
-import { keys, useCaptures, useFlows, useProjects, useSession } from './queries.ts';
+import { keys, useCaptures, useFlows, useOutdated, useProjects, useSession } from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
 function Probe({ id }: { id: string }) {
@@ -12,6 +12,7 @@ function Probe({ id }: { id: string }) {
 	useSession(id);
 	useFlows(id);
 	useCaptures(id);
+	useOutdated(id, false);
 
 	return null;
 }
@@ -146,5 +147,38 @@ describe('pushed events', () => {
 
 		expect(client.getQueryData(keys.capture('alpha'))).toEqual(event);
 		expect(bridge.getCaptures).toHaveBeenCalledTimes(1);
+	});
+
+	test.each(['done', 'cancelled'] as const)('a %s capture event checks what is outdated again', async (state) => {
+		const { bridge } = renderWithApp(<Probe id="alpha" />);
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(1));
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state }));
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(2));
+	});
+
+	test('a done scan checks what is outdated again, for that project only', async () => {
+		const { bridge } = renderWithApp(
+			<>
+				<Probe id="alpha" />
+				<Probe id="beta" />
+			</>
+		);
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(2));
+		await act(async () => bridge.emitScan({ projectId: 'beta', state: 'done' }));
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(3));
+		expect(vi.mocked(bridge.getOutdated).mock.calls.filter(([id]) => id === 'beta')).toHaveLength(2);
+	});
+
+	test('a starting capture event does not check what is outdated', async () => {
+		const { bridge } = renderWithApp(<Probe id="alpha" />);
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(1));
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'starting' }));
+
+		expect(bridge.getOutdated).toHaveBeenCalledTimes(1);
 	});
 });

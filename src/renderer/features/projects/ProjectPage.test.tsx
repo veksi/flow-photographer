@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
-import type { Flow } from '../../../shared/types.ts';
+import { screenStoreKey } from '../../../shared/screen-key.ts';
+import type { Flow, OutdatedReport, Variants } from '../../../shared/types.ts';
 import { emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
@@ -254,6 +255,123 @@ describe('Take screenshots', () => {
 
 		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'cancelled' }));
 		await waitFor(() => expect(take()).toBeEnabled());
+	});
+});
+
+describe('Re-take outdated', () => {
+	const variants: Variants = { widths: [1440, 390], themes: ['light'], languages: [] };
+	const report: OutdatedReport = {
+		commit: 'abc1234',
+		notice: null,
+		screens: {
+			[screenStoreKey('a', 'a0')]: { state: 'outdated', reason: 'src/a.tsx changed.' },
+			[screenStoreKey('a', 'a1')]: { state: 'cant-tell', reason: 'Refresh the flows.' },
+			[screenStoreKey('b', 'b1')]: { state: 'maybe-outdated', reason: 'src/shared.ts changed.' },
+			[screenStoreKey('b', 'b0')]: { state: 'fresh', reason: null },
+		},
+	};
+	const bridgeWith = (own: OutdatedReport) =>
+		fakeBridge({
+			getFlows: vi.fn(async () => ({
+				...emptyFlows,
+				scannedAt: '2026-11-01T10:00:00.000Z',
+				flows: [activeFlow('a', 3), activeFlow('b', 2)],
+			})),
+			getOutdated: vi.fn(async () => own),
+		});
+	const page = () => (
+		<ProjectPage project={projectFixture({ appRepo: '/tmp/repo', variants })} onEdit={() => {}} onEditFlow={() => {}} />
+	);
+	const retake = () => screen.findByRole('button', { name: 'Re-take outdated (2)' });
+
+	test('asks what is outdated on render, and again after a scan and after a run end', async () => {
+		const { bridge } = renderWithApp(page(), { bridge: bridgeWith(report) });
+
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledWith('alpha'));
+		expect(bridge.getOutdated).toHaveBeenCalledTimes(1);
+
+		await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done' }));
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(2));
+
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done', message: '2 screens taken.' }));
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalledTimes(3));
+	});
+
+	test('counts the outdated and maybe-outdated screens, after Take screenshots', async () => {
+		renderWithApp(page(), { bridge: bridgeWith(report) });
+
+		await retake();
+
+		const names = within(screen.getByRole('banner'))
+			.getAllByRole('button')
+			.map((button) => button.textContent);
+
+		expect(names).toEqual(['Edit project', 'Take screenshots', 'Re-take outdated (2)', 'Refresh']);
+	});
+
+	test('opens the sheet for exactly those screens, in every variant of the project', async () => {
+		const { bridge, user } = renderWithApp(page(), { bridge: bridgeWith(report) });
+
+		await user.click(await retake());
+
+		expect(screen.getByRole('dialog', { name: 'Take screenshots' })).toBeInTheDocument();
+		expect(screen.getByText('2 flows · 2 screens × 2 variants = 4 screenshots')).toBeInTheDocument();
+
+		await user.click(screen.getByRole('button', { name: 'Start' }));
+
+		expect(bridge.startCapture).toHaveBeenCalledWith(
+			'alpha',
+			{
+				kind: 'screens',
+				screens: [
+					{ flowId: 'a', screenId: 'a0' },
+					{ flowId: 'b', screenId: 'b1' },
+				],
+			},
+			variants,
+			false
+		);
+	});
+
+	test('is absent when nothing is outdated, even with screens that can’t be told', async () => {
+		const { bridge } = renderWithApp(page(), {
+			bridge: bridgeWith({
+				commit: 'abc1234',
+				notice: null,
+				screens: { [screenStoreKey('a', 'a1')]: { state: 'cant-tell', reason: 'Refresh the flows.' } },
+			}),
+		});
+
+		await screen.findByText('Flow a');
+		await waitFor(() => expect(bridge.getOutdated).toHaveBeenCalled());
+
+		expect(screen.queryByRole('button', { name: /Re-take outdated/ })).not.toBeInTheDocument();
+	});
+
+	test('waits while a run is going', async () => {
+		const { bridge } = renderWithApp(page(), { bridge: bridgeWith(report) });
+
+		expect(await retake()).toBeEnabled();
+
+		await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'starting' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Re-take outdated (2)' })).toBeDisabled());
+	});
+
+	test('says when the app repo could not be fetched', async () => {
+		renderWithApp(page(), {
+			bridge: bridgeWith({ ...report, notice: "Couldn't fetch the app repo; using what was fetched last." }),
+		});
+
+		expect(await screen.findByText("Couldn't fetch the app repo; using what was fetched last.")).toBeInTheDocument();
+	});
+
+	test('shows no notice when there is none', async () => {
+		const { bridge } = renderWithApp(page(), { bridge: bridgeWith(report) });
+
+		await retake();
+
+		expect(bridge.getOutdated).toHaveBeenCalled();
+		expect(screen.queryByText(/Couldn't fetch/)).not.toBeInTheDocument();
 	});
 });
 

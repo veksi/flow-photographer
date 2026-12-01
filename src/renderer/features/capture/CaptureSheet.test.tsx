@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import type { CaptureScope, Flow, FlowList, Screen } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
@@ -195,6 +196,81 @@ describe('CaptureSheet', () => {
 		fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
 		expect(onClose).toHaveBeenCalledTimes(2);
 		expect(bridge.startCapture).not.toHaveBeenCalled();
+	});
+
+	describe('Explain changes with Claude', () => {
+		const explain = () => screen.getByRole('checkbox', { name: 'Explain changes with Claude' });
+
+		test('is unchecked, with what it costs', () => {
+			renderWithApp(<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />);
+
+			expect(explain()).not.toBeChecked();
+			expect(screen.getByText('Uses Claude tokens: one short look per changed screen.')).toBeInTheDocument();
+		});
+
+		test('checking it makes Start send true', async () => {
+			const { bridge, user } = renderWithApp(
+				<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />
+			);
+
+			await user.click(explain());
+			await user.click(screen.getByRole('button', { name: 'Start' }));
+
+			expect(bridge.startCapture).toHaveBeenCalledWith(
+				'alpha',
+				scope,
+				{ widths: [1440, 390], themes: ['light'], languages: [] },
+				true
+			);
+		});
+
+		test('is unchecked again when the sheet is opened again', async () => {
+			function Reopening() {
+				const [open, setOpen] = useState(true);
+
+				return open ? (
+					<CaptureSheet project={project} list={list} scope={scope} onClose={() => setOpen(false)} />
+				) : (
+					<button onClick={() => setOpen(true)}>Open</button>
+				);
+			}
+
+			const { user } = renderWithApp(<Reopening />);
+
+			await user.click(explain());
+			expect(explain()).toBeChecked();
+
+			await user.click(screen.getByRole('button', { name: 'Cancel' }));
+			await user.click(screen.getByRole('button', { name: 'Open' }));
+
+			expect(explain()).not.toBeChecked();
+		});
+
+		test('does not take its start from the last run', async () => {
+			const lastRun = {
+				finishedAt: '2026-11-30T10:00:00.000Z',
+				taken: 1,
+				couldnt: 0,
+				recipeBroke: 0,
+				images: 1,
+				missedImages: [],
+				blocked: [],
+				unmatched: [],
+				invalid: [],
+				loginExpired: false,
+				cancelled: false,
+				changed: 1,
+				newScreens: 0,
+				explain: 'done' as const,
+			};
+
+			renderWithApp(<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />, {
+				bridge: fakeBridge({ getCaptures: vi.fn(async () => ({ version: 1 as const, screens: {}, lastRun })) }),
+			});
+
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled());
+			expect(explain()).not.toBeChecked();
+		});
 	});
 
 	describe('Claude may submit forms', () => {

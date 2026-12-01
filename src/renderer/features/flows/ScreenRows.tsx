@@ -1,10 +1,13 @@
 import { Button } from '../../ui/Button.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
-import type { CaptureRecord, ScreenKind } from '../../../shared/types.ts';
+import { screenChange } from '../../../shared/changes.ts';
+import { screenStoreKey } from '../../../shared/screen-key.ts';
+import type { CaptureRecord, OutdatedReport, ScreenKind } from '../../../shared/types.ts';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
 import { captureStatus } from '../capture/captureStatus.ts';
+import { ScreenMarks } from '../capture/ScreenMarks.tsx';
 
 /** A screen being edited. `key` identifies the row while it moves; `id` is missing for a screen the designer added. */
 export interface ScreenRow {
@@ -39,7 +42,9 @@ export function ScreenRows({
 	takeDisabled,
 	flowId,
 	record,
+	outdated,
 	onView,
+	onOpenChange,
 }: {
 	rows: ScreenRow[];
 	/** Keys of the rows to show. */
@@ -61,8 +66,12 @@ export function ScreenRows({
 	flowId: string | undefined;
 	/** What the project's runs have taken so far. */
 	record: CaptureRecord | undefined;
+	/** Which screenshots no longer match the code. */
+	outdated: OutdatedReport | undefined;
 	/** Open the viewer of the saved screen with this id. */
 	onView: (screenId: string) => void;
+	/** Open what changed on the saved screen with this id. */
+	onOpenChange: (screenId: string) => void;
 }) {
 	const numbers = rows.reduce<number[]>(
 		(all, row, index) => [...all, (all[index - 1] ?? 0) + (row.deleted ? 0 : 1)],
@@ -98,8 +107,11 @@ export function ScreenRows({
 					);
 				}
 
-				const status =
-					flowId !== undefined && row.id !== undefined ? captureStatus(record, { flowId, screenId: row.id }) : null;
+				const saved =
+					flowId !== undefined && row.id !== undefined
+						? { flowId, screenId: row.id, storeKey: screenStoreKey(flowId, row.id) }
+						: null;
+				const status = saved ? captureStatus(record, saved) : null;
 
 				return (
 					<li
@@ -153,6 +165,13 @@ export function ScreenRows({
 												<span title={status.detail} className="min-w-0 truncate text-xs text-muted">
 													{status.detail}
 												</span>
+											)}
+											{saved && (
+												<ScreenMarks
+													change={screenChange(record?.screens[saved.storeKey]?.captures ?? {})}
+													outdated={outdated?.screens[saved.storeKey]}
+													onOpenChange={() => onOpenChange(saved.screenId)}
+												/>
 											)}
 										</>
 									)}
