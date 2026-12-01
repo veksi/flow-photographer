@@ -9,6 +9,7 @@ import {
 	imageKind,
 	isVariants,
 	itemId,
+	linkText,
 	projectId,
 	projectInput,
 	variantName,
@@ -173,6 +174,19 @@ test('itemId passes text of 1 to 120 characters and refuses anything else', () =
 
 	for (const bad of ['', 'x'.repeat(121), 1, null, undefined, {}, ['a']]) {
 		assert.throws(() => itemId(bad), /Not an id/, JSON.stringify(bad));
+	}
+});
+
+test('linkText passes text of 1 to 2,000 characters and refuses anything else', () => {
+	const longest = `https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Shop?node-id=1-2&x=${'a'.repeat(2000)}`.slice(
+		0,
+		2000
+	);
+
+	assert.equal(linkText(longest), longest);
+
+	for (const bad of ['', 'x'.repeat(2001), 5, null, ['https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Shop']]) {
+		assert.throws(() => linkText(bad), /^Error: Not a link\.$/, JSON.stringify(bad));
 	}
 });
 

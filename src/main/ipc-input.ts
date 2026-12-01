@@ -17,6 +17,7 @@ import type {
 	Variants,
 } from '../shared/types.ts';
 import { variantList } from '../shared/variants.ts';
+import { maxLinkLength } from './design-link.ts';
 import { uuidPattern } from './projects.ts';
 
 /**
@@ -201,6 +202,13 @@ export function variantsChoice(value: unknown): Variants {
 /** The name of a variant, which becomes a file name. */
 export function variantName(value: unknown): string {
 	if (typeof value !== 'string' || !variantNamePattern.test(value)) throw new Error('Not a variant.');
+
+	return value;
+}
+
+/** A pasted design link: text of sane length. `parseDesignLink` checks what it says. */
+export function linkText(value: unknown): string {
+	if (typeof value !== 'string' || value.length < 1 || value.length > maxLinkLength) throw new Error('Not a link.');
 
 	return value;
 }

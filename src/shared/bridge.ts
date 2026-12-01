@@ -5,10 +5,14 @@ import type {
 	CaptureRecord,
 	CaptureScope,
 	ConflictChoice,
+	DesignLink,
+	DesignReviewEvent,
+	DesignReviewView,
 	FlowEdit,
 	FlowList,
 	ImageKind,
 	InstallResult,
+	LinkDesignResult,
 	LoginEvent,
 	OutdatedReport,
 	Project,
@@ -57,6 +61,13 @@ export const channels = {
 	getRecipes: 'recipes:get',
 	clearRecipe: 'recipes:clear',
 	setAllowFormSubmit: 'projects:allow-form-submit',
+	getDesignLinks: 'design:links',
+	linkDesign: 'design:link',
+	unlinkDesign: 'design:unlink',
+	getDesignReview: 'design:review',
+	startDesignReview: 'design:start',
+	cancelDesignReview: 'design:cancel',
+	onDesignReviewState: 'design:state',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -102,4 +113,16 @@ export interface FlowBridge {
 	getRecipes: (projectId: string) => Promise<RecipeBook>;
 	clearRecipe: (projectId: string, flowId: string, screenId: string) => Promise<RecipeBook>;
 	setAllowFormSubmit: (projectId: string, allowed: boolean) => Promise<Project>;
+	/** The project's design links, by screen key. */
+	getDesignLinks: (projectId: string) => Promise<Record<string, DesignLink>>;
+	/** Links a screen to the Figma frame a pasted link points to; `{ ok: false, error }` says why not. */
+	linkDesign: (projectId: string, flowId: string, screenId: string, url: string) => Promise<LinkDesignResult>;
+	/** Removes the screen's link and its last comparison. */
+	unlinkDesign: (projectId: string, flowId: string, screenId: string) => Promise<void>;
+	/** The screen's link, last comparison and picture. Never runs Claude. */
+	getDesignReview: (projectId: string, flowId: string, screenId: string) => Promise<DesignReviewView>;
+	/** Asks Claude to compare the screen with its frame; progress comes through `onDesignReviewState`. */
+	startDesignReview: (projectId: string, flowId: string, screenId: string) => Promise<void>;
+	cancelDesignReview: () => Promise<void>;
+	onDesignReviewState: (callback: (event: DesignReviewEvent) => void) => () => void;
 }

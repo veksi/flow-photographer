@@ -1,7 +1,15 @@
 import { vi } from 'vitest';
 import { defaultCaptureSettings } from '../../shared/capture-defaults.ts';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { CaptureEvent, FlowList, LoginEvent, Project, ScanEvent } from '../../shared/types.ts';
+import type {
+	CaptureEvent,
+	DesignLink,
+	DesignReviewEvent,
+	FlowList,
+	LoginEvent,
+	Project,
+	ScanEvent,
+} from '../../shared/types.ts';
 
 /** A project for tests. Values are made up. */
 export function projectFixture(overrides: Partial<Project> = {}): Project {
@@ -21,6 +29,13 @@ export function projectFixture(overrides: Partial<Project> = {}): Project {
 	};
 }
 
+/** A design link for tests. The file key is made up. */
+export const designLinkFixture: DesignLink = {
+	fileKey: 'AbCdEfGhIjKlMnOpQrStUv',
+	nodeId: '1:2',
+	url: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Shop?node-id=1-2',
+};
+
 export const emptyFlows: FlowList = {
 	scannedAt: null,
 	dismissed: [],
@@ -34,13 +49,18 @@ export type FakeBridge = FlowBridge & {
 	emitLogin: (event: LoginEvent) => void;
 	emitScan: (event: ScanEvent) => void;
 	emitCapture: (event: CaptureEvent) => void;
+	emitDesignReview: (event: DesignReviewEvent) => void;
 };
 
-/** A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin`, `emitScan` and `emitCapture` push events to the subscribers. */
+/**
+ * A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin`, `emitScan`, `emitCapture`
+ * and `emitDesignReview` push events to the subscribers.
+ */
 export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 	const loginListeners = new Set<(event: LoginEvent) => void>();
 	const scanListeners = new Set<(event: ScanEvent) => void>();
 	const captureListeners = new Set<(event: CaptureEvent) => void>();
+	const designReviewListeners = new Set<(event: DesignReviewEvent) => void>();
 	const bridge: FlowBridge = {
 		appInfo: vi.fn(async () => ({
 			version: '0.1.0',
@@ -95,6 +115,17 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		getRecipes: vi.fn(async () => ({ version: 1 as const, screens: {} })),
 		clearRecipe: vi.fn(async () => ({ version: 1 as const, screens: {} })),
 		setAllowFormSubmit: vi.fn(async () => projectFixture()),
+		getDesignLinks: vi.fn(async () => ({})),
+		linkDesign: vi.fn(async () => ({ ok: true as const, link: designLinkFixture })),
+		unlinkDesign: vi.fn(async () => {}),
+		getDesignReview: vi.fn(async () => ({ link: null, review: null, stale: false, variant: null, image: null })),
+		startDesignReview: vi.fn(async () => {}),
+		cancelDesignReview: vi.fn(async () => {}),
+		onDesignReviewState: vi.fn((callback: (event: DesignReviewEvent) => void) => {
+			designReviewListeners.add(callback);
+
+			return () => void designReviewListeners.delete(callback);
+		}),
 		...overrides,
 	};
 
@@ -103,5 +134,6 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		emitLogin: (event) => loginListeners.forEach((listener) => listener(event)),
 		emitScan: (event) => scanListeners.forEach((listener) => listener(event)),
 		emitCapture: (event) => captureListeners.forEach((listener) => listener(event)),
+		emitDesignReview: (event) => designReviewListeners.forEach((listener) => listener(event)),
 	};
 }

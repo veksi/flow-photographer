@@ -47,6 +47,16 @@ const bridge: FlowBridge = {
 	getRecipes: (projectId) => ipcRenderer.invoke(channels.getRecipes, projectId),
 	clearRecipe: (projectId, flowId, screenId) => ipcRenderer.invoke(channels.clearRecipe, projectId, flowId, screenId),
 	setAllowFormSubmit: (projectId, allowed) => ipcRenderer.invoke(channels.setAllowFormSubmit, projectId, allowed),
+	getDesignLinks: (projectId) => ipcRenderer.invoke(channels.getDesignLinks, projectId),
+	linkDesign: (projectId, flowId, screenId, url) =>
+		ipcRenderer.invoke(channels.linkDesign, projectId, flowId, screenId, url),
+	unlinkDesign: (projectId, flowId, screenId) => ipcRenderer.invoke(channels.unlinkDesign, projectId, flowId, screenId),
+	getDesignReview: (projectId, flowId, screenId) =>
+		ipcRenderer.invoke(channels.getDesignReview, projectId, flowId, screenId),
+	startDesignReview: (projectId, flowId, screenId) =>
+		ipcRenderer.invoke(channels.startDesignReview, projectId, flowId, screenId),
+	cancelDesignReview: () => ipcRenderer.invoke(channels.cancelDesignReview),
+	onDesignReviewState: (callback) => subscribe(channels.onDesignReviewState, callback),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

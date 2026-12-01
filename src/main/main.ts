@@ -2,10 +2,14 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
+import type { LinkDesignResult } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
 import { createCaptureManager } from './capture.ts';
 import { createCaptureStore } from './captures.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
+import { parseDesignLink } from './design-link.ts';
+import { createDesignReviewManager, isLiveScreen } from './design-review.ts';
+import { createDesignStore } from './design-store.ts';
 import { devUrl } from './dev-url.ts';
 import { createFigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
@@ -17,6 +21,7 @@ import {
 	flowEdits,
 	imageKind,
 	itemId,
+	linkText,
 	projectId,
 	projectInput,
 	variantName,
@@ -125,6 +130,16 @@ function registerProjectHandlers() {
 	const recipes = createRecipeStore({ dataDir });
 	const captures = createCaptureStore({ dataDir });
 	const figma = createFigmaTools({ dataDir });
+	const design = createDesignStore({ dataDir });
+	const reviews = createDesignReviewManager({
+		projects: store,
+		flows,
+		captures,
+		design,
+		figma,
+		emit: (event) => sendToWindows(channels.onDesignReviewState, event),
+		dataDir,
+	});
 	const scan = createScanManager({
 		projects: store,
 		flows,
@@ -158,6 +173,7 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.deleteProject, async (_event, id) => {
 		if (login.activeProjectId() === projectId(id)) await login.cancel();
 		if (scan.runningProjectId() === projectId(id)) scan.cancel();
+		reviews.cancelProject(projectId(id));
 		if (capture.runningProjectId() === projectId(id)) {
 			capture.cancel();
 			// The run keeps what it has taken until it ends; its files must not come back after the delete.
@@ -167,6 +183,7 @@ function registerProjectHandlers() {
 		await flows.remove(projectId(id));
 		await recipes.remove(projectId(id));
 		await captures.remove(projectId(id));
+		await design.remove(projectId(id));
 	});
 	ipcMain.handle(channels.pickFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
@@ -232,6 +249,38 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.setAllowFormSubmit, (_event, id, allowed) =>
 		store.setAllowFormSubmit(projectId(id), flag(allowed))
 	);
+	ipcMain.handle(channels.getDesignLinks, async (_event, id) => (await design.get(projectId(id))).links);
+	ipcMain.handle(channels.linkDesign, async (_event, id, flowId, screenId, url): Promise<LinkDesignResult> => {
+		const checkedId = projectId(id);
+		const ref = { flowId: itemId(flowId), screenId: itemId(screenId) };
+		const text = linkText(url);
+
+		if (!(await store.get(checkedId))) return { ok: false, error: 'This project no longer exists.' };
+		if (!isLiveScreen(await flows.get(checkedId), ref)) {
+			return { ok: false, error: 'This screen is no longer in the flow.' };
+		}
+
+		const parsed = parseDesignLink(text);
+
+		if (parsed.ok) await design.link(checkedId, ref, parsed.link);
+
+		return parsed;
+	});
+	ipcMain.handle(channels.unlinkDesign, async (_event, id, flowId, screenId) => {
+		await design.unlink(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) });
+	});
+	ipcMain.handle(channels.getDesignReview, async (_event, id, flowId, screenId) => {
+		const view = await reviews.view(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) });
+
+		return { ...view, image: view.image ? new Uint8Array(view.image) : null };
+	});
+	// Not awaited: the comparison reports its progress through design:state events.
+	ipcMain.handle(
+		channels.startDesignReview,
+		(_event, id, flowId, screenId) =>
+			void reviews.start(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) })
+	);
+	ipcMain.handle(channels.cancelDesignReview, () => reviews.cancel());
 	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 
