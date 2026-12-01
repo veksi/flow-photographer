@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type { MaskReport, ScreenAttempt, ScreenRef, TriedStep } from '../shared/types.ts';
 import { captureFile, createCaptureStore, pngSize, safeSegment } from './captures.ts';
+import { testPng } from './testing/png.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const ref: ScreenRef = { flowId: 'offers', screenId: 'summary' };
@@ -423,4 +424,205 @@ test('an attempt with blocked writes and a refused step survives a new store', a
 		tried,
 		blockedWrites: true,
 	});
+});
+
+const wide = testPng(100, 100);
+const withBlock = testPng(100, 100, { block: { x: 10, y: 10, size: 10 } });
+const diffFolder = (dataDir: string) => path.join(dataDir, 'captures', projectId, 'diff');
+const exists = (file: string) =>
+	stat(file).then(
+		() => true,
+		() => false
+	);
+
+test('the first capture is New', async () => {
+	const { store, meta } = await setup();
+	const entry = await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	assert.deepEqual(entry.compare, { result: 'new', changedShare: null, sizeChanged: false, explanation: null });
+	assert.equal(entry.diff, null);
+});
+
+test('the same bytes again are Same', async () => {
+	const { store, meta } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const entry = await store.saveImage(projectId, ref, 'default', wide, meta('default', '2026-12-01T10:00:00.000Z'));
+
+	assert.deepEqual(entry.compare, { result: 'same', changedShare: 0, sizeChanged: false, explanation: null });
+	assert.equal(entry.diff, null);
+});
+
+test('a changed capture is Changed with its share and a diff image', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const entry = await store.saveImage(
+		projectId,
+		ref,
+		'default',
+		withBlock,
+		meta('default', '2026-12-01T10:00:00.000Z')
+	);
+
+	assert.equal(entry.compare?.result, 'changed');
+	assert.ok(Math.abs((entry.compare?.changedShare ?? 0) - 0.01) < 0.0005);
+	assert.equal(entry.compare?.sizeChanged, false);
+	assert.equal(entry.compare?.explanation, null);
+	assert.ok(entry.diff?.startsWith(`${diffFolder(dataDir)}${path.sep}`), String(entry.diff));
+
+	const diff = await store.image(projectId, ref, 'default', 'diff', folder);
+
+	assert.ok(diff);
+	assert.equal(pngSize(diff).width, 100);
+	assert.deepEqual((await store.get(projectId)).screens[key]?.captures['default'], entry);
+});
+
+test('a size change is Changed with no diff', async () => {
+	const { store, meta, folder } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const entry = await store.saveImage(projectId, ref, 'default', testPng(100, 120), meta('default'));
+
+	assert.deepEqual(entry.compare, { result: 'changed', changedShare: null, sizeChanged: true, explanation: null });
+	assert.equal(entry.diff, null);
+	assert.equal(await store.image(projectId, ref, 'default', 'diff', folder), null);
+});
+
+test('a damaged or missing previous image counts as Changed and nothing throws', async () => {
+	const { store, meta } = await setup();
+	const info = meta('default');
+
+	await store.saveImage(projectId, ref, 'default', wide, info);
+	await writeFile(info.file, 'not a png');
+
+	const damaged = await store.saveImage(projectId, ref, 'default', wide, info);
+
+	assert.deepEqual(damaged.compare, { result: 'changed', changedShare: null, sizeChanged: false, explanation: null });
+	assert.equal(damaged.diff, null);
+
+	await rm(info.file);
+
+	const missing = await store.saveImage(projectId, ref, 'default', wide, info);
+
+	assert.deepEqual(missing.compare, { result: 'changed', changedShare: null, sizeChanged: false, explanation: null });
+	assert.equal(missing.diff, null);
+});
+
+test('a later Same removes the old diff', async () => {
+	const { store, meta, folder } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const changed = await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+
+	assert.ok(changed.diff && (await exists(changed.diff)));
+
+	const same = await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+
+	assert.equal(same.compare?.result, 'same');
+	assert.equal(same.diff, null);
+	assert.equal(await exists(changed.diff), false);
+	assert.equal(await store.image(projectId, ref, 'default', 'diff', folder), null);
+});
+
+test('a diff path the record does not own is never read', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+	await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+
+	stored.screens[key].captures.default.diff = '/etc/hosts';
+	await writeFile(recordFile(dataDir), JSON.stringify(stored));
+
+	assert.equal(await store.image(projectId, ref, 'default', 'diff', folder), null);
+});
+
+test('captures saved before comparisons read with compare and diff null', async () => {
+	const { store, meta, dataDir } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+
+	delete stored.screens[key].captures.default.compare;
+	delete stored.screens[key].captures.default.diff;
+	await writeFile(recordFile(dataDir), JSON.stringify(stored));
+
+	const entry = (await store.get(projectId)).screens[key]?.captures['default'];
+
+	assert.equal(entry?.compare, null);
+	assert.equal(entry?.diff, null);
+});
+
+test('a compare of the wrong shape reads as null', async () => {
+	const { store, meta, dataDir } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const stored = JSON.parse(await readFile(recordFile(dataDir), 'utf8'));
+
+	stored.screens[key].captures.default.compare = { result: 'exploded', changedShare: 'x' };
+	stored.screens[key].captures.default.diff = 5;
+	await writeFile(recordFile(dataDir), JSON.stringify(stored));
+
+	const entry = (await store.get(projectId)).screens[key]?.captures['default'];
+
+	assert.equal(entry?.compare, null);
+	assert.equal(entry?.diff, null);
+});
+
+test('previous carries no compare or diff of its own', async () => {
+	const { store, meta } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+	await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+
+	const third = await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	assert.ok(third.previous);
+	assert.ok(!('compare' in third.previous));
+	assert.ok(!('diff' in third.previous));
+});
+
+test('setExplanations sets the line only on changed captures, and a new capture clears it', async () => {
+	const { store, meta } = await setup();
+	const other: ScreenRef = { flowId: 'offers', screenId: 'list' };
+	const otherMeta = { ...meta('default'), file: captureFile(meta('default').folder, 'offers', 2, 'list', 'default') };
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+	await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+	await store.saveImage(projectId, other, 'default', wide, otherMeta);
+	await store.saveImage(projectId, other, 'default', wide, otherMeta);
+	await store.setExplanations(projectId, [
+		{ ref, variant: 'default', explanation: 'A button moved.' },
+		{ ref: other, variant: 'default', explanation: 'Should not be kept.' },
+		{ ref, variant: '390', explanation: 'No such variant.' },
+	]);
+
+	const after = await store.get(projectId);
+
+	assert.equal(after.screens[key]?.captures['default']?.compare?.explanation, 'A button moved.');
+	assert.equal(after.screens[screenStoreKey('offers', 'list')]?.captures['default']?.compare?.explanation, null);
+
+	const again = await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	assert.equal(again.compare?.explanation, null);
+});
+
+test('remove deletes the diff images too', async () => {
+	const { store, meta, dataDir } = await setup();
+
+	await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	const changed = await store.saveImage(projectId, ref, 'default', withBlock, meta('default'));
+
+	assert.ok(changed.diff && (await exists(changed.diff)));
+	await store.remove(projectId);
+	assert.equal(await exists(diffFolder(dataDir)), false);
 });

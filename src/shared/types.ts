@@ -280,9 +280,26 @@ export interface CaptureInfo {
 	masked: MaskReport;
 }
 
+export const compareResults = ['new', 'same', 'changed'] as const;
+export type CompareResult = (typeof compareResults)[number];
+
+/** How a capture compares with the one it replaced. */
+export interface CaptureCompare {
+	result: CompareResult;
+	/** 0 for the same bytes; null for new, a size change or an unreadable previous image. */
+	changedShare: number | null;
+	sizeChanged: boolean;
+	/** Only after Explain changes. */
+	explanation: string | null;
+}
+
 /** The current screenshot of a variant, and the one it replaced. */
 export interface CaptureEntry extends CaptureInfo {
 	previous: CaptureInfo | null;
+	/** Null only for captures saved before comparisons. */
+	compare: CaptureCompare | null;
+	/** Absolute path of the diff image; null unless the capture is Changed with a pixel diff. */
+	diff: string | null;
 }
 
 export const screenOutcomes = ['taken', 'couldnt', 'recipe-fixed', 'recipe-broke'] as const;
@@ -338,7 +355,7 @@ export interface CaptureRecord {
 	lastRun: RunSummary | null;
 }
 
-export const imageKinds = ['current', 'previous'] as const;
+export const imageKinds = ['current', 'previous', 'diff'] as const;
 export type ImageKind = (typeof imageKinds)[number];
 
 export interface Project extends CaptureSettings {

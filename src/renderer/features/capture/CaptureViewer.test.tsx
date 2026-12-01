@@ -68,6 +68,8 @@ const entry = (overrides: Partial<CaptureEntry> = {}): CaptureEntry => ({
 	height: 2100,
 	masked: { counts: { email: 2, iban: 0, phone: 0, card: 0, secret: 0 }, selectors: {}, invalid: [], areas },
 	previous: null,
+	compare: null,
+	diff: null,
 	...overrides,
 });
 const attempt = (overrides: Partial<ScreenAttempt> = {}): ScreenAttempt => ({

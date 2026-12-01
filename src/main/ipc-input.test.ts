@@ -247,11 +247,12 @@ test('variantName passes a variant name and refuses anything that could leave a 
 	}
 });
 
-test('imageKind passes current and previous', () => {
+test('imageKind passes current, previous and diff', () => {
 	assert.equal(imageKind('current'), 'current');
 	assert.equal(imageKind('previous'), 'previous');
+	assert.equal(imageKind('diff'), 'diff');
 
-	for (const bad of ['diff', '', 'Current', 1, null, undefined]) {
+	for (const bad of ['before', '', 'Current', 1, null, undefined]) {
 		assert.throws(() => imageKind(bad), /Not an image/, JSON.stringify(bad));
 	}
 });

@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { screenStoreKey } from '../shared/screen-key.ts';
-import { screenOutcomes } from '../shared/types.ts';
+import { compareResults, screenOutcomes } from '../shared/types.ts';
 import type {
+	CaptureCompare,
 	CaptureEntry,
 	CaptureInfo,
 	CaptureRecord,
@@ -15,6 +16,7 @@ import type {
 	ScreenRef,
 	TriedStep,
 } from '../shared/types.ts';
+import { compareImages } from './compare-images.ts';
 import { uuidPattern } from './projects.ts';
 import { createQueue, readStored, writeAtomic } from './storage.ts';
 
@@ -24,8 +26,9 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
  *
  * The screenshots themselves go to the project's screenshot folder, where the designer can see them.
  * The record is `<userData>/captures/<project id>.json`; the previous screenshot of each variant is
- * kept in `<userData>/captures/<project id>/previous/`. The record is read back after a restart, so
- * a path in it is only ever followed when it is a `.png` inside the screenshot folder.
+ * kept in `<userData>/captures/<project id>/previous/`, and the image of what changed in `.../diff/`.
+ * The record is read back after a restart, so a path in it is only ever followed when it is a `.png`
+ * inside the screenshot folder, or the one place the store itself writes a previous or diff image.
  */
 
 export type CaptureStore = ReturnType<typeof createCaptureStore>;
@@ -138,10 +141,38 @@ function checkedInfo(value: unknown): CaptureInfo | null {
 	};
 }
 
+/** A stored comparison; null when it is not one, as for a capture saved before comparisons. */
+function checkedCompare(value: unknown): CaptureCompare | null {
+	if (
+		!isObject(value) ||
+		!compareResults.includes(value['result'] as never) ||
+		!(value['changedShare'] === null || isCount(value['changedShare'])) ||
+		typeof value['sizeChanged'] !== 'boolean' ||
+		!isTextOrNull(value['explanation'])
+	) {
+		return null;
+	}
+
+	return {
+		result: value['result'] as CaptureCompare['result'],
+		changedShare: value['changedShare'],
+		sizeChanged: value['sizeChanged'],
+		explanation: value['explanation'],
+	};
+}
+
 function checkedEntry(value: unknown): CaptureEntry | null {
 	const info = checkedInfo(value);
+	const stored = isObject(value) ? value : {};
 
-	return info && { ...info, previous: checkedInfo(isObject(value) ? value['previous'] : null) };
+	return (
+		info && {
+			...info,
+			previous: checkedInfo(stored['previous']),
+			compare: checkedCompare(stored['compare']),
+			diff: isText(stored['diff']) ? stored['diff'] : null,
+		}
+	);
 }
 
 function checkedAttempt(value: unknown): ScreenAttempt | null {
@@ -216,6 +247,17 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 		);
 	}
 
+	function diffFile(projectId: string, ref: ScreenRef, variant: string): string {
+		return path.join(
+			capturesDir,
+			projectId,
+			'diff',
+			safeSegment(ref.flowId),
+			safeSegment(ref.screenId),
+			`${checkVariant(variant)}.png`
+		);
+	}
+
 	const read = (projectId: string): Promise<CaptureRecord> => readStored(fileOf(projectId), checkedRecord, emptyRecord);
 
 	async function write(projectId: string, record: CaptureRecord): Promise<void> {
@@ -259,14 +301,34 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 				const key = screenStoreKey(ref.flowId, ref.screenId);
 				const screen = record.screens[key] ?? { captures: {}, last: null };
 				const old = Object.hasOwn(screen.captures, variant) ? screen.captures[variant] : undefined;
+				const diffTarget = diffFile(projectId, ref, variant);
+				const sha256 = createHash('sha256').update(png).digest('hex');
 				let previous = old?.previous ?? null;
+				let compare: CaptureCompare = { result: 'new', changedShare: null, sizeChanged: false, explanation: null };
+				let diff: Buffer | null = null;
 
 				if (old) {
 					const bytes = await readInside(meta.folder, old.file);
 
+					// A previous image that can't be read is never Same.
+					compare = { result: 'changed', changedShare: null, sizeChanged: false, explanation: null };
+					if (bytes && createHash('sha256').update(bytes).digest('hex') === sha256) {
+						compare = { result: 'same', changedShare: 0, sizeChanged: false, explanation: null };
+					} else if (bytes) {
+						const found = compareImages(bytes, png);
+
+						compare = {
+							result: found.result,
+							changedShare: found.changedShare,
+							sizeChanged: found.sizeChanged,
+							explanation: null,
+						};
+						diff = found.diff;
+					}
+
 					if (bytes) {
 						const target = previousFile(projectId, ref, variant);
-						const { previous: _older, ...info } = old;
+						const { previous: _older, compare: _compare, diff: _diff, ...info } = old;
 
 						await mkdir(path.dirname(target), { recursive: true });
 						await writeAtomic(target, bytes);
@@ -280,14 +342,23 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 					await rm(old.file, { force: true });
 				}
 
+				if (diff) {
+					await mkdir(path.dirname(diffTarget), { recursive: true });
+					await writeAtomic(diffTarget, diff);
+				} else {
+					await rm(diffTarget, { force: true });
+				}
+
 				const saved: CaptureEntry = {
 					file: meta.file,
 					takenAt: meta.takenAt,
 					commit: meta.commit,
-					sha256: createHash('sha256').update(png).digest('hex'),
+					sha256,
 					...size,
 					masked: meta.masked,
 					previous,
+					compare,
+					diff: diff ? diffTarget : null,
 				};
 				await write(projectId, {
 					...record,
@@ -306,8 +377,37 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 			exclusive(async () => write(projectId, { ...(await read(projectId)), lastRun: summary })),
 
 		/**
+		 * Puts a line of explanation on each named capture that is Changed; a capture saved again starts without
+		 * one. A line for a capture that is not there or not Changed is dropped.
+		 */
+		setExplanations: (
+			projectId: string,
+			lines: { ref: ScreenRef; variant: string; explanation: string }[]
+		): Promise<void> =>
+			exclusive(async () => {
+				const record = await read(projectId);
+				const screens = { ...record.screens };
+
+				for (const { ref, variant, explanation } of lines) {
+					const key = screenStoreKey(ref.flowId, ref.screenId);
+					const screen = screens[key];
+					const entry = screen && Object.hasOwn(screen.captures, variant) ? screen.captures[variant] : undefined;
+
+					if (screen && entry?.compare?.result === 'changed') {
+						screens[key] = {
+							...screen,
+							captures: { ...screen.captures, [variant]: { ...entry, compare: { ...entry.compare, explanation } } },
+						};
+					}
+				}
+
+				await write(projectId, { ...record, screens });
+			}),
+
+		/**
 		 * A screenshot's bytes, or null. The current one is read only when the record names a `.png` inside
-		 * `folder`, the project's screenshot folder, so an edited record can't show any other file.
+		 * `folder`, the project's screenshot folder, so an edited record can't show any other file. The diff
+		 * is read only from where this store writes it, never from the path in the record.
 		 */
 		image: (projectId: string, ref: ScreenRef, variant: string, which: ImageKind, folder: string) =>
 			exclusive(async (): Promise<Buffer | null> => {
@@ -320,10 +420,16 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 				if (!entry) return null;
 				if (which === 'current') return readInside(folder, entry.file);
 
+				if (which === 'diff') {
+					const file = diffFile(projectId, ref, variant);
+
+					return entry.diff !== null && path.resolve(entry.diff) === file ? readFile(file).catch(() => null) : null;
+				}
+
 				return entry.previous ? readFile(previousFile(projectId, ref, variant)).catch(() => null) : null;
 			}),
 
-		/** Deletes the record and the previous images. The screenshots stay in the screenshot folder. */
+		/** Deletes the record and the previous and diff images. The screenshots stay in the screenshot folder. */
 		remove: (projectId: string): Promise<void> =>
 			exclusive(async () => {
 				await rm(fileOf(projectId), { force: true });
