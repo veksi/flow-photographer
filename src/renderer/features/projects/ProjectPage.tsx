@@ -8,6 +8,7 @@ import { DuplicatesModal } from '../flows/DuplicatesModal.tsx';
 import { FlowsCard } from '../flows/FlowsCard.tsx';
 import { useDuplicatesReview } from '../flows/useDuplicatesReview.ts';
 import { LoginCard } from '../login/LoginCard.tsx';
+import { Button } from '../../ui/Button.tsx';
 import { ProjectHeader } from './ProjectHeader.tsx';
 
 /**
@@ -20,10 +21,15 @@ export function ProjectPage({
 	project,
 	onEdit,
 	onEditFlow,
+	notice = null,
+	onDismissNotice,
 }: {
 	project: Project;
 	onEdit: () => void;
 	onEditFlow: (flowId: string | null) => void;
+	/** Said once, e.g. after an import: what the designer still has to do. */
+	notice?: string | null;
+	onDismissNotice?: () => void;
 }) {
 	const { list, conflicts, open, review, close } = useDuplicatesReview(project);
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
@@ -40,6 +46,16 @@ export function ProjectPage({
 				outdatedCount={stale.length}
 				onRetakeOutdated={() => setTaking({ kind: 'screens', screens: stale })}
 			/>
+			{notice !== null && (
+				<div className="flex flex-wrap items-center gap-3">
+					<p role="status" className="m-0 text-[13px] text-text">
+						{notice}
+					</p>
+					<Button variant="ghost" size="small" onClick={onDismissNotice}>
+						Dismiss
+					</Button>
+				</div>
+			)}
 			{outdated?.notice && (
 				<p role="status" className="m-0 text-[13px] text-warn-fg">
 					{outdated.notice}

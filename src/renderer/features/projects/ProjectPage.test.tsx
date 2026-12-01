@@ -198,7 +198,7 @@ describe('Take screenshots', () => {
 		const header = within(screen.getByRole('banner'));
 		const names = header.getAllByRole('button').map((button) => button.textContent);
 
-		expect(names).toEqual(['Edit project', 'Take screenshots', 'Refresh']);
+		expect(names).toEqual(['Edit project', 'Share', 'Take screenshots', 'Refresh']);
 	});
 
 	test('opens the sheet for the whole project', async () => {
@@ -306,7 +306,7 @@ describe('Re-take outdated', () => {
 			.getAllByRole('button')
 			.map((button) => button.textContent);
 
-		expect(names).toEqual(['Edit project', 'Take screenshots', 'Re-take outdated (2)', 'Refresh']);
+		expect(names).toEqual(['Edit project', 'Share', 'Take screenshots', 'Re-take outdated (2)', 'Refresh']);
 	});
 
 	test('opens the sheet for exactly those screens, in every variant of the project', async () => {
@@ -415,5 +415,32 @@ describe('stackText', () => {
 		[{ appRepo: '/tmp/repo', stacks: ['next' as const, 'react' as const] }, 'Next, React'],
 	])('%j reads "%s"', (project, text) => {
 		expect(stackText(project)).toBe(text);
+	});
+});
+
+describe('the notice after an import', () => {
+	test('shows once and can be dismissed', async () => {
+		const onDismissNotice = vi.fn();
+		const { user } = renderWithApp(
+			<ProjectPage
+				project={projectFixture()}
+				onEdit={() => {}}
+				onEditFlow={() => {}}
+				notice="Add your app repo (Edit) to use Refresh, and log in to take screenshots."
+				onDismissNotice={onDismissNotice}
+			/>
+		);
+
+		expect(
+			screen.getByText('Add your app repo (Edit) to use Refresh, and log in to take screenshots.')
+		).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+		expect(onDismissNotice).toHaveBeenCalledOnce();
+	});
+
+	test('is not there without one', () => {
+		renderWithApp(<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />);
+
+		expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
 	});
 });

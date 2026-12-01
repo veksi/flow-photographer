@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentProps } from 'react';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'link' | 'danger';
 type Size = 'normal' | 'small';
@@ -25,7 +25,7 @@ const shapes: Record<Shape, string> = {
 	square: 'size-10 rounded-[10px] px-0',
 };
 
-type Props = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size; shape?: Shape };
+type Props = ComponentProps<'button'> & { variant?: Variant; size?: Size; shape?: Shape };
 
 export function Button({
 	variant = 'primary',

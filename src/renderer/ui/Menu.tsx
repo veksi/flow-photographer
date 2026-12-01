@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Button } from './Button.tsx';
 import { IconButton } from './IconButton.tsx';
 
 /**
@@ -7,8 +8,17 @@ import { IconButton } from './IconButton.tsx';
  *
  * @param label What the button is called for a screen reader.
  * @param items The actions. Choosing one closes the list and calls its `onSelect`.
+ * @param text When set, the button is a small secondary button with this text instead of the ⋯ icon.
  */
-export function Menu({ label, items }: { label: string; items: { label: string; onSelect: () => void }[] }) {
+export function Menu({
+	label,
+	items,
+	text,
+}: {
+	label: string;
+	items: { label: string; onSelect: () => void }[];
+	text?: string;
+}) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLSpanElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
@@ -65,16 +75,29 @@ export function Menu({ label, items }: { label: string; items: { label: string; 
 
 	return (
 		<span ref={root} onKeyDown={onKeyDown} className="relative inline-grid">
-			<IconButton
-				ref={button}
-				aria-label={label}
-				aria-haspopup="menu"
-				aria-expanded={open}
-				icon="more"
-				iconSize={16}
-				size="small"
-				onClick={() => setOpen((current) => !current)}
-			/>
+			{text === undefined ? (
+				<IconButton
+					ref={button}
+					aria-label={label}
+					aria-haspopup="menu"
+					aria-expanded={open}
+					icon="more"
+					iconSize={16}
+					size="small"
+					onClick={() => setOpen((current) => !current)}
+				/>
+			) : (
+				<Button
+					ref={button}
+					variant="secondary"
+					aria-label={label === text ? undefined : label}
+					aria-haspopup="menu"
+					aria-expanded={open}
+					onClick={() => setOpen((current) => !current)}
+				>
+					{text}
+				</Button>
+			)}
 			{open && (
 				<div
 					role="menu"

@@ -5,6 +5,7 @@ import { ScanButton } from '../flows/ScanButton.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { stackLabels, stackText } from './stackLabels.ts';
+import { ShareMenu } from '../share/ShareMenu.tsx';
 
 const notSet = (value: string | null) => value ?? 'Not set';
 
@@ -83,6 +84,7 @@ export function ProjectHeader({
 					<Button variant="secondary" onClick={onEdit}>
 						Edit project
 					</Button>
+					<ShareMenu project={project} />
 					<TakeButton project={project} onTake={onTake} />
 					{outdatedCount > 0 && <RetakeButton project={project} count={outdatedCount} onRetake={onRetakeOutdated} />}
 					<ScanButton project={project} />

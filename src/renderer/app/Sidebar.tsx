@@ -12,12 +12,15 @@ export function Sidebar({
 	view,
 	onOpenProject,
 	onAddProject,
+	onImport,
 	onOpenSetup,
 }: {
 	projects: Project[];
 	view: View;
 	onOpenProject: (id: string) => void;
 	onAddProject: () => void;
+	/** Open the import modal. */
+	onImport: () => void;
 	onOpenSetup: () => void;
 }) {
 	// The search only narrows the list: the page being shown, and its highlight, don't depend on it.
@@ -64,6 +67,13 @@ export function Sidebar({
 			>
 				<Icon name="plus" size={12} />
 				Add project
+			</button>
+			<button
+				type="button"
+				onClick={onImport}
+				className="flex h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-dash-line bg-transparent text-soft hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+			>
+				Import project
 			</button>
 			<SidebarFooter setupCurrent={view.kind === 'setup'} onOpenSetup={onOpenSetup} />
 		</aside>

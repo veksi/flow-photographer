@@ -15,7 +15,7 @@ const setupItems: SetupItem[] = [
 ];
 
 function renderSidebar(view: View = { kind: 'project', id: 'alpha' }, projects = [alpha, beta]) {
-	const handlers = { onOpenProject: vi.fn(), onAddProject: vi.fn(), onOpenSetup: vi.fn() };
+	const handlers = { onOpenProject: vi.fn(), onAddProject: vi.fn(), onImport: vi.fn(), onOpenSetup: vi.fn() };
 	const bridge = fakeBridge({ checkSetup: vi.fn(async () => setupItems) });
 
 	return { ...renderWithApp(<Sidebar projects={projects} view={view} {...handlers} />, { bridge }), ...handlers };
@@ -25,6 +25,15 @@ describe('Sidebar', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		delete document.documentElement.dataset.theme;
+	});
+
+	test('Import project opens the import, under Add project', async () => {
+		const { user, onImport } = renderSidebar();
+		const buttons = screen.getAllByRole('button').map((button) => button.textContent);
+
+		expect(buttons.indexOf('Import project')).toBe(buttons.indexOf('Add project') + 1);
+		await user.click(screen.getByRole('button', { name: 'Import project' }));
+		expect(onImport).toHaveBeenCalledOnce();
 	});
 
 	test('lists the projects with their app repo folder or "No app repo"', () => {

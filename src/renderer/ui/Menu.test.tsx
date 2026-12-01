@@ -75,4 +75,19 @@ describe('Menu', () => {
 		expect(second).toHaveBeenCalledOnce();
 		expect(first).not.toHaveBeenCalled();
 	});
+
+	it('can be a labelled button instead of the ⋯ icon', async () => {
+		const user = userEvent.setup();
+		const onSelect = vi.fn();
+
+		render(<Menu label="Share" text="Share" items={[{ label: 'Copy share code', onSelect }]} />);
+
+		const button = screen.getByRole('button', { name: 'Share' });
+
+		expect(button).toHaveTextContent('Share');
+		expect(button).toHaveAttribute('aria-haspopup', 'menu');
+		await user.click(button);
+		await user.click(screen.getByRole('menuitem', { name: 'Copy share code' }));
+		expect(onSelect).toHaveBeenCalledOnce();
+	});
 });
