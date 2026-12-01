@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { compareVariant, reviewIsStale } from '../shared/design.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
-import type { DesignReviewEvent, DesignReviewView, FlowList, ScreenRef } from '../shared/types.ts';
+import type {
+	DesignLink,
+	DesignReviewEvent,
+	DesignReviewView,
+	FlowList,
+	ScreenRef,
+	StoredDesignReview,
+} from '../shared/types.ts';
 import { variantList } from '../shared/variants.ts';
 import type { CaptureStore } from './captures.ts';
 import { pngSize } from './captures.ts';
@@ -45,6 +52,16 @@ export function isLiveScreen(list: FlowList, ref: ScreenRef): boolean {
 const own = <T>(record: Record<string, T> | undefined, key: string): T | undefined =>
 	record && Object.hasOwn(record, key) ? record[key] : undefined;
 
+/** The frame width a stored review learned, only while the screen is still linked to the frame it was made for. */
+function frameWidthFor(
+	review: StoredDesignReview | null | undefined,
+	link: DesignLink | null | undefined
+): number | null {
+	const same = review && link && review.fileKey === link.fileKey && review.nodeId === link.nodeId;
+
+	return same ? (review.result.frame?.width ?? null) : null;
+}
+
 export function createDesignReviewManager({
 	projects,
 	flows,
@@ -67,7 +84,7 @@ export function createDesignReviewManager({
 	runClaude?: RunClaude;
 	now?: () => string;
 }) {
-	let running: { projectId: string; controller: AbortController } | null = null;
+	let running: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
 
 	async function start(projectId: string, ref: ScreenRef): Promise<void> {
 		const send = (state: DesignReviewEvent['state'], message?: string) =>
@@ -79,7 +96,7 @@ export function createDesignReviewManager({
 		const { signal } = controller;
 		let folder: string | null = null;
 
-		running = { projectId, controller };
+		running = { projectId, ref, controller };
 
 		try {
 			const project = await projects.get(projectId);
@@ -94,7 +111,7 @@ export function createDesignReviewManager({
 
 			if (!link) return send('failed', 'Link a design frame first.');
 
-			const frameWidth = own(file.reviews, key)?.result.frame?.width ?? null;
+			const frameWidth = frameWidthFor(own(file.reviews, key), link);
 			const record = await captures.get(projectId);
 			const variant = compareVariant(variantList(project.variants), own(record.screens, key)?.captures, frameWidth);
 			const png = variant && (await captures.image(projectId, ref, variant.name, 'current', project.screenshotFolder));
@@ -115,8 +132,12 @@ export function createDesignReviewManager({
 			const sha256 = createHash('sha256').update(png).digest('hex');
 			const size = pngSize(png);
 			const prompt = reviewPrompt({ fileKey: link.fileKey, nodeId: link.nodeId, ...size });
+			let offered: string[] = [];
+
 			const compare = async (): Promise<{ result: RunResult; answer: ReviewAnswer }> => {
-				const args = reviewArgs({ prompt, folder: cwd, figmaTools: await figma.allowed(), dataDir });
+				offered = await figma.allowed();
+
+				const args = reviewArgs({ prompt, folder: cwd, figmaTools: offered, dataDir });
 				const result = await runClaude(args, { cwd, signal, timeoutMs });
 
 				return { result, answer: parseReviewResult(result.stdout, size) };
@@ -126,7 +147,7 @@ export function createDesignReviewManager({
 
 			if (signal.aborted) return send('cancelled');
 			// A denied Figma tool under a name not tried yet: learn it and try once more.
-			if (!answer.ok && (await figma.learn(prefixesFromDenials(result.stdout)))) {
+			if (!answer.ok && (await figma.learn(prefixesFromDenials(result.stdout), offered))) {
 				if (signal.aborted) return send('cancelled');
 				({ result, answer } = await compare());
 				if (signal.aborted) return send('cancelled');
@@ -173,7 +194,7 @@ export function createDesignReviewManager({
 		const review = own(file.reviews, key) ?? null;
 		const variants = variantList(project.variants);
 		const screenCaptures = own(record.screens, key)?.captures;
-		const variant = compareVariant(variants, screenCaptures, review?.result.frame?.width ?? null);
+		const variant = compareVariant(variants, screenCaptures, frameWidthFor(review, link));
 
 		if (review) {
 			// A variant the project no longer takes is never taken again, so its review must not look current.
@@ -204,6 +225,17 @@ export function createDesignReviewManager({
 
 		cancel() {
 			running?.controller.abort();
+		},
+
+		/** Stops the comparison when it is this screen's, as when the screen is unlinked. */
+		cancelScreen(projectId: string, ref: ScreenRef) {
+			if (
+				running?.projectId === projectId &&
+				running.ref.flowId === ref.flowId &&
+				running.ref.screenId === ref.screenId
+			) {
+				running.controller.abort();
+			}
 		},
 
 		/** Stops the comparison when it is one of this project's, as when the project is deleted. */

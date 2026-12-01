@@ -108,21 +108,39 @@ test('learned prefixes are kept and used', async () => {
 	const runList = async () => listOf(notesLine);
 	const figma = createFigmaTools({ dataDir, runList });
 
-	assert.equal(await figma.learn(['mcp__team_Figma__']), true);
+	const offered = toolsOf(fallbackPrefix);
+
+	assert.equal(await figma.learn(['mcp__team_Figma__'], offered), true);
 	assert.deepEqual(
 		await createFigmaTools({ dataDir, runList }).allowed(),
 		toolsOf(fallbackPrefix, 'mcp__team_Figma__')
 	);
-	assert.equal(await figma.learn(['mcp__team_Figma__']), false);
-	assert.equal(await figma.learn(['mcp__notes__', 'Bash', 'mcp__a b__']), false);
+	assert.equal(await figma.learn(['mcp__team_Figma__'], offered), false);
+	assert.equal(await figma.learn(['mcp__notes__', 'Bash', 'mcp__a b__'], offered), false);
 	assert.deepEqual(await figma.allowed(), toolsOf(fallbackPrefix, 'mcp__team_Figma__'));
+});
+
+test('a prefix the run already had is not new, so nothing is learned or retried', async () => {
+	const dataDir = await freshDir();
+	const figma = createFigmaTools({ dataDir, runList: async () => listOf(pluginLine) });
+	const offered = await figma.allowed();
+
+	assert.deepEqual(offered, toolsOf(fallbackPrefix, 'mcp__plugin_figma_figma__'));
+	// The fallback and a listed server were both offered: a denial naming them cannot be fixed by trying again.
+	assert.equal(await figma.learn([fallbackPrefix], offered), false);
+	assert.equal(await figma.learn(['mcp__plugin_figma_figma__'], offered), false);
+	assert.equal(await figma.learn([fallbackPrefix, 'mcp__team_Figma__'], offered), true);
+	assert.deepEqual(
+		await createFigmaTools({ dataDir, runList: async () => listOf() }).allowed(),
+		toolsOf(fallbackPrefix, 'mcp__team_Figma__')
+	);
 });
 
 test('learn and markWorked in the same moment both stay', async () => {
 	const dataDir = await freshDir();
 	const figma = createFigmaTools({ dataDir, runList: async () => listOf() });
 
-	await Promise.all([figma.learn(['mcp__team_Figma__']), figma.markWorked('2026-11-30T10:00:00.000Z')]);
+	await Promise.all([figma.learn(['mcp__team_Figma__'], []), figma.markWorked('2026-11-30T10:00:00.000Z')]);
 
 	const again = createFigmaTools({ dataDir, runList: async () => listOf() });
 

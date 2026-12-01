@@ -22,7 +22,7 @@ import { parseDesignLink } from './design-link.ts';
 import { frameMessage, screenshotName } from './design-review-claude.ts';
 import { createDesignReviewManager, runningMessage } from './design-review.ts';
 import { createDesignStore } from './design-store.ts';
-import { connectMessage, fallbackPrefix } from './figma-tools.ts';
+import { connectMessage, createFigmaTools, fallbackPrefix } from './figma-tools.ts';
 import type { FigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
@@ -123,6 +123,8 @@ async function setup(
 		answers?: Answer[];
 		/** What `figma.learn` answers. */
 		learn?: boolean;
+		/** Replaces the fake tools, as when the real learn rule is under test. */
+		figma?: FigmaTools;
 		link?: boolean;
 		capture?: Array<'1440' | '390'>;
 	} = {}
@@ -171,9 +173,14 @@ async function setup(
 	for (const variant of options.capture ?? ['1440']) await capture(variant, variant === '1440' ? png1440 : png390);
 	if (options.link ?? true) await design.link(projectId, ref, linkTo('1-2'));
 
-	const figmaCalls = { allowed: 0, learned: [] as string[][], worked: [] as string[] };
+	const figmaCalls = {
+		allowed: 0,
+		learned: [] as string[][],
+		offered: [] as string[][],
+		worked: [] as string[],
+	};
 	let learnedTeam = false;
-	const figma: FigmaTools = {
+	const figma: FigmaTools = options.figma ?? {
 		check: async () => ({ state: 'missing' }),
 		allowed: async () => {
 			figmaCalls.allowed += 1;
@@ -182,8 +189,9 @@ async function setup(
 
 			return prefixes.flatMap((prefix) => [`${prefix}get_metadata`, `${prefix}get_screenshot`]);
 		},
-		learn: async (prefixes) => {
+		learn: async (prefixes, offered) => {
 			figmaCalls.learned.push(prefixes);
+			figmaCalls.offered.push(offered);
 			learnedTeam = options.learn ?? false;
 
 			return learnedTeam;
@@ -392,6 +400,30 @@ test("the frame's width picks the capture next time", async (t) => {
 	assert.equal(view.stale, false);
 });
 
+test("the old frame's width does not pick the capture after a relink to another frame", async (t) => {
+	const s = await setup(t, {
+		capture: ['1440', '390'],
+		answers: [() => goodAnswer(375), () => goodAnswer(1440)],
+	});
+
+	await s.manager.start(s.projectId, ref);
+	assert.equal((await s.manager.view(s.projectId, ref)).variant, '390');
+
+	await s.design.link(s.projectId, ref, linkTo('3-4'));
+
+	const stale = await s.manager.view(s.projectId, ref);
+
+	assert.equal(stale.stale, true);
+	assert.equal(stale.variant, '1440', 'the default variant, as for a frame never compared');
+
+	await s.manager.start(s.projectId, ref);
+	assert.ok(s.calls[1]?.screenshot.equals(png1440));
+
+	// Linking back to the frame the review was made on picks its width again.
+	await s.design.link(s.projectId, ref, linkTo('1-2'));
+	assert.equal((await s.manager.view(s.projectId, ref)).variant, '1440');
+});
+
 test('a stored review is shown without a run, and goes stale', async (t) => {
 	const s = await setup(t, { answers: [() => goodAnswer()] });
 
@@ -508,6 +540,7 @@ test('new tool names from the denials are learned and tried once more', async (t
 		assert.equal(s.events.at(-1)?.state, 'done');
 		assert.equal(s.calls.length, 2);
 		assert.deepEqual(s.figmaCalls.learned, [['mcp__team_Figma__']]);
+		assert.deepEqual(s.figmaCalls.offered, [[`${fallbackPrefix}get_metadata`, `${fallbackPrefix}get_screenshot`]]);
 		assert.equal(s.figmaCalls.allowed, 2);
 		assert.equal(s.calls[1]?.cwd, s.calls[0]?.cwd, 'the same temp folder');
 		assert.match(String(s.calls[1]?.args.join(' ')), /mcp__team_Figma__get_screenshot/);
@@ -526,6 +559,31 @@ test('new tool names from the denials are learned and tried once more', async (t
 	assert.deepEqual(twice.events.slice(1), [failedWith(twice.projectId, connectMessage)]);
 	assert.equal(twice.calls.length, 2, 'never a third run');
 	assert.equal(twice.figmaCalls.learned.length, 1);
+});
+
+test('a denial of a tool the run already had is not tried again', async (t) => {
+	const deniedFallback = {
+		permission_denials: [{ tool_name: `${fallbackPrefix}get_screenshot`, tool_input: {} }],
+	};
+	const root = await mkdtemp(path.join(tmpdir(), 'design-review-learn-'));
+
+	t.after(() => rm(root, { recursive: true, force: true }));
+
+	const figma = createFigmaTools({
+		dataDir: root,
+		runList: async () => ({ ok: true, code: 0, stderr: '', stdout: '' }),
+	});
+	const s = await setup(t, {
+		figma,
+		answers: [
+			() => answer({ problem: 'figma-unavailable', summary: '', differences: [] }, deniedFallback),
+			() => goodAnswer(),
+		],
+	});
+
+	await s.manager.start(s.projectId, ref);
+	assert.deepEqual(s.events.slice(1), [failedWith(s.projectId, connectMessage)]);
+	assert.equal(s.calls.length, 1, 'no second paid run with the same tools');
 });
 
 test('cancel stops the run and keeps nothing', async (t) => {
@@ -558,6 +616,31 @@ test('cancel stops the run and keeps nothing', async (t) => {
 	// Cancelled runs don't block the next one.
 	await s.manager.start(s.projectId, ref);
 	assert.equal(s.events.at(-1)?.state, 'done');
+});
+
+test("cancelling one screen stops only that screen's run", async (t) => {
+	let reached: () => void = () => undefined;
+	const waitOnSignal: Answer = (call) =>
+		new Promise((resolve) => {
+			reached();
+			call.signal.addEventListener('abort', () => resolve({ ok: false, code: null, stdout: '', stderr: '' }));
+		});
+	const s = await setup(t, { answers: [waitOnSignal, waitOnSignal] });
+	const atClaude = new Promise<void>((resolve) => {
+		reached = resolve;
+	});
+	const run = s.manager.start(s.projectId, ref);
+
+	await atClaude;
+	s.manager.cancelScreen(s.projectId, { flowId: 'offers', screenId: 'other' });
+	s.manager.cancelScreen('other', ref);
+	assert.equal(s.calls[0]?.signal.aborted, false, 'another screen or project leaves it running');
+	s.manager.cancelScreen(s.projectId, ref);
+	await run;
+	assert.equal(s.events.at(-1)?.state, 'cancelled');
+	assert.ok(await gone(String(s.calls[0]?.cwd)));
+	assert.deepEqual((await s.design.get(s.projectId)).reviews, {});
+	assert.deepEqual(s.figmaCalls.worked, []);
 });
 
 test('a screen unlinked during the run gets no review', async (t) => {

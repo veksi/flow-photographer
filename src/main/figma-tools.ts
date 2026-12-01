@@ -63,8 +63,11 @@ export interface FigmaTools {
 	check(): Promise<FigmaCheck>;
 	/** The tool names to allow: the read tools of every Figma server listed or learned, and of the fallback. */
 	allowed(): Promise<string[]>;
-	/** Keeps the Figma prefixes among `prefixes`; true when one was new. */
-	learn(prefixes: string[]): Promise<boolean>;
+	/**
+	 * Keeps the Figma prefixes among `prefixes`. True when one was new: neither learned before nor among the tool
+	 * names `offered` (what `allowed()` gave the run), so another run would have different tools.
+	 */
+	learn(prefixes: string[], offered: string[]): Promise<boolean>;
 	markWorked(at: string): Promise<void>;
 	workedAt(): Promise<string | null>;
 }
@@ -195,11 +198,11 @@ export function createFigmaTools(options: {
 
 			return [...prefixes].flatMap((prefix) => figmaReadTools.map((tool) => prefix + tool)).sort();
 		},
-		learn: (prefixes) =>
+		learn: (prefixes, offered) =>
 			queue(async () => {
 				const stored = await read();
 				const fresh = [...new Set(prefixes.filter(isFigmaPrefix))].filter(
-					(prefix) => !stored.prefixes.includes(prefix)
+					(prefix) => !stored.prefixes.includes(prefix) && !offered.some((name) => name.startsWith(prefix))
 				);
 
 				if (!fresh.length) return false;
