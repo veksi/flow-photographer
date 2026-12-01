@@ -578,3 +578,85 @@ export interface DesignReviewEvent {
 	state: 'running' | 'done' | 'failed' | 'cancelled';
 	message?: string;
 }
+
+/** The project settings that travel in a share. Never the session, the three folders or allowFormSubmit. */
+export interface SharedProject {
+	id: string;
+	name: string;
+	testAddress: string;
+	figmaPage: string | null;
+	stacks: Stack[] | null;
+	variants: Variants;
+	masking: Masking;
+	allowedWritePaths: string[];
+}
+export type SharedSettings = Pick<
+	SharedProject,
+	'name' | 'testAddress' | 'figmaPage' | 'variants' | 'masking' | 'allowedWritePaths'
+>;
+/** A flow list without the pending conflicts and the scan time. */
+export interface SharedFlowList {
+	flows: Flow[];
+	sharedFiles: string[];
+	dismissed: string[];
+	resolved: string[];
+}
+export interface ShareBundle {
+	format: 'flow-photographer';
+	version: 1;
+	exportedAt: string;
+	project: SharedProject;
+	flows: SharedFlowList;
+	/** Keyed by `screenStoreKey`. */
+	recipes: Record<string, ScreenRecipes>;
+	/** Keyed by `screenStoreKey`. */
+	designLinks: Record<string, DesignLink>;
+}
+export interface SharePreview {
+	projectId: string;
+	name: string;
+	host: string;
+	flows: number;
+	hiddenFlows: number;
+	/** Live screens of active flows. */
+	screens: number;
+	/** The rest. */
+	hiddenScreens: number;
+	/** Screens with a recipe. */
+	recipes: number;
+	designLinks: number;
+	/** The name of this Mac's project with the same id. */
+	existing: string | null;
+}
+export type ShareTextResult = { ok: true; text: string } | { ok: false; error: string };
+export type PreviewResult = { ok: true; preview: SharePreview } | { ok: false; error: string };
+export const importModes = ['new', 'copy'] as const;
+export type ImportMode = (typeof importModes)[number];
+export type ImportResult = { ok: true; project: Project } | { ok: false; error: string };
+export interface CopyShareResult {
+	length: number;
+	long: boolean;
+}
+export const shareGroups = ['project', 'flows', 'recipes'] as const;
+export type ShareGroup = (typeof shareGroups)[number];
+/** One side of a difference, as plain lines of text. */
+export interface ShareSide {
+	title: string;
+	lines: string[];
+}
+export interface ShareDifference {
+	id: string;
+	group: ShareGroup;
+	kind: 'changed' | 'new';
+	/** E.g. "Test address", "Flow", "Screen", "Recipe", "Design link". */
+	label: string;
+	/** The flow (and screen) it belongs to, e.g. "Create an offer › Summary". */
+	context: string | null;
+	/** Null for a new item. */
+	mine: ShareSide | null;
+	theirs: ShareSide;
+}
+export type DifferencesResult = { ok: true; differences: ShareDifference[] } | { ok: false; error: string };
+export const shareChoices = ['mine', 'theirs', 'add', 'skip'] as const;
+export type ShareChoice = (typeof shareChoices)[number];
+export type ApplyShareResult = { ok: true; project: Project; loggedOut: boolean } | { ok: false; error: string };
