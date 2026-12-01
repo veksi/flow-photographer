@@ -28,6 +28,7 @@ import type {
 export const channels = {
 	appInfo: 'app:info',
 	checkSetup: 'setup:check',
+	checkFigma: 'setup:figma',
 	checkForUpdate: 'update:check',
 	applyUpdate: 'update:apply',
 	listProjects: 'projects:list',
@@ -62,6 +63,8 @@ export const channels = {
 export interface FlowBridge {
 	appInfo: () => Promise<AppInfo>;
 	checkSetup: () => Promise<SetupItem[]>;
+	/** The optional hint that Figma is connected to Claude. Apart from `checkSetup` because it can take many seconds. */
+	checkFigma: () => Promise<SetupItem>;
 	checkForUpdate: () => Promise<UpdateStatus>;
 	applyUpdate: () => Promise<ApplyUpdateResult>;
 	listProjects: () => Promise<ProjectList>;

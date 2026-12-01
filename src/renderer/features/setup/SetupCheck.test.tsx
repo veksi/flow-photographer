@@ -121,4 +121,63 @@ describe('SetupCheck', () => {
 		expect(await screen.findByText('No network.')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled();
 	});
+
+	test('an optional item is a hint, not a missing thing', async () => {
+		const figma: SetupItem = {
+			id: 'figma',
+			name: 'Figma connected to Claude',
+			ok: false,
+			optional: true,
+			detail: "Not in Claude Code's list",
+			fix: 'Connect Figma to Claude: claude.ai, Settings, Connectors',
+		};
+
+		renderWithApp(<SetupCheck />, {
+			bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]), checkFigma: vi.fn(async () => figma) }),
+		});
+
+		expect(await screen.findByText('This Mac has everything the app needs.')).toBeInTheDocument();
+		expect(screen.getByText('1/1')).toBeInTheDocument();
+
+		const row = (await screen.findByText('Figma connected to Claude')).closest('li') as HTMLElement;
+
+		expect(within(row).getByText('Connect Figma to Claude: claude.ai, Settings, Connectors')).toBeInTheDocument();
+		expect(within(row).getAllByText('Optional').length).toBeGreaterThan(0);
+		expect(within(row).queryByText('Missing')).not.toBeInTheDocument();
+		expect(row).not.toHaveClass('bg-bad-bg/30');
+	});
+
+	test('the setup lead does not wait for the Figma hint', async () => {
+		renderWithApp(<SetupCheck />, {
+			bridge: fakeBridge({
+				checkSetup: vi.fn(async () => [git]),
+				checkFigma: vi.fn(() => new Promise<SetupItem>(() => {})),
+			}),
+		});
+
+		expect(await screen.findByText('This Mac has everything the app needs.')).toBeInTheDocument();
+		expect(screen.getByText('Git')).toBeInTheDocument();
+		expect(screen.queryByText('Figma connected to Claude')).not.toBeInTheDocument();
+	});
+
+	test('a connected Figma shows as ready, after the required rows', async () => {
+		renderWithApp(<SetupCheck />, { bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }) });
+
+		const rows = await screen.findAllByRole('listitem');
+
+		await waitFor(() => expect(screen.getByText('claude.ai Figma')).toBeInTheDocument());
+		expect(within(screen.getAllByRole('listitem')[1]).getByText('Ready')).toBeInTheDocument();
+		expect(rows[0]).toHaveTextContent('Git');
+	});
+
+	test('Check again runs the Figma hint once more too', async () => {
+		const { bridge, user } = renderWithApp(<SetupCheck />, {
+			bridge: fakeBridge({ checkSetup: vi.fn(async () => [git]) }),
+		});
+
+		await screen.findByText('claude.ai Figma');
+		await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+		await waitFor(() => expect(bridge.checkFigma).toHaveBeenCalledTimes(2));
+	});
 });

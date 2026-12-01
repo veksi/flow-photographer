@@ -1,4 +1,4 @@
-import { useSetupCheck } from '../../lib/queries.ts';
+import { useFigmaCheck, useSetupCheck } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
@@ -12,6 +12,8 @@ import { SetupRing } from './SetupRing.tsx';
  */
 export function SetupCheck() {
 	const { data: items, isFetching, error, refetch } = useSetupCheck();
+	// The Figma row only hints: it never counts in the lead or the ring, and it fills in whenever it arrives.
+	const { data: figma, isFetching: figmaFetching, refetch: refetchFigma } = useFigmaCheck();
 	const missing = items?.filter((item) => !item.ok).length ?? 0;
 	let lead = 'Checking this Mac…';
 	let tone = '';
@@ -36,7 +38,11 @@ export function SetupCheck() {
 				<p className={`m-0 flex-1 text-base font-medium ${tone}`} aria-live="polite">
 					{lead}
 				</p>
-				<Button variant="secondary" disabled={isFetching} onClick={() => void refetch()}>
+				<Button
+					variant="secondary"
+					disabled={isFetching || figmaFetching}
+					onClick={() => void Promise.all([refetch(), refetchFigma()])}
+				>
 					Check again
 				</Button>
 			</Card>
@@ -45,6 +51,7 @@ export function SetupCheck() {
 					{items?.map((item) => (
 						<SetupItemRow key={item.id} item={item} onInstalled={refetch} />
 					))}
+					{figma && <SetupItemRow item={figma} onInstalled={refetch} />}
 				</ul>
 			</Card>
 			<p className="m-0 text-center text-[13px] text-muted">

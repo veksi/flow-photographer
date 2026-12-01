@@ -1,6 +1,8 @@
 import packageJson from '../../package.json' with { type: 'json' };
 import type { SetupItem } from '../shared/types.ts';
 import { isBrowserInstalled } from './browser.ts';
+import { connectMessage } from './figma-tools.ts';
+import type { FigmaTools } from './figma-tools.ts';
 import { run } from './run.ts';
 
 /** The oldest Node and pnpm the app runs with: the `engines` of package.json, without the `^`. */
@@ -122,4 +124,32 @@ async function checkBrowser(): Promise<SetupItem> {
  */
 export function checkSetup(): Promise<SetupItem[]> {
 	return Promise.all([checkGit(), checkVersioned('node'), checkVersioned('pnpm'), checkClaude(), checkBrowser()]);
+}
+
+/**
+ * The hint that Figma is connected to Claude. It is optional and never blocks anything: `claude mcp list` can't see
+ * every claude.ai connector, so "not listed" is a hint, not a fact, and a comparison that worked counts as connected.
+ * It runs apart from `checkSetup` because the list starts the designer's MCP servers and can take many seconds.
+ */
+export async function figmaItem(figma: FigmaTools): Promise<SetupItem> {
+	const name = 'Figma connected to Claude';
+	const [check, workedAt] = await Promise.all([figma.check(), figma.workedAt()]);
+
+	if (check.state === 'connected') return { id: 'figma', name, ok: true, optional: true, detail: check.server };
+	if (check.state === 'unknown') {
+		return { id: 'figma', name, ok: false, optional: true, detail: "Couldn't check", fix: connectMessage };
+	}
+	if (workedAt) return { id: 'figma', name, ok: true, optional: true, detail: 'Worked in the last comparison' };
+
+	return {
+		id: 'figma',
+		name,
+		ok: false,
+		optional: true,
+		detail:
+			check.state === 'not-connected'
+				? `${check.server} needs signing in`
+				: "Not in Claude Code's list (claude.ai connectors may not show there)",
+		fix: connectMessage,
+	};
 }

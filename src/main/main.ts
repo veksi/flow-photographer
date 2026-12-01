@@ -7,6 +7,7 @@ import { createCaptureManager } from './capture.ts';
 import { createCaptureStore } from './captures.ts';
 import { buildingPage, ensureBuilt } from './build-check.ts';
 import { devUrl } from './dev-url.ts';
+import { createFigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import {
 	captureScope,
@@ -27,7 +28,7 @@ import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
 import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
-import { checkSetup } from './setup-check.ts';
+import { checkSetup, figmaItem } from './setup-check.ts';
 import { loadShellPath } from './shell-path.ts';
 import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, createUpdater } from './updater.ts';
@@ -123,6 +124,7 @@ function registerProjectHandlers() {
 	const flows = createFlowStore({ dataDir });
 	const recipes = createRecipeStore({ dataDir });
 	const captures = createCaptureStore({ dataDir });
+	const figma = createFigmaTools({ dataDir });
 	const scan = createScanManager({
 		projects: store,
 		flows,
@@ -150,6 +152,7 @@ function registerProjectHandlers() {
 		commit: await updater.currentCommit(),
 		screenshotsDir: store.screenshotsDir,
 	}));
+	ipcMain.handle(channels.checkFigma, () => figmaItem(figma));
 	ipcMain.handle(channels.listProjects, () => store.list());
 	ipcMain.handle(channels.saveProject, (_event, input) => store.save(projectInput(input)));
 	ipcMain.handle(channels.deleteProject, async (_event, id) => {

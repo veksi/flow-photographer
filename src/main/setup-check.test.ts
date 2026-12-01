@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { atLeast, minimum, versionIn } from './setup-check.ts';
+import type { FigmaCheck, FigmaTools } from './figma-tools.ts';
+import { atLeast, figmaItem, minimum, versionIn } from './setup-check.ts';
 
 test('versionIn finds the first x.y.z in what a tool prints', () => {
 	assert.deepEqual(versionIn('v24.22.2'), [24, 22, 2]);
@@ -30,4 +31,60 @@ test('the minimum versions are the ones package.json asks for', async () => {
 	assert.match(minimum.pnpm, /^\d+\.\d+\.\d+$/);
 	assert.equal(engines.node, `^${minimum.node}`);
 	assert.equal(engines.pnpm, `^${minimum.pnpm}`);
+});
+
+const figmaTools = (check: FigmaCheck, workedAt: string | null = null): FigmaTools => ({
+	check: async () => check,
+	allowed: async () => [],
+	learn: async () => false,
+	markWorked: async () => {},
+	workedAt: async () => workedAt,
+});
+
+test('figmaItem is a hint that is never missing: it names the connected server', async () => {
+	assert.deepEqual(await figmaItem(figmaTools({ state: 'connected', server: 'claude.ai Figma' })), {
+		id: 'figma',
+		name: 'Figma connected to Claude',
+		ok: true,
+		optional: true,
+		detail: 'claude.ai Figma',
+	});
+});
+
+test('figmaItem does not call a Figma that the list cannot see not connected', async () => {
+	const item = await figmaItem(figmaTools({ state: 'missing' }));
+
+	assert.equal(item.ok, false);
+	assert.equal(item.optional, true);
+	assert.equal(item.fix, 'Connect Figma to Claude: claude.ai, Settings, Connectors');
+	assert.doesNotMatch(item.detail, /^Not connected/i);
+	assert.match(item.detail, /claude\.ai connectors may not show/);
+});
+
+test('figmaItem reads ok once a comparison worked, even when the list shows nothing', async () => {
+	for (const check of [
+		{ state: 'missing' },
+		{ state: 'not-connected', server: 'plugin:figma:figma' },
+	] as FigmaCheck[]) {
+		const item = await figmaItem(figmaTools(check, '2026-11-30T10:00:00.000Z'));
+
+		assert.equal(item.ok, true);
+		assert.equal(item.optional, true);
+		assert.equal(item.detail, 'Worked in the last comparison');
+	}
+});
+
+test('figmaItem says a listed server needs signing in', async () => {
+	const item = await figmaItem(figmaTools({ state: 'not-connected', server: 'plugin:figma:figma' }));
+
+	assert.equal(item.ok, false);
+	assert.equal(item.detail, 'plugin:figma:figma needs signing in');
+});
+
+test('figmaItem says when it could not check', async () => {
+	const item = await figmaItem(figmaTools({ state: 'unknown' }));
+
+	assert.equal(item.ok, false);
+	assert.equal(item.optional, true);
+	assert.equal(item.detail, "Couldn't check");
 });

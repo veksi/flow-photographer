@@ -11,6 +11,7 @@ const updateCheckMs = 30 * 60 * 1000;
 export const keys = {
 	appInfo: ['appInfo'],
 	setup: ['setup'],
+	setupFigma: ['setupFigma'],
 	update: ['update'],
 	projects: ['projects'],
 	session: (id: string) => ['session', id],
@@ -44,6 +45,13 @@ export function useSetupCheck() {
 
 	// Every time the setup page is opened the Mac is checked again, as it always was.
 	return useQuery({ queryKey: keys.setup, queryFn: () => bridge.checkSetup(), refetchOnMount: 'always' });
+}
+
+export function useFigmaCheck() {
+	const bridge = useBridge();
+
+	// Apart from the setup check: it can take many seconds and only ever hints.
+	return useQuery({ queryKey: keys.setupFigma, queryFn: () => bridge.checkFigma(), refetchOnMount: 'always' });
 }
 
 export function useUpdateStatus() {

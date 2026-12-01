@@ -48,6 +48,13 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 			screenshotsDir: '/Users/me/Pictures/Flow Photographer',
 		})),
 		checkSetup: vi.fn(async () => []),
+		checkFigma: vi.fn(async () => ({
+			id: 'figma',
+			name: 'Figma connected to Claude',
+			ok: true,
+			optional: true,
+			detail: 'claude.ai Figma',
+		})),
 		checkForUpdate: vi.fn(async () => ({ state: 'up-to-date' as const })),
 		applyUpdate: vi.fn(async () => ({ ok: true, updated: true })),
 		listProjects: vi.fn(async () => ({ projects: [], notice: null })),

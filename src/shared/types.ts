@@ -482,6 +482,8 @@ export interface SetupItem {
 	fix?: string;
 	/** A button the window offers to fix it. */
 	action?: 'install-browser';
+	/** A hint, never something missing: it is not counted in the setup's lead or ring. */
+	optional?: boolean;
 }
 
 export interface UpdateStatus {

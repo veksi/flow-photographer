@@ -26,19 +26,27 @@ export function SetupItemRow({ item, onInstalled }: { item: SetupItem; onInstall
 		setInstalling(false);
 	}
 
+	// An optional item that is not ok is a hint: neutral, never red, and never "Missing" to a screen reader.
+	const hint = item.optional === true && !item.ok;
+
 	return (
 		<li
-			className={`flex items-center gap-3.5 px-[18px] py-3.5 not-first:border-t not-first:border-row-line ${item.ok ? '' : 'bg-bad-bg/30'}`}
+			className={`flex items-center gap-3.5 px-[18px] py-3.5 not-first:border-t not-first:border-row-line ${item.ok || hint ? '' : 'bg-bad-bg/30'}`}
 		>
 			<span
-				className={`grid size-7 shrink-0 place-items-center rounded-full ${item.ok ? 'bg-ok-bg text-ok-fg' : 'bg-bad-bg text-bad-fg'}`}
+				className={`grid size-7 shrink-0 place-items-center rounded-full ${item.ok ? 'bg-ok-bg text-ok-fg' : hint ? 'bg-neutral-bg text-neutral-fg' : 'bg-bad-bg text-bad-fg'}`}
 			>
-				<Icon name={item.ok ? 'check' : 'close'} size={item.ok ? 14 : 12} />
-				<span className="sr-only">{item.ok ? 'Ready' : 'Missing'}</span>
+				{hint ? (
+					<span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+				) : (
+					<Icon name={item.ok ? 'check' : 'close'} size={item.ok ? 14 : 12} />
+				)}
+				<span className="sr-only">{item.ok ? 'Ready' : hint ? 'Optional' : 'Missing'}</span>
 			</span>
 			<span className="grid min-w-0 flex-1 gap-0.5">
 				<span className="font-medium">{item.name}</span>
 				<span className="text-[13px] text-muted">{item.detail}</span>
+				{hint && <span className="text-[13px] text-soft">Optional</span>}
 				{!item.ok && item.fix && <span className="text-[13px] text-soft">{item.fix}</span>}
 				{status && <span className="text-[13px] text-muted">{status}</span>}
 			</span>

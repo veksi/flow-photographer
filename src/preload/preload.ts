@@ -16,6 +16,7 @@ function subscribe<Event>(channel: string, callback: (event: Event) => void): ()
 const bridge: FlowBridge = {
 	appInfo: () => ipcRenderer.invoke(channels.appInfo),
 	checkSetup: () => ipcRenderer.invoke(channels.checkSetup),
+	checkFigma: () => ipcRenderer.invoke(channels.checkFigma),
 	checkForUpdate: () => ipcRenderer.invoke(channels.checkForUpdate),
 	applyUpdate: () => ipcRenderer.invoke(channels.applyUpdate),
 	listProjects: () => ipcRenderer.invoke(channels.listProjects),
