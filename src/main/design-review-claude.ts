@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind } from '../shared/types.ts';
 import { denyRules } from './claude.ts';
@@ -111,6 +112,7 @@ export function reviewArgs({
 	folder,
 	figmaTools,
 	dataDir,
+	home = homedir(),
 }: {
 	prompt: string;
 	/** The absolute temporary folder that holds the screenshot, and nothing else. */
@@ -119,6 +121,8 @@ export function reviewArgs({
 	figmaTools: string[];
 	/** The app's data folder, which Claude may not read. */
 	dataDir: string;
+	/** The designer's home folder; the default is this Mac's. */
+	home?: string;
 }): string[] {
 	const parts = folder.split('/').slice(1);
 
@@ -130,6 +134,8 @@ export function reviewArgs({
 	const prefixes = new Set(tools.map((tool) => figmaReadTool.exec(tool)![1]));
 	// `--setting-sources user` brings in the designer's own allow rules; a deny beats them.
 	const figmaDenies = [...prefixes].flatMap((prefix) => figmaWriteTools.map((tool) => prefix + tool));
+	// Nor may they let Claude read the home folder, unless the screenshot is in it: a deny would hide it too.
+	const homeDenies = folder === home || folder.startsWith(`${home}/`) ? [] : ['Read(~/**)'];
 
 	return [
 		'-p',
@@ -145,7 +151,7 @@ export function reviewArgs({
 		'--permission-mode',
 		'dontAsk',
 		'--settings',
-		JSON.stringify({ permissions: { deny: [...denyRules([dataDir]), ...figmaDenies] } }),
+		JSON.stringify({ permissions: { deny: [...denyRules([dataDir]), ...homeDenies, ...figmaDenies] } }),
 		// Only the designer's own settings, which hold the Figma connector; never a project's hooks.
 		'--setting-sources',
 		'user',

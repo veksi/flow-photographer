@@ -90,6 +90,21 @@ test('reviewArgs never allows a tool that is not a Figma read tool', () => {
 	);
 });
 
+test('reviewArgs denies the home folder when the screenshot is outside it, and only then', () => {
+	const outside = denyOf(argsFor({ home: '/Users/someone' }));
+
+	assert.ok(outside.includes('Read(~/**)'));
+
+	for (const inside of ['/Users/someone/tmp/flow-design-abc', '/Users/someone']) {
+		const deny = denyOf(argsFor({ folder: inside, home: '/Users/someone' }));
+
+		assert.ok(!deny.some((rule) => rule.includes('~')), inside);
+	}
+
+	// A folder whose name only starts like the home folder is outside it.
+	assert.ok(denyOf(argsFor({ folder: '/Users/someone-else/flow', home: '/Users/someone' })).includes('Read(~/**)'));
+});
+
 test('reviewArgs refuses a folder that would widen or break the read rule', () => {
 	for (const bad of [
 		'relative/folder',

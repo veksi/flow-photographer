@@ -558,3 +558,23 @@ export interface DesignFile {
 	/** Stays on this Mac. */
 	reviews: Record<string, StoredDesignReview>;
 }
+
+/** A screen's design link and its last comparison, as the window shows them. */
+export interface DesignReviewView {
+	link: DesignLink | null;
+	review: StoredDesignReview | null;
+	/** The review no longer describes the screen: another frame, another screenshot, or none. */
+	stale: boolean;
+	/** The capture a new comparison would use. */
+	variant: string | null;
+	/** The reviewed image when there is a review, else that capture. */
+	image: Uint8Array | null;
+}
+
+export interface DesignReviewEvent {
+	projectId: string;
+	flowId: string;
+	screenId: string;
+	state: 'running' | 'done' | 'failed' | 'cancelled';
+	message?: string;
+}
