@@ -116,6 +116,21 @@ Claude sees the frame through your own Figma connector (claude.ai, Settings, Con
 
 Links and the last comparison of each screen are kept in `design/`, next to `projects.json`. The stored comparison stays on this Mac.
 
+## Sharing a project
+
+A project's setup can go to a teammate in one click, and they import it in one click. Each Mac keeps its own data: there is no shared server.
+
+- **Share.** The **Share** menu in the project header has **Copy share code**, which puts a short code on the clipboard, ready to paste into Slack, and **Export file…**, which saves the same setup as readable JSON. A code longer than one Slack message is still copied, with a note to use the file instead.
+- **Import.** **Import project** in the sidebar takes the clipboard (**Paste from clipboard**), a file (**Choose file…**) or pasted text. It shows what is inside first: the project's name, the test address's host, and how many flows, screens, recipes and design links. Nothing is saved until you choose.
+- **A new project** is added with its own id, so a later share finds it again. Add your app repo (Edit) to use Refresh, and log in to take screenshots.
+- **A project you already have** can be added as a copy, or updated with **Update mine**. That review lists every difference between yours and theirs (project settings, flows and screens, recipes and design links), with Mine and Theirs side by side. Each difference starts on Mine, and each item only theirs has starts on Add. Items only yours has are kept. Taking their test address on another host logs you out, as Edit does.
+
+What travels: the project's name, test address, Figma page, stacks, variants, masking rules and allowed write paths; every flow and screen, hidden ones included, with their files; recipes, including the test data Claude typed into fields; and design links.
+
+What never travels: your login, the app repo, E2E repo and screenshot folder paths, screenshots, stored design comparisons, duplicates still waiting for a decision, and "Claude may submit forms", which each designer decides for themselves.
+
+The code holds the test address, the flow names and the test data in recipes, so share it only inside the team. Everything a share brings in is checked as anything typed into the app is, and imported recipes replay under the same limits as your own.
+
 ## Work on it
 
 ```sh

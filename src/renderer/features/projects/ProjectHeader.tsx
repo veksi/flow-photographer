@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Project } from '../../../shared/types.ts';
 import { useFlows } from '../../lib/queries.ts';
 import { useCapture } from '../capture/useCapture.ts';
@@ -5,7 +6,7 @@ import { ScanButton } from '../flows/ScanButton.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { stackLabels, stackText } from './stackLabels.ts';
-import { ShareMenu } from '../share/ShareMenu.tsx';
+import { ShareMenu, ShareMessageLine, type ShareMessage } from '../share/ShareMenu.tsx';
 
 const notSet = (value: string | null) => value ?? 'Not set';
 
@@ -58,6 +59,7 @@ export function ProjectHeader({
 	const folder = project.figmaPage
 		? `${project.screenshotFolder} (used without a Figma page)`
 		: project.screenshotFolder;
+	const [shareMessage, setShareMessage] = useState<ShareMessage>(null);
 	const settings = [
 		['Stack', stackText(project)],
 		['E2E repo', notSet(project.e2eRepo)],
@@ -84,7 +86,7 @@ export function ProjectHeader({
 					<Button variant="secondary" onClick={onEdit}>
 						Edit project
 					</Button>
-					<ShareMenu project={project} />
+					<ShareMenu project={project} onMessage={setShareMessage} />
 					<TakeButton project={project} onTake={onTake} />
 					{outdatedCount > 0 && <RetakeButton project={project} count={outdatedCount} onRetake={onRetakeOutdated} />}
 					<ScanButton project={project} />
@@ -95,6 +97,7 @@ export function ProjectHeader({
 					<span key={label} className="wrap-anywhere">{`${label}: ${value}`}</span>
 				))}
 			</p>
+			<ShareMessageLine message={shareMessage} />
 		</header>
 	);
 }

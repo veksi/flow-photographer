@@ -2,11 +2,20 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
-import { ShareMenu } from './ShareMenu.tsx';
+import { ProjectHeader } from '../projects/ProjectHeader.tsx';
 import { copiedText, longCodeText } from './shareText.ts';
 
 async function choose(item: string, bridge = fakeBridge()) {
-	const view = renderWithApp(<ShareMenu project={projectFixture()} />, { bridge });
+	const view = renderWithApp(
+		<ProjectHeader
+			project={projectFixture()}
+			onEdit={() => {}}
+			onTake={() => {}}
+			outdatedCount={0}
+			onRetakeOutdated={() => {}}
+		/>,
+		{ bridge }
+	);
 
 	await view.user.click(screen.getByRole('button', { name: 'Share' }));
 	await view.user.click(screen.getByRole('menuitem', { name: item }));
@@ -14,7 +23,7 @@ async function choose(item: string, bridge = fakeBridge()) {
 	return view;
 }
 
-describe('ShareMenu', () => {
+describe('the Share menu in the project header', () => {
 	it('copies the share code and says what is in it', async () => {
 		const { bridge } = await choose('Copy share code');
 

@@ -17,6 +17,11 @@ export interface DuplicateView {
 
 const kindLabels: Record<ScreenKind, string> = { page: 'Page', state: 'State' };
 
+/** The look of a card to pick from: the duplicates review's and the share review's. */
+export function choiceCardClass(selected: boolean): string {
+	return `grid min-w-0 cursor-pointer content-start justify-items-start gap-2.5 rounded-[14px] border bg-card p-[18px] text-left text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${selected ? 'border-accent shadow-[0_0_0_4px_color-mix(in_srgb,var(--c-accent)_14%,transparent)]' : 'border-line'}`;
+}
+
 /**
  * One of the two cards of the review. It is a radio of a group the modal keeps, so a click and the arrow keys pick it.
  *
@@ -47,7 +52,7 @@ export function DuplicateCard({
 			aria-checked={selected}
 			tabIndex={selected ? 0 : -1}
 			onClick={onSelect}
-			className={`grid min-w-0 cursor-pointer content-start justify-items-start gap-2.5 rounded-[14px] border bg-card p-[18px] text-left text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${selected ? 'border-accent shadow-[0_0_0_4px_color-mix(in_srgb,var(--c-accent)_14%,transparent)]' : 'border-line'}`}
+			className={choiceCardClass(selected)}
 		>
 			<Pill tone={pill.tone} dot>
 				{pill.label}

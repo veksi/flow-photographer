@@ -1,4 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
+import { keys } from '../../lib/queries.ts';
+import type { ShareDifference } from '../../../shared/types.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeBridge, previewFixture, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
@@ -154,5 +156,78 @@ describe('ImportModal', () => {
 		await user.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(onClose).toHaveBeenCalledTimes(2);
 		expect(bridge.importShare).not.toHaveBeenCalled();
+	});
+
+	describe('Update mine', () => {
+		const existing = () => vi.fn(async () => ({ ok: true as const, preview: previewFixture({ existing: 'Alpha' }) }));
+		const difference: ShareDifference = {
+			id: '["setting","testAddress"]',
+			group: 'project',
+			kind: 'changed',
+			label: 'Test address',
+			context: null,
+			mine: { title: 'Test address', lines: ['https://alpha.example.com'] },
+			theirs: { title: 'Test address', lines: ['https://staging.example.com'] },
+		};
+
+		async function openReview(bridge: ReturnType<typeof fakeBridge>) {
+			const view = setup(bridge);
+
+			await view.user.click(screen.getByRole('textbox', { name: 'Share code or JSON' }));
+			await view.user.paste(code);
+			await view.user.click(screen.getByRole('button', { name: 'Preview' }));
+			await view.user.click(await screen.findByRole('button', { name: 'Update mine' }));
+
+			return view;
+		}
+
+		it('opens the review inside the same dialog', async () => {
+			const bridge = fakeBridge({
+				previewShare: existing(),
+				getShareDifferences: vi.fn(async () => ({ ok: true as const, differences: [difference] })),
+			});
+
+			await openReview(bridge);
+
+			expect(bridge.getShareDifferences).toHaveBeenCalledWith('alpha', code);
+			expect(await screen.findByText('1 difference · 0 new items')).toBeInTheDocument();
+			expect(screen.getAllByRole('dialog')).toHaveLength(1);
+		});
+
+		it('says when there is nothing to update', async () => {
+			await openReview(fakeBridge({ previewShare: existing() }));
+
+			expect(
+				await screen.findByText('Nothing to update: your project already has everything in this share.')
+			).toBeInTheDocument();
+		});
+
+		it('hands the project over with what happened, and reads its data again', async () => {
+			for (const [loggedOut, notice] of [
+				[false, 'Updated Alpha from the share.'],
+				[true, 'Updated Alpha from the share. Log in again: the test address changed.'],
+			] as const) {
+				const bridge = fakeBridge({
+					previewShare: existing(),
+					getShareDifferences: vi.fn(async () => ({ ok: true as const, differences: [difference] })),
+					applyShareChoices: vi.fn(async () => ({ ok: true as const, project: projectFixture(), loggedOut })),
+				});
+				const view = await openReview(bridge);
+				const invalidate = vi.spyOn(view.client, 'invalidateQueries');
+
+				await view.user.click(await screen.findByRole('button', { name: 'Apply' }));
+
+				expect(view.onImported).toHaveBeenCalledWith(projectFixture(), notice);
+				for (const key of [
+					keys.flows('alpha'),
+					keys.recipes('alpha'),
+					keys.designLinks('alpha'),
+					keys.session('alpha'),
+				]) {
+					expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
+				}
+				view.unmount();
+			}
+		});
 	});
 });
