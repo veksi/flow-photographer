@@ -512,3 +512,12 @@ export interface ApplyUpdateResult {
 	updated: boolean;
 	message?: string;
 }
+
+export interface DesignLink {
+	fileKey: string;
+	nodeId: string; // '1:2'
+	/** The canonical https://www.figma.com/… ?node-id=1-2 address. */
+	url: string;
+}
+
+export type LinkDesignResult = { ok: true; link: DesignLink } | { ok: false; error: string };

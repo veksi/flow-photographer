@@ -8,6 +8,7 @@ import type { Project, ProjectInput, ProjectList, SaveResult, Session, Stack } f
 import { maxNameLength, safeFolderName } from '../shared/folders.ts';
 import { hostKey } from './address.ts';
 import { checkCaptureSettings, normalizeCaptureSettings } from './capture-settings.ts';
+import { figmaUrl } from './design-link.ts';
 import { detectStacks } from './stack.ts';
 import { createQueue, damagedPath, writeAtomic } from './storage.ts';
 
@@ -66,17 +67,7 @@ async function isFolder(folder: string): Promise<boolean> {
 }
 
 function isFigmaPage(url: string): boolean {
-	try {
-		const parsed = new URL(url);
-
-		return (
-			parsed.protocol === 'https:' &&
-			['figma.com', 'www.figma.com'].includes(parsed.hostname) &&
-			parsed.pathname.startsWith('/design/')
-		);
-	} catch {
-		return false;
-	}
+	return figmaUrl(url)?.pathname.startsWith('/design/') ?? false;
 }
 
 function hasCredentials(url: string): boolean {
