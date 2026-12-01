@@ -16,7 +16,7 @@ export interface ScanSummary {
 }
 
 /** A start path as the app compares it: trimmed, without trailing slashes (`/` stays `/`). */
-const normalizedPath = (start: string) => start.trim().replace(/\/+$/, '') || '/';
+export const normalizedPath = (start: string) => start.trim().replace(/\/+$/, '') || '/';
 
 /**
  * The key of a scanned flow in `Conflict.id` and `FlowList.resolved`: its id and start, so a changed
@@ -26,7 +26,7 @@ export function flowKey(id: string, start: string): string {
 	return JSON.stringify(['flow', id, normalizedPath(start)]);
 }
 
-const normalizedName = (name: string) => name.trim().toLowerCase();
+export const normalizedName = (name: string) => name.trim().toLowerCase();
 
 /** The key of a scanned screen: its flow, id and name, the name compared as the app's "Same name" check does. */
 export function screenKey(flowId: string, id: string, name: string): string {
