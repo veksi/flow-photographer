@@ -67,6 +67,7 @@ function flowOf(
 		state: options.state ?? 'active',
 		hiddenAt: null,
 		addedAt: null,
+		files: [],
 		screens,
 	};
 }
@@ -132,7 +133,7 @@ async function setup(
 
 	assert.ok(saved.ok, JSON.stringify(saved));
 
-	const list: FlowList = { scannedAt: null, dismissed: [], flows, conflicts: [], resolved: [] };
+	const list: FlowList = { scannedAt: null, dismissed: [], flows, conflicts: [], resolved: [], sharedFiles: [] };
 
 	await mkdir(path.join(dataDir, 'flows'));
 	await writeFile(path.join(dataDir, 'flows', `${saved.project.id}.json`), JSON.stringify(list));
@@ -722,6 +723,7 @@ test('a run end to end: two flows, then recipes replay without Claude', { skip }
 		dismissed: [],
 		conflicts: [],
 		resolved: [],
+		sharedFiles: [],
 		flows: [
 			flowOf('list', [screenOf('new-offer')], { start: '/offers' }),
 			flowOf('detail', [screenOf('offer-42')], { start: '/offers/42' }),

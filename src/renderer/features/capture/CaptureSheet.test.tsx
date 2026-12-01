@@ -28,11 +28,19 @@ const flowFixture = (id: string, screens: Screen[], overrides: Partial<Flow> = {
 	state: 'active',
 	hiddenAt: null,
 	addedAt: null,
+	files: [],
 	screens,
 	...overrides,
 });
 
-const listOf = (...flows: Flow[]): FlowList => ({ scannedAt: null, dismissed: [], conflicts: [], resolved: [], flows });
+const listOf = (...flows: Flow[]): FlowList => ({
+	scannedAt: null,
+	dismissed: [],
+	conflicts: [],
+	resolved: [],
+	sharedFiles: [],
+	flows,
+});
 
 /** Two flows with 3 and 2 live screens (and a deleted one that doesn't count). */
 const list = listOf(

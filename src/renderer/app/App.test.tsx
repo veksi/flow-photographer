@@ -263,6 +263,7 @@ describe('App', () => {
 			dismissed: [],
 			conflicts: [],
 			resolved: [],
+			sharedFiles: [],
 			flows: [
 				{
 					id: 'cart',
@@ -276,6 +277,7 @@ describe('App', () => {
 					state: 'active',
 					hiddenAt: null,
 					addedAt: null,
+					files: [],
 					screens: [],
 				},
 			],

@@ -12,7 +12,7 @@ const t0 = '2026-11-27T10:00:00.000Z';
 const tEdit = '2026-11-27T12:00:00.000Z';
 const t1 = '2026-11-28T10:00:00.000Z';
 
-const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] };
+const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [], sharedFiles: [] };
 
 const checkout: ScannedFlow = {
 	id: 'checkout',
@@ -930,4 +930,49 @@ test('parseKey reads the parts of a flow key and a screen key back, and nothing 
 	assert.equal(parseKey(JSON.stringify(['flow', 'a'])), null);
 	assert.equal(parseKey(JSON.stringify(['screen', 'f', 's', 4])), null);
 	assert.equal(parseKey(JSON.stringify(['other', 'a', '/a'])), null);
+});
+
+/** `checkout` scanned with the files it lists, so a later scan has something to replace. */
+const withFiles = (files: string[]): ScannedFlow => ({ ...checkout, files });
+
+test('Refresh updates files on an existing flow and changes nothing else', async () => {
+	const stored = await base([withFiles(['src/old.tsx'])], ([flow]) => [edit(flow!, { name: 'My checkout' })]);
+	const { list } = mergeScan(stored, [{ ...withFiles(['src/new.tsx']), name: 'Another name' }], t1);
+
+	assert.deepEqual(only(list), { ...only(stored), files: ['src/new.tsx'] });
+});
+
+test('an empty or missing list keeps the old files', async () => {
+	const stored = await base([withFiles(['src/old.tsx'])]);
+
+	assert.deepEqual(only(mergeScan(stored, [withFiles([])], t1).list).files, ['src/old.tsx']);
+	assert.deepEqual(only(mergeScan(stored, [checkout], t1).list).files, ['src/old.tsx']);
+});
+
+for (const state of ['ignored', 'deleted'] as FlowState[]) {
+	test(`a ${state} flow keeps its files`, async () => {
+		const stored = await base([withFiles(['src/old.tsx'])], ([flow]) => [edit(flow!, { state })]);
+		const { list } = mergeScan(stored, [withFiles(['src/new.tsx'])], t1);
+
+		assert.deepEqual(only(list), only(stored));
+	});
+}
+
+test('a new flow takes its files, and one without any has none', () => {
+	const { list } = mergeScan(empty, [withFiles(['src/cart.tsx']), logIn], t1);
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.files),
+		[['src/cart.tsx'], []]
+	);
+	assert.deepEqual(newFlow(withFiles(['src/a.tsx']), 'x', null).files, ['src/a.tsx']);
+});
+
+test('sharedFiles are replaced when returned and kept when empty', () => {
+	const first = mergeScan(empty, [checkout], t0, ['src/theme.ts']).list;
+
+	assert.deepEqual(first.sharedFiles, ['src/theme.ts']);
+	assert.deepEqual(mergeScan(first, [checkout], t1, ['package.json']).list.sharedFiles, ['package.json']);
+	assert.deepEqual(mergeScan(first, [checkout], t1, []).list.sharedFiles, ['src/theme.ts']);
+	assert.deepEqual(mergeScan(first, [checkout], t1).list.sharedFiles, ['src/theme.ts']);
 });

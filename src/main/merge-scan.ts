@@ -107,6 +107,7 @@ export function newFlow(item: ScannedFlow, id: string, addedAt: string | null): 
 		state: 'active',
 		hiddenAt: null,
 		addedAt,
+		files: item.files ?? [],
 		screens: item.screens
 			.slice(0, maxStoredScreens)
 			.map((screen) => newScreen(screen, uniqueId(screen.id || slug(screen.name), seen))),
@@ -189,6 +190,9 @@ function mergeScreens(flow: Flow, scanned: ScannedScreen[], resolved: Set<string
  * not on a deleted screen. The one thing it fills in is the access of an active flow that is still "Not sure"
  * and that the designer did not set.
  *
+ * The one exception to "only adds": `files` and `sharedFiles` are replaced on active flows, because they
+ * are not the designer's and outdated marks need them current. An empty list keeps the old one.
+ *
  * A new flow or screen that looks like a hidden one (an ignored or deleted flow, a deleted screen of
  * the same active flow) is not added. It becomes a pending conflict instead. An item the designer
  * already dropped (`list.resolved`) is skipped before anything else: not added, no conflict, not
@@ -203,7 +207,8 @@ function mergeScreens(flow: Flow, scanned: ScannedScreen[], resolved: Set<string
 export function mergeScan(
 	list: FlowList,
 	scanned: ScannedFlow[],
-	now: string
+	now: string,
+	sharedFiles: string[] = []
 ): { list: FlowList; summary: ScanSummary } {
 	const known = new Set(list.flows.map((flow) => flow.id));
 	const dismissed = new Set(list.dismissed);
@@ -269,6 +274,7 @@ export function mergeScan(
 			missing: active ? flow.origin === 'scan' && !item : flow.missing,
 			access: fillsAccess ? item.access : flow.access,
 			accessFrom: fillsAccess ? 'scan' : flow.accessFrom,
+			files: active && item?.files?.length ? item.files : flow.files,
 			screens: merged.screens,
 		};
 	});
@@ -280,6 +286,7 @@ export function mergeScan(
 			flows: [...flows, ...added],
 			conflicts,
 			resolved: list.resolved,
+			sharedFiles: sharedFiles.length ? sharedFiles : (list.sharedFiles ?? []),
 		},
 		summary: { flows: added.length, screens: screensAdded, leftOut, conflicts: conflicts.length },
 	};

@@ -28,10 +28,18 @@ const flowFixture = (id: string, screens: Flow['screens']): Flow => ({
 	state: 'active',
 	hiddenAt: null,
 	addedAt: null,
+	files: [],
 	screens,
 });
 
-const listOf = (...flows: Flow[]): FlowList => ({ scannedAt: null, dismissed: [], conflicts: [], resolved: [], flows });
+const listOf = (...flows: Flow[]): FlowList => ({
+	scannedAt: null,
+	dismissed: [],
+	conflicts: [],
+	resolved: [],
+	sharedFiles: [],
+	flows,
+});
 const project = projectFixture();
 const handlers = () => ({ onSaved: vi.fn(), onCancel: vi.fn() });
 

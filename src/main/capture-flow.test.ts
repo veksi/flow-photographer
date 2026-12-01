@@ -72,6 +72,7 @@ function flowOf(id: string, start: string, screens: Screen[], access: Access = '
 		state: 'active',
 		hiddenAt: null,
 		addedAt: null,
+		files: [],
 		screens,
 	};
 }

@@ -21,6 +21,7 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	state: 'active',
 	hiddenAt: null,
 	addedAt: null,
+	files: [],
 	screens: [
 		{ id: `${id}-home`, name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
 	],
@@ -32,6 +33,7 @@ const listOf = (...flows: Flow[]): FlowList => ({
 	dismissed: [],
 	conflicts: [],
 	resolved: [],
+	sharedFiles: [],
 	flows,
 });
 /** Active `a` and `b`, ignored `c` and deleted `d`. */
@@ -558,7 +560,14 @@ describe('FlowsCard', () => {
 
 		renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
-				getFlows: vi.fn(async () => ({ scannedAt: null, dismissed: [], conflicts: [], resolved: [], flows: [] })),
+				getFlows: vi.fn(async () => ({
+					scannedAt: null,
+					dismissed: [],
+					conflicts: [],
+					resolved: [],
+					sharedFiles: [],
+					flows: [],
+				})),
 			}),
 		});
 

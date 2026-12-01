@@ -90,6 +90,7 @@ const flow: Flow = {
 	state: 'active',
 	hiddenAt: null,
 	addedAt: null,
+	files: [],
 	screens: [],
 };
 const screen = (id: string, name: string, kind: Screen['kind']): Screen => ({

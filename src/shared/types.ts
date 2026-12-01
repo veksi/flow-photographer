@@ -47,6 +47,8 @@ export interface Flow {
 	hiddenAt: string | null;
 	/** ISO time of the scan that added the flow; null when the designer added it or it is older than this field. */
 	addedAt: string | null;
+	/** Source files behind the flow's screens, relative to the app repo. `[]` when unknown. */
+	files: string[];
 	screens: Screen[];
 }
 
@@ -59,6 +61,8 @@ export interface FlowList {
 	conflicts: Conflict[];
 	/** Keys of the held-back items the designer chose to drop; a scan drops them again without asking. */
 	resolved: string[];
+	/** Files a change to which changes every screen (global styles, theme, `package.json`), relative to the app repo. */
+	sharedFiles: string[];
 }
 
 /** The hidden item a scanned one may duplicate, as Claude sees it. */
@@ -80,6 +84,8 @@ export interface ScannedFlow {
 	name: string;
 	start: string;
 	access: Access;
+	/** Source files behind the flow, relative to the app repo; missing or empty when the scan did not say. */
+	files?: string[];
 	screens: ScannedScreen[];
 	similarTo?: Similar;
 }

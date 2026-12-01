@@ -32,6 +32,7 @@ const flowOf = (id: string, name: string, start: string, overrides: Partial<Flow
 	state: 'active',
 	hiddenAt: null,
 	addedAt: null,
+	files: [],
 	screens: [],
 	...overrides,
 });

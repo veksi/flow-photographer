@@ -6,13 +6,13 @@ import { test } from 'node:test';
 import type { Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
 import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
-import { createFlowStore, parseScanResult } from './flows.ts';
+import { createFlowStore, maxFiles, parseScanResult, repoPaths } from './flows.ts';
 import { flowKey, maxStoredFlows, mergeScan, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
 
-const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] };
+const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [], sharedFiles: [] };
 
 const firstScan: ScannedFlow[] = [
 	{
@@ -67,7 +67,11 @@ test('slug makes short kebab-case ids', () => {
 test('parseScanResult reads structured output and rejects anything else', () => {
 	const good = JSON.stringify({ is_error: false, structured_output: { flows: firstScan } });
 
-	assert.deepEqual(parseScanResult(good), { ok: true, flows: firstScan });
+	assert.deepEqual(parseScanResult(good), {
+		ok: true,
+		flows: firstScan.map((flow) => ({ ...flow, files: [] })),
+		sharedFiles: [],
+	});
 	assert.equal(parseScanResult('not json').ok, false);
 	assert.equal(parseScanResult(JSON.stringify({ is_error: true, result: 'Not logged in' })).ok, false);
 
@@ -122,6 +126,7 @@ test('parseScanResult reads similarTo and drops one that does not fit, keeping t
 		name: 'Sign',
 		start: '/sign',
 		access: 'unknown',
+		files: [],
 		similarTo: { id: 'old', reason: 'It moved.' },
 		screens: [{ name: 'Pad', kind: 'page', similarTo: { id: 'pad', reason: 'Same pad.' } }],
 	});
@@ -143,6 +148,120 @@ test('parseScanResult reads similarTo and drops one that does not fit, keeping t
 		assert.ok(!('similarTo' in (kept ?? {})), JSON.stringify(bad));
 		assert.ok(!('similarTo' in (kept?.screens[0] ?? {})), JSON.stringify(bad));
 	}
+});
+
+/** The scanned flow `parseScanResult` makes of one answer flow carrying `files`, and the top-level `sharedFiles`. */
+const parsedFiles = (files: unknown, sharedFiles?: unknown) => {
+	const result = parseScanResult(
+		JSON.stringify({
+			structured_output: {
+				flows: [{ name: 'Sign', start: '/sign', access: 'unknown', files, screens: [] }],
+				sharedFiles,
+			},
+		})
+	);
+
+	assert.ok(result.ok);
+
+	return { files: result.flows[0]?.files, sharedFiles: result.sharedFiles };
+};
+
+test('parseScanResult reads files and sharedFiles', () => {
+	const dirty = [
+		'src/pages/offers.tsx',
+		' ./src/app.routes.ts ',
+		'/etc/passwd',
+		'../x.ts',
+		'src/../x.ts',
+		'',
+		5,
+		'src/pages/offers.tsx',
+		'a'.repeat(301),
+	];
+	const clean = ['src/pages/offers.tsx', 'src/app.routes.ts'];
+
+	assert.deepEqual(parsedFiles(dirty, dirty), { files: clean, sharedFiles: clean });
+
+	const forty = Array.from({ length: 40 }, (_, i) => `src/p${i}.ts`);
+
+	assert.deepEqual(parsedFiles(forty, forty).files, forty.slice(0, maxFiles));
+	assert.equal(maxFiles, 30);
+	assert.deepEqual(parsedFiles(forty, forty).sharedFiles, forty.slice(0, 30));
+	assert.deepEqual(parsedFiles(undefined), { files: [], sharedFiles: [] });
+	assert.deepEqual(parsedFiles('src/a.ts', { 0: 'src/a.ts' }), { files: [], sharedFiles: [] });
+	// Windows-style separators and `..` hidden behind them are refused too.
+	assert.deepEqual(repoPaths(['src\\..\\x.ts', 'C:\\x.ts', 'src/ok.ts', '..', '.', './']), ['src/ok.ts']);
+});
+
+test('lists saved before files read with empty ones', async () => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	const old = {
+		id: 'a',
+		name: 'Flow a',
+		start: '/a',
+		access: 'unknown',
+		accessFrom: 'scan',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		state: 'active',
+		hiddenAt: null,
+		addedAt: null,
+		screens: [],
+	};
+
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(
+		path.join(dataDir, 'flows', `${projectId}.json`),
+		JSON.stringify({ scannedAt: null, dismissed: [], flows: [old, { ...old, id: 'b', files: 'src/a.ts' }] })
+	);
+
+	const list = await store.get(projectId);
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.files),
+		[[], []]
+	);
+	assert.deepEqual(list.sharedFiles, []);
+});
+
+test('saving edits keeps a flow files, and a new designer flow has none', async () => {
+	const store = await freshStore();
+	const { flows } = await store
+		.applyScan(projectId, [{ ...firstScan[0]!, files: ['src/a.tsx'] }], now)
+		.then((r) => r.list);
+	const [flow] = flows;
+
+	assert.ok(flow);
+
+	const result = await store.saveEdits(projectId, [
+		edit(flow, { name: 'Renamed' }),
+		{ name: 'Own flow', start: '/own', access: 'logged-in', state: 'active', screens: [] },
+	]);
+
+	assert.ok(result.ok);
+	assert.deepEqual(
+		result.list.flows.map((f) => [f.name, f.files]),
+		[
+			['Renamed', ['src/a.tsx']],
+			['Own flow', []],
+		]
+	);
+});
+
+test('choosing the new one takes the files the held-back flow carried', async () => {
+	const store = await freshStore();
+	const { list } = await store.applyScan(projectId, [sign, checkout], now);
+	const [signFlow] = list.flows;
+
+	assert.ok(signFlow);
+	assert.ok((await store.saveEdits(projectId, [edit(signFlow, { state: 'deleted' })], now)).ok);
+	await store.applyScan(projectId, [sign, checkout, { ...signature, files: ['src/signature.tsx'] }], t1);
+
+	const resolved = await store.resolveConflict(projectId, signatureKey, 'new');
+
+	assert.deepEqual(resolved.flows.at(-1)?.files, ['src/signature.tsx']);
 });
 
 test('the store saves, edits and removes a project list', async () => {

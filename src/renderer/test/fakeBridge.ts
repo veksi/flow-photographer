@@ -21,7 +21,14 @@ export function projectFixture(overrides: Partial<Project> = {}): Project {
 	};
 }
 
-export const emptyFlows: FlowList = { scannedAt: null, dismissed: [], conflicts: [], resolved: [], flows: [] };
+export const emptyFlows: FlowList = {
+	scannedAt: null,
+	dismissed: [],
+	conflicts: [],
+	resolved: [],
+	sharedFiles: [],
+	flows: [],
+};
 
 export type FakeBridge = FlowBridge & {
 	emitLogin: (event: LoginEvent) => void;

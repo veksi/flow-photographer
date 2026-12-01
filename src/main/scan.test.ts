@@ -12,11 +12,11 @@ import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
 
-const answer = (flows: object[]): RunResult => ({
+const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
 	ok: true,
 	code: 0,
 	stderr: '',
-	stdout: JSON.stringify({ structured_output: { flows } }),
+	stdout: JSON.stringify({ structured_output: { flows, sharedFiles } }),
 });
 
 test('scanArgs runs Claude read-only, without env files, and passes the existing ids', () => {
@@ -26,6 +26,7 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 			dismissed: ['old'],
 			conflicts: [],
 			resolved: [],
+			sharedFiles: [],
 			flows: [
 				{
 					id: 'log-in',
@@ -39,6 +40,7 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 					state: 'active',
 					hiddenAt: null,
 					addedAt: null,
+					files: [],
 					screens: [
 						{ id: 'form', name: 'Form', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
 					],
@@ -85,7 +87,77 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 	assert.match(String(args[1]), /similarTo/);
 });
 
-const emptyList: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] };
+const emptyList: FlowList = {
+	scannedAt: null,
+	dismissed: [],
+	flows: [],
+	conflicts: [],
+	resolved: [],
+	sharedFiles: [],
+};
+
+test('the scan asks for files per flow and for sharedFiles', () => {
+	const args = scanArgs(emptyList, []);
+	const schema = JSON.parse(String(args[args.indexOf('--json-schema') + 1]));
+	const paths = { type: 'array', items: { type: 'string' }, maxItems: 30 };
+	const prompt = String(args[1]);
+
+	assert.deepEqual(schema.properties.flows.items.properties.files, paths);
+	assert.ok(schema.properties.flows.items.required.includes('files'));
+	assert.deepEqual(schema.properties.sharedFiles, paths);
+	assert.ok(schema.required.includes('sharedFiles'));
+	assert.ok(schema.required.includes('flows'));
+	assert.match(prompt, /files/);
+	assert.match(prompt, /sharedFiles/);
+	assert.match(prompt, /route config/);
+	assert.match(prompt, /package\.json/);
+});
+
+test('a scan saves the files of each flow and the shared files', async () => {
+	const { project, flows, manager } = await setup({
+		runClaude: async () =>
+			answer(
+				[
+					{
+						id: 'offers',
+						name: 'Offers',
+						start: '/offers',
+						access: 'logged-in',
+						files: ['src/offers.tsx'],
+						screens: [],
+					},
+				],
+				['src/theme.ts', 'package.json']
+			),
+	});
+
+	await manager.start(project.id);
+
+	const list = await flows.get(project.id);
+
+	assert.deepEqual(list.flows[0]?.files, ['src/offers.tsx']);
+	assert.deepEqual(list.sharedFiles, ['src/theme.ts', 'package.json']);
+});
+
+test('a failed scan keeps files and sharedFiles', async () => {
+	const { project, flows, manager } = await setup({
+		runClaude: async () => ({ ok: false, code: 1, stdout: '', stderr: 'Error: not logged in\n' }),
+	});
+
+	await flows.applyScan(
+		project.id,
+		[{ id: 'offers', name: 'Offers', start: '/offers', access: 'logged-in', files: ['src/offers.tsx'], screens: [] }],
+		'2026-11-27T10:00:00.000Z',
+		['src/theme.ts']
+	);
+
+	const before = await flows.get(project.id);
+
+	await manager.start(project.id);
+	assert.deepEqual(await flows.get(project.id), before);
+	assert.deepEqual(before.sharedFiles, ['src/theme.ts']);
+	assert.deepEqual(before.flows[0]?.files, ['src/offers.tsx']);
+});
 
 test('the prompt lists hidden flows and deleted screens, and says not to return them', () => {
 	const screen = { origin: 'scan', edited: false, missing: false } as const;
@@ -98,6 +170,7 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 		missing: false,
 		hiddenAt: null,
 		addedAt: null,
+		files: [] as string[],
 	} as const;
 	const prompt = String(
 		scanArgs(
@@ -106,6 +179,7 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 				dismissed: ['old'],
 				conflicts: [],
 				resolved: [],
+				sharedFiles: [],
 				flows: [
 					{
 						...flow,

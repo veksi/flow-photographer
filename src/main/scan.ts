@@ -3,7 +3,7 @@ import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/type
 import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
-import { maxFlows, maxScreens, parseScanResult } from './flows.ts';
+import { maxFiles, maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
 import type { ScanSummary } from './merge-scan.ts';
@@ -31,6 +31,9 @@ const similarTo = {
 	required: ['id', 'reason'],
 };
 
+/** Up to `maxFiles` repo-relative paths. */
+const filePaths = { type: 'array', items: { type: 'string' }, maxItems: maxFiles };
+
 const schema = {
 	type: 'object',
 	properties: {
@@ -44,6 +47,7 @@ const schema = {
 					start: { type: 'string' },
 					access: { enum: accessValues },
 					similarTo,
+					files: filePaths,
 					screens: {
 						type: 'array',
 						items: {
@@ -58,11 +62,12 @@ const schema = {
 						},
 					},
 				},
-				required: ['id', 'name', 'start', 'access', 'screens'],
+				required: ['id', 'name', 'start', 'access', 'files', 'screens'],
 			},
 		},
+		sharedFiles: filePaths,
 	},
-	required: ['flows'],
+	required: ['flows', 'sharedFiles'],
 };
 
 /** Where each stack keeps its routes and guards, so Claude knows where to look. */
@@ -107,7 +112,10 @@ Read the code (routes, pages, navigation, route guards) and return the app's use
 - name: short, in the words of the UI.
 - start: the URL path where the flow starts, such as /offers/new. Use example values for path parameters.
 - access: "logged-in" when the start page is behind the login (a route guard, auth middleware, a protected layout), "logged-out" when it is public, "unknown" when you can't tell.
+- files: up to ${maxFiles} paths, relative to this repository, of the source files this flow's screens come from: its pages, the components they use, the route config and the guards.
 - screens: in the order a user sees them. Include each page, and the states worth a screenshot: an empty list, a validation error, an open modal, a filled-in form, a success message. Give each an id (reuse existing ones), a name a designer would recognise, and kind "page" or "state".
+
+Also return sharedFiles: up to ${maxFiles} paths of files a change to which changes every screen, such as global styles, the theme, translation files, the main layout and package.json.
 
 Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxFlows} flows and ${maxScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.${stacks.map((stack) => `\n\n${stackHints[stack]}`).join('')}
 
@@ -279,7 +287,12 @@ export function createScanManager({
 				return emit({ projectId, state: 'failed', message: parsed?.message ?? failure(result) });
 			}
 
-			const { list, summary } = await flows.applyScan(projectId, parsed.flows, new Date().toISOString());
+			const { list, summary } = await flows.applyScan(
+				projectId,
+				parsed.flows,
+				new Date().toISOString(),
+				parsed.sharedFiles
+			);
 
 			emit({ projectId, state: 'checking', message: 'Checking which flows need a login…' });
 			await flows.setCheckedAccess(projectId, await checkAccess(project, list, signal));

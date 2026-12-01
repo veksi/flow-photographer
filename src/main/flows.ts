@@ -40,10 +40,49 @@ export const maxFlows = 40;
 export const maxScreens = 15;
 const maxName = 120;
 const maxReason = 200;
+/** What one flow, or the shared list, may name: the longest file list and path the store keeps. */
+export const maxFiles = 30;
+const maxPath = 300;
 
-const emptyList = (): FlowList => ({ scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [] });
+const emptyList = (): FlowList => ({
+	scannedAt: null,
+	dismissed: [],
+	flows: [],
+	conflicts: [],
+	resolved: [],
+	sharedFiles: [],
+});
 
 const text = (value: unknown, max = maxName): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+/**
+ * The file paths in a scan answer, cleaned so they can be matched against `git diff` output: strings
+ * only, trimmed, a leading `./` and trailing slashes dropped. Refused: an absolute path, one with a `.`
+ * or `..` segment (a lone `.` would be the whole repo) or a backslash (git names files with `/`), an
+ * empty one and one over 300 characters. Repeats are dropped and the first 30 kept. Anything that is
+ * not a list gives `[]`.
+ */
+export function repoPaths(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+
+	const paths = new Set<string>();
+
+	for (const entry of value) {
+		if (typeof entry !== 'string') continue;
+
+		const file = entry
+			.trim()
+			.replace(/^(\.\/)+/, '')
+			.replace(/\/+$/, '');
+
+		if (!file || file.length > maxPath || file.startsWith('/') || file.includes('\\')) continue;
+		if (file.split('/').some((part) => part === '.' || part === '..')) continue;
+		paths.add(file);
+		if (paths.size === maxFiles) break;
+	}
+
+	return [...paths];
+}
 
 /** The hidden item Claude says a scanned item duplicates: kept only with both an id and a reason. */
 function similar(value: any): { similarTo: Similar } | undefined {
@@ -57,7 +96,9 @@ function similar(value: any): { similarTo: Similar } | undefined {
  * Reads `claude -p --output-format json` output and checks the suggested flows. Text is trimmed
  * and the list capped, so a long answer can't flood the window.
  */
-export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[] } | { ok: false; message: string } {
+export function parseScanResult(
+	stdout: string
+): { ok: true; flows: ScannedFlow[]; sharedFiles: string[] } | { ok: false; message: string } {
 	// What Claude answered is unchecked until the loops below have looked at it.
 	let output: any;
 
@@ -104,12 +145,13 @@ export function parseScanResult(stdout: string): { ok: true; flows: ScannedFlow[
 			name,
 			start,
 			access: flow.access,
+			files: repoPaths(flow.files),
 			screens,
 			...similar(flow.similarTo),
 		});
 	}
 
-	return { ok: true, flows: parsed };
+	return { ok: true, flows: parsed, sharedFiles: repoPaths(output.structured_output.sharedFiles) };
 }
 
 /**
@@ -233,6 +275,7 @@ function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 			state: edit.state,
 			hiddenAt: edit.state === 'active' ? null : old?.state === edit.state && old.hiddenAt ? old.hiddenAt : now,
 			addedAt: old?.addedAt ?? null,
+			files: old?.files ?? [],
 			screens: keepUnsent(old?.screens ?? [], screens),
 		};
 	});
@@ -290,13 +333,17 @@ function applyChoice(list: FlowList, conflict: Conflict, choice: ConflictChoice)
 	};
 }
 
+const strings = (value: unknown): string[] =>
+	Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : [];
+
 /**
- * A stored list with the fields lists had before states existed filled in: flows are active,
- * screens are not deleted, and there are no conflicts and nothing dropped.
+ * A stored list with the fields lists had before states and files existed filled in: flows are
+ * active, screens are not deleted, there are no conflicts and nothing dropped, and no file is known.
  */
 function withDefaults(list: FlowList): FlowList {
 	return {
 		...list,
+		sharedFiles: strings(list.sharedFiles),
 		conflicts: Array.isArray(list.conflicts) ? list.conflicts : [],
 		resolved: Array.isArray(list.resolved) ? list.resolved : [],
 		flows: list.flows.map((flow) => ({
@@ -304,6 +351,7 @@ function withDefaults(list: FlowList): FlowList {
 			state: flowStates.includes(flow.state) ? flow.state : 'active',
 			hiddenAt: flow.hiddenAt ?? null,
 			addedAt: flow.addedAt ?? null,
+			files: strings(flow.files),
 			screens: flow.screens.map((screen) => ({ ...screen, deleted: screen.deleted === true })),
 		})),
 	};
@@ -350,9 +398,9 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 	return {
 		get: (projectId: string) => exclusive(() => read(projectId)),
 
-		applyScan: (projectId: string, scanned: ScannedFlow[], now: string) =>
+		applyScan: (projectId: string, scanned: ScannedFlow[], now: string, sharedFiles: string[] = []) =>
 			exclusive(async () => {
-				const merged = mergeScan(await read(projectId), scanned, now);
+				const merged = mergeScan(await read(projectId), scanned, now, sharedFiles);
 
 				return { list: await write(projectId, merged.list), summary: merged.summary };
 			}),
