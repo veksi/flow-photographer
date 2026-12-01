@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { differenceKinds } from '../shared/types.ts';
+import { denyRules } from './claude.ts';
+import { linkMessages } from './design-link.ts';
+import {
+	frameMessage,
+	parseReviewResult,
+	reviewArgs,
+	reviewPrompt,
+	reviewSchema,
+	screenshotName,
+} from './design-review-claude.ts';
+import { connectMessage, fallbackPrefix, figmaWriteTools } from './figma-tools.ts';
+
+const folder = '/private/var/tmp/flow-design-abc';
+const figmaTools = ['mcp__claude_ai_Figma__get_metadata', 'mcp__claude_ai_Figma__get_screenshot'];
+const argsFor = (options: Partial<Parameters<typeof reviewArgs>[0]> = {}) =>
+	reviewArgs({ prompt: 'Compare', folder, figmaTools, dataDir: '/tmp/data', ...options });
+const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+const denyOf = (args: string[]): string[] => JSON.parse(valueAfter(args, '--settings')).permissions.deny;
+
+test('reviewArgs keeps Claude to one folder and Figma read tools', () => {
+	const args = argsFor();
+	const after = (flag: string) => valueAfter(args, flag);
+
+	assert.deepEqual(args.slice(0, 2), ['-p', 'Compare']);
+	assert.equal(after('--tools'), 'Read');
+	assert.equal(
+		after('--allowedTools'),
+		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
+	);
+	assert.equal(after('--permission-mode'), 'dontAsk');
+	assert.equal(after('--setting-sources'), 'user');
+	assert.ok(args.includes('--no-session-persistence'));
+	assert.equal(after('--output-format'), 'json');
+	assert.deepEqual(JSON.parse(after('--json-schema')), reviewSchema);
+
+	const deny = denyOf(args);
+
+	assert.ok(deny.includes('Read(//tmp/data/**)'));
+	assert.ok(deny.includes('Read(**/.env)'));
+	for (const rule of denyRules(['/tmp/data'])) assert.ok(deny.includes(rule), rule);
+
+	// What Claude can call: Read in the one folder, and the Figma read tools.
+	const figmaRead = /^mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__(get_screenshot|get_metadata)$/i;
+
+	for (const entry of after('--allowedTools').split(',')) {
+		assert.ok(entry === `Read(/${folder}/**)` || figmaRead.test(entry), entry);
+	}
+	for (const flag of [
+		'--dangerously',
+		'--strict-mcp-config',
+		'--mcp-config',
+		'--add-dir',
+		'--allow-dangerously-skip-permissions',
+	]) {
+		assert.ok(!args.some((arg) => arg.startsWith(flag)), flag);
+	}
+});
+
+test('reviewArgs denies the Figma write tools of every allowed server, and none of its read tools', () => {
+	const other = ['mcp__figma-desktop__get_screenshot', 'mcp__figma-desktop__get_metadata'];
+	const deny = denyOf(argsFor({ figmaTools: [...figmaTools, ...other] }));
+
+	assert.ok(deny.includes('mcp__claude_ai_Figma__use_figma'));
+	assert.ok(deny.includes('mcp__claude_ai_Figma__create_new_file'));
+	for (const prefix of [fallbackPrefix, 'mcp__figma-desktop__']) {
+		for (const tool of figmaWriteTools) assert.ok(deny.includes(prefix + tool), prefix + tool);
+	}
+	assert.ok(!deny.some((rule) => /get_screenshot|get_metadata/.test(rule)));
+	// Each prefix once, however many of its tools are allowed.
+	assert.equal(new Set(deny).size, deny.length);
+});
+
+test('reviewArgs never allows a tool that is not a Figma read tool', () => {
+	const args = argsFor({
+		figmaTools: [
+			...figmaTools,
+			'mcp__claude_ai_Figma__use_figma',
+			'mcp__claude_ai_Slack__get_screenshot',
+			'Bash',
+			'mcp__figma__get_screenshot,Bash',
+		],
+	});
+
+	assert.equal(
+		valueAfter(args, '--allowedTools'),
+		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
+	);
+});
+
+test('reviewArgs refuses a folder that would widen or break the read rule', () => {
+	for (const bad of [
+		'relative/folder',
+		'/',
+		'/tmp/a b',
+		'/tmp/a,b',
+		'/tmp/a)',
+		'/tmp/*',
+		'/tmp/../Users',
+		'/tmp/./x',
+		'/tmp//x',
+		'/tmp/x/',
+		'',
+	]) {
+		assert.throws(() => argsFor({ folder: bad }), /Not a folder for a review\./, bad);
+	}
+});
+
+test('the prompt names the frame and the file, and nothing else from the Mac', () => {
+	const prompt = reviewPrompt({ fileKey: 'AbCdEfGhIjKlMnOpQrStUv', nodeId: '12:34', width: 1440, height: 2100 });
+
+	for (const part of [
+		'AbCdEfGhIjKlMnOpQrStUv',
+		'12:34',
+		screenshotName,
+		'1440 × 2100',
+		'layout',
+		'spacing',
+		'text',
+		'colors',
+		'missing',
+		'extra',
+		'test data',
+		'figma-unavailable',
+		'frame-not-found',
+		'not-a-frame',
+		'enableBase64Response',
+		'create_session',
+	]) {
+		assert.ok(prompt.includes(part), part);
+	}
+	for (const part of ['/Users', '/private', '/var', '/tmp', 'sessions', 'cookie']) {
+		assert.ok(!prompt.includes(part), part);
+	}
+	assert.equal(screenshotName, 'screenshot.png');
+});
+
+test('the schema asks for a problem, a summary and the differences, at most 20', () => {
+	const schema = reviewSchema as any;
+
+	assert.deepEqual(schema.required, ['problem', 'summary', 'differences']);
+	assert.deepEqual(schema.properties.problem.enum, ['none', 'figma-unavailable', 'frame-not-found', 'not-a-frame']);
+	assert.equal(schema.properties.differences.maxItems, 20);
+	assert.deepEqual(schema.properties.differences.items.properties.kind.enum, [...differenceKinds]);
+});
+
+const size = { width: 1440, height: 2100 };
+const answer = (output: unknown) => JSON.stringify({ type: 'result', is_error: false, structured_output: output });
+const difference = (overrides: Record<string, unknown> = {}) => ({
+	area: { x: 10, y: 20, width: 300, height: 40 },
+	kind: 'spacing',
+	note: 'The heading sits 8 px lower than in the design.',
+	...overrides,
+});
+const review = (overrides: Record<string, unknown> = {}) =>
+	parseReviewResult(answer({ problem: 'none', summary: 'Close to the design.', differences: [], ...overrides }), size);
+
+test('parseReviewResult keeps the differences and the frame', () => {
+	const second = difference({ area: { x: 0, y: 500, width: 1440, height: 200 }, kind: 'missing', note: 'No banner.' });
+
+	assert.deepEqual(review({ differences: [difference(), second], frame: { width: 1440, height: 2000 } }), {
+		ok: true,
+		review: {
+			summary: 'Close to the design.',
+			differences: [difference(), second],
+			frame: { width: 1440, height: 2000 },
+		},
+	});
+});
+
+test('parseReviewResult turns a problem into words for the designer', () => {
+	assert.deepEqual(review({ problem: 'figma-unavailable' }), {
+		ok: false,
+		message: connectMessage,
+		unreadable: false,
+	});
+	assert.deepEqual(review({ problem: 'frame-not-found' }), { ok: false, message: frameMessage, unreadable: false });
+	assert.deepEqual(review({ problem: 'not-a-frame' }), {
+		ok: false,
+		message: linkMessages.notFrame,
+		unreadable: false,
+	});
+	assert.equal(frameMessage, "Claude couldn't open this frame in Figma");
+});
+
+test('parseReviewResult passes on why Claude stopped', () => {
+	assert.deepEqual(parseReviewResult(JSON.stringify({ is_error: true, result: 'Overloaded' }), size), {
+		ok: false,
+		message: 'Claude stopped: Overloaded',
+		unreadable: false,
+	});
+});
+
+test('parseReviewResult marks an answer it cannot use as unreadable', () => {
+	for (const stdout of [
+		'not json',
+		JSON.stringify({ is_error: false, result: 'Done' }),
+		answer(null),
+		answer({ problem: 'something', summary: '', differences: [] }),
+		answer({ problem: 'toString', summary: '', differences: [] }),
+	]) {
+		const result = parseReviewResult(stdout, size);
+
+		assert.equal(result.ok, false, stdout);
+		assert.equal(!result.ok && result.unreadable, true, stdout);
+	}
+});
+
+test('parseReviewResult clamps each area to the picture and rounds it', () => {
+	const result = review({ differences: [difference({ area: { x: -10, y: 2050, width: 100.6, height: 100 } })] });
+
+	assert.ok(result.ok);
+	assert.deepEqual(result.review.differences[0].area, { x: 0, y: 2050, width: 91, height: 50 });
+});
+
+test('parseReviewResult drops an area outside the picture, empty, or not made of numbers', () => {
+	const result = review({
+		differences: [
+			difference({ area: { x: 1500, y: 0, width: 100, height: 100 } }),
+			difference({ area: { x: 0, y: -300, width: 100, height: 100 } }),
+			difference({ area: { x: 10, y: 10, width: 0, height: 100 } }),
+			difference({ area: { x: '10', y: 10, width: 100, height: 100 } }),
+			difference({ area: null }),
+			null,
+			difference(),
+		],
+	});
+
+	assert.ok(result.ok);
+	assert.deepEqual(result.review.differences, [difference()]);
+});
+
+test('parseReviewResult keeps at most 20 differences and cuts long text', () => {
+	const many = review({
+		summary: 's'.repeat(2000),
+		differences: [
+			difference({ kind: 'typo', note: 'n'.repeat(2000) }),
+			...Array.from({ length: 24 }, () => difference()),
+		],
+	});
+
+	assert.ok(many.ok);
+	assert.equal(many.review.differences.length, 20);
+	assert.equal(many.review.differences[0].kind, 'other');
+	assert.equal(many.review.differences[0].note.length, 300);
+	assert.equal(many.review.summary.length, 600);
+});
+
+test('parseReviewResult accepts a review with no differences, and no frame', () => {
+	assert.deepEqual(review(), {
+		ok: true,
+		review: { summary: 'Close to the design.', differences: [], frame: null },
+	});
+	for (const frame of [undefined, null, { width: 0, height: 2000 }, { width: '1440', height: 2000 }]) {
+		const result = review({ frame });
+
+		assert.ok(result.ok);
+		assert.equal(result.review.frame, null);
+	}
+});

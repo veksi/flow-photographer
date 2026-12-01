@@ -3,7 +3,9 @@ import { run } from './run.ts';
 
 /**
  * How the app starts `claude -p`. Every headless run goes through `readOnlyArgs`, so each one gets
- * the same read-only tools and deny rules, and only the designer's own Claude settings.
+ * the same read-only tools and deny rules, and only the designer's own Claude settings. The one
+ * exception is the design review, which builds its own arguments from `denyRules` in
+ * `design-review-claude.ts`: it needs `Read` alone and the designer's Figma connector.
  */
 
 export type RunClaude = (
