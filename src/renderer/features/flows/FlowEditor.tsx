@@ -148,6 +148,7 @@ export function FlowEditor({
 							takeDisabled={running}
 							flowId={existing?.id}
 							record={record}
+							variants={project.variants}
 							outdated={outdated}
 							onView={setViewing}
 							onOpenChange={setComparing}

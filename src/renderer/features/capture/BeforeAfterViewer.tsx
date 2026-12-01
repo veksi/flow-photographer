@@ -97,7 +97,7 @@ export function BeforeAfterViewer({
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const captures = record.screens[screenStoreKey(flow.id, screen.id)]?.captures ?? {};
-	const change = screenChange(captures);
+	const change = screenChange(captures, project.variants);
 	const [picked, setPicked] = useState<string | null>(null);
 	const [view, setView] = useState<View>('side');
 	const [position, setPosition] = useState(50);

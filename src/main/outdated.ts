@@ -1,5 +1,14 @@
+import { currentCaptures } from '../shared/changes.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
-import type { CaptureEntry, CaptureRecord, Flow, FlowList, OutdatedReport, ScreenOutdated } from '../shared/types.ts';
+import type {
+	CaptureEntry,
+	CaptureRecord,
+	Flow,
+	FlowList,
+	OutdatedReport,
+	ScreenOutdated,
+	Variants,
+} from '../shared/types.ts';
 import { comparedCommit, fetchFailedNotice, git } from './git.ts';
 import type { ComparedCommit, Git } from './git.ts';
 
@@ -56,9 +65,9 @@ interface Captured {
 
 /**
  * The live screens of active flows, in list order, that have a capture and whose last attempt reached
- * them.
+ * them. Only captures of the project's current variants count, unless the screen has none.
  */
-function capturedScreens(list: FlowList, record: CaptureRecord): Captured[] {
+function capturedScreens(list: FlowList, record: CaptureRecord, variants: Variants): Captured[] {
 	return list.flows
 		.filter((flow) => flow.state === 'active')
 		.flatMap((flow) =>
@@ -68,7 +77,7 @@ function capturedScreens(list: FlowList, record: CaptureRecord): Captured[] {
 					const key = screenStoreKey(flow.id, screen.id);
 					const stored = record.screens[key];
 					const outcome = stored?.last?.outcome;
-					const oldest = Object.values(stored?.captures ?? {}).reduce<CaptureEntry | null>(
+					const oldest = Object.values(currentCaptures(stored?.captures ?? {}, variants)).reduce<CaptureEntry | null>(
 						(found, entry) => (found === null || entry.takenAt < found.takenAt ? entry : found),
 						null
 					);
@@ -124,16 +133,19 @@ export async function checkOutdated({
 	appRepo,
 	list,
 	record,
+	variants,
 	runGit = git,
 	compared = (repo) => comparedCommit(repo, runGit),
 }: {
 	appRepo: string | null;
 	list: FlowList;
 	record: CaptureRecord;
+	/** The project's variants: a capture of any other is never taken again. */
+	variants: Variants;
 	runGit?: Git;
 	compared?: (appRepo: string) => Promise<ComparedCommit>;
 }): Promise<OutdatedReport> {
-	const screens = appRepo ? capturedScreens(list, record) : [];
+	const screens = appRepo ? capturedScreens(list, record, variants) : [];
 
 	if (!appRepo || !screens.length) return { commit: null, notice: null, screens: {} };
 

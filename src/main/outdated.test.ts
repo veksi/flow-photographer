@@ -12,7 +12,9 @@ import type {
 	Screen,
 	ScreenCaptures,
 	ScreenOutcome,
+	Variants,
 } from '../shared/types.ts';
+import { defaultVariants } from '../shared/variants.ts';
 import { fetchFailedNotice, git } from './git.ts';
 import type { Git } from './git.ts';
 import { checkOutdated, fileMatches } from './outdated.ts';
@@ -25,6 +27,9 @@ const files = {
 	'src/styles.css': 'body {}',
 	'README.md': 'one',
 };
+
+/** One variant, named `default`, as the records below are. */
+const variants = defaultVariants;
 
 const offers = screenStoreKey('offers', 'new-offer');
 const people = screenStoreKey('people', 'list');
@@ -123,7 +128,7 @@ function recording(fail?: (args: string[]) => boolean) {
 test('a change to a listed file marks the screen', async (t) => {
 	const r = await setup(t);
 	const published = await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
-	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) });
 
 	assert.deepEqual(report, {
 		commit: published,
@@ -138,7 +143,7 @@ test("a change elsewhere doesn't", async (t) => {
 
 	await r.publish({ 'README.md': 'two' });
 
-	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) });
 
 	assert.deepEqual(report.screens, { [offers]: fresh, [people]: fresh });
 });
@@ -148,13 +153,13 @@ test('a shared file marks every captured screen maybe outdated', async (t) => {
 	const maybe = { state: 'maybe-outdated', reason: 'src/styles.css changed.' };
 
 	await r.publish({ 'src/styles.css': 'body { color: red }' });
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
 		[offers]: maybe,
 		[people]: maybe,
 	});
 
 	await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
 		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
 		[people]: maybe,
 	});
@@ -167,7 +172,7 @@ test("an unknown commit gives Can't tell", async (t) => {
 		[people]: captured({ default: entry(r.taken) }),
 	});
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record })).screens, {
 		[offers]: { state: 'cant-tell', reason: reasons.gone },
 		[people]: fresh,
 	});
@@ -178,7 +183,7 @@ test('a short form of a real commit compares normally', async (t) => {
 
 	await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
 
-	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken.slice(0, 7)) });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken.slice(0, 7)) });
 
 	assert.deepEqual(report.screens, {
 		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
@@ -195,7 +200,7 @@ test("a short commit that is also a branch's name gives Can't tell, not fresh", 
 	await r.git(r.app, 'fetch', '--quiet');
 	await r.git(r.app, 'branch', short, published);
 
-	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(short) });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(short) });
 
 	assert.deepEqual(report.screens, {
 		[offers]: { state: 'cant-tell', reason: reasons.gone },
@@ -207,13 +212,13 @@ test("an empty files gives Can't tell", async (t) => {
 	const r = await setup(t);
 	const list = listOf([]);
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list, record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list, record: both(r.taken) })).screens, {
 		[offers]: fresh,
 		[people]: { state: 'cant-tell', reason: reasons.refresh },
 	});
 
 	await r.publish({ 'src/styles.css': 'body { color: red }' });
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list, record: both(r.taken) })).screens[people], {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list, record: both(r.taken) })).screens[people], {
 		state: 'maybe-outdated',
 		reason: 'src/styles.css changed.',
 	});
@@ -227,7 +232,7 @@ test('listed paths that are empty, `.`, absolute or go up match nothing', async 
 	// None of them is a usable path, so the flow has no files: it is not marked by every change.
 	const list = listOf(['', '.', './', '/', '/src/pages', '../people.tsx', 'src/../src']);
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list, record: both(r.taken) })).screens[people], {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list, record: both(r.taken) })).screens[people], {
 		state: 'cant-tell',
 		reason: reasons.refresh,
 	});
@@ -245,7 +250,39 @@ test("the oldest variant's commit counts", async (t) => {
 		}),
 	});
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record })).screens, {
+	const twoWidths: Variants = { widths: [390, 1440], themes: ['light'], languages: [] };
+
+	assert.deepEqual((await checkOutdated({ variants: twoWidths, appRepo: r.app, list: listOf(), record })).screens, {
+		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
+	});
+});
+
+test('a capture of a variant the project no longer has does not keep a screen outdated', async (t) => {
+	const r = await setup(t);
+	const later = await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
+	const themes: Variants = { widths: [1440], themes: ['light', 'dark'], languages: [] };
+	const record = recordOf({
+		[offers]: captured({
+			default: entry(r.taken, '2026-11-30T12:00:00.000Z'),
+			light: entry(later, '2026-11-30T13:00:00.000Z'),
+			dark: entry(later, '2026-11-30T13:00:00.000Z'),
+		}),
+	});
+
+	assert.deepEqual((await checkOutdated({ variants: themes, appRepo: r.app, list: listOf(), record })).screens, {
+		[offers]: fresh,
+	});
+});
+
+test('a screen with no capture of the current variants is marked from the ones it has', async (t) => {
+	const r = await setup(t);
+
+	await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
+
+	const themes: Variants = { widths: [1440], themes: ['light', 'dark'], languages: [] };
+	const record = recordOf({ [offers]: captured({ default: entry(r.taken) }) });
+
+	assert.deepEqual((await checkOutdated({ variants: themes, appRepo: r.app, list: listOf(), record })).screens, {
 		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
 	});
 });
@@ -272,14 +309,16 @@ test("no mark without a capture, after couldn't reach, on deleted screens and hi
 		[screenStoreKey('gone', 'page')]: captured(at),
 	});
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list, record })).screens, { [offers]: fresh });
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list, record })).screens, { [offers]: fresh });
 });
 
 test('a screen fixed after a broken recipe is marked', async (t) => {
 	const r = await setup(t);
 	const record = recordOf({ [offers]: captured({ default: entry(r.taken) }, 'recipe-fixed') });
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record })).screens, { [offers]: fresh });
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record })).screens, {
+		[offers]: fresh,
+	});
 });
 
 test('uncommitted changes are left out', async (t) => {
@@ -287,7 +326,7 @@ test('uncommitted changes are left out', async (t) => {
 
 	await writeFile(path.join(r.app, 'src/pages/offers.tsx'), 'my own edit');
 
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
 		[offers]: fresh,
 		[people]: fresh,
 	});
@@ -306,7 +345,7 @@ test('one diff per distinct commit', async (t) => {
 		[screenStoreKey('offers', 'edit')]: captured({ default: entry(second) }),
 		[people]: captured({ default: entry(r.taken) }),
 	});
-	const report = await checkOutdated({ appRepo: r.app, list, record, runGit });
+	const report = await checkOutdated({ variants, appRepo: r.app, list, record, runGit });
 
 	assert.equal(Object.keys(report.screens).length, 3);
 	assert.equal(calls.filter((args) => args[0] === 'diff').length, 2, JSON.stringify(calls));
@@ -319,7 +358,7 @@ test("a commit that isn't a hex SHA never reaches git", async (t) => {
 		[offers]: captured({ default: entry('--output=/tmp/x') }),
 		[people]: captured({ default: entry('HEAD~1') }),
 	});
-	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record, runGit });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record, runGit });
 	const noCommit = { state: 'cant-tell', reason: reasons.noCommit };
 
 	assert.deepEqual(report.screens, { [offers]: noCommit, [people]: noCommit });
@@ -328,11 +367,11 @@ test("a commit that isn't a hex SHA never reaches git", async (t) => {
 		JSON.stringify(calls)
 	);
 
-	const empty = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(null) });
+	const empty = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(null) });
 
 	assert.deepEqual(empty.screens, { [offers]: noCommit, [people]: noCommit });
 	for (const commit of ['ABCDEF0', 'abc123', 'a'.repeat(65), 'abc1234 ', 'g'.repeat(40)]) {
-		const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(commit) });
+		const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(commit) });
 
 		assert.deepEqual(report.screens[offers], noCommit, commit);
 	}
@@ -349,7 +388,7 @@ test('an app repo inside a bigger repo', async (t) => {
 
 	await r.publish({ 'apps/web/src/pages/offers.tsx': 'offers v2', 'README.md': 'two' });
 
-	assert.deepEqual((await checkOutdated({ appRepo, list: listOf(), record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo, list: listOf(), record: both(r.taken) })).screens, {
 		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
 		[people]: fresh,
 	});
@@ -361,7 +400,7 @@ test('renamed, deleted and folder entries still mark', async (t) => {
 	await r.git(r.publisher, 'mv', 'src/pages/offers.tsx', 'src/pages/offer.tsx');
 	await r.publish({});
 	await r.publish({ 'src/pages/people.tsx': null });
-	assert.deepEqual((await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
+	assert.deepEqual((await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken) })).screens, {
 		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
 		[people]: { state: 'outdated', reason: 'src/pages/people.tsx changed.' },
 	});
@@ -370,10 +409,13 @@ test('renamed, deleted and folder entries still mark', async (t) => {
 	const list = listOf(['src/pages/people.tsx'], ['src/pages/offers/']);
 
 	await folders.publish({ 'src/pages/offers/list.tsx': 'list v2' });
-	assert.deepEqual((await checkOutdated({ appRepo: folders.app, list, record: both(folders.taken) })).screens, {
-		[offers]: { state: 'outdated', reason: 'src/pages/offers/list.tsx changed.' },
-		[people]: fresh,
-	});
+	assert.deepEqual(
+		(await checkOutdated({ variants, appRepo: folders.app, list, record: both(folders.taken) })).screens,
+		{
+			[offers]: { state: 'outdated', reason: 'src/pages/offers/list.tsx changed.' },
+			[people]: fresh,
+		}
+	);
 
 	assert.equal(fileMatches('src/pages/offers-old.tsx', 'src/pages/offers'), false);
 	assert.equal(fileMatches('src/pages/offers/list.tsx', 'src/pages/offers'), true);
@@ -384,6 +426,7 @@ test('git failures', async (t) => {
 	const r = await setup(t);
 	const noRepo = { state: 'cant-tell', reason: reasons.noRepo };
 	const unread = await checkOutdated({
+		variants,
 		appRepo: r.app,
 		list: listOf(),
 		record: both(r.taken),
@@ -394,6 +437,7 @@ test('git failures', async (t) => {
 
 	const odd = recording();
 	const oddCompared = await checkOutdated({
+		variants,
 		appRepo: r.app,
 		list: listOf(),
 		record: both(r.taken),
@@ -405,6 +449,7 @@ test('git failures', async (t) => {
 	assert.deepEqual(odd.calls, []);
 
 	const stale = await checkOutdated({
+		variants,
 		appRepo: r.app,
 		list: listOf(),
 		record: both(r.taken),
@@ -421,16 +466,27 @@ test('git failures', async (t) => {
 	const diffFailed = { state: 'cant-tell', reason: reasons.diffFailed };
 
 	assert.deepEqual(
-		(await checkOutdated({ appRepo: r.app, list: listOf(), record: both(r.taken), runGit: failedDiff.runGit })).screens,
+		(
+			await checkOutdated({
+				variants,
+				appRepo: r.app,
+				list: listOf(),
+				record: both(r.taken),
+				runGit: failedDiff.runGit,
+			})
+		).screens,
 		{ [offers]: diffFailed, [people]: diffFailed }
 	);
 
 	const none = recording();
 
-	assert.deepEqual(await checkOutdated({ appRepo: null, list: listOf(), record: both(r.taken), runGit: none.runGit }), {
-		commit: null,
-		notice: null,
-		screens: {},
-	});
+	assert.deepEqual(
+		await checkOutdated({ variants, appRepo: null, list: listOf(), record: both(r.taken), runGit: none.runGit }),
+		{
+			commit: null,
+			notice: null,
+			screens: {},
+		}
+	);
 	assert.deepEqual(none.calls, []);
 });

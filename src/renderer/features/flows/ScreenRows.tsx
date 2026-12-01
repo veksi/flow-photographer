@@ -2,7 +2,7 @@ import { Button } from '../../ui/Button.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { screenChange } from '../../../shared/changes.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
-import type { CaptureRecord, OutdatedReport, ScreenKind } from '../../../shared/types.ts';
+import type { CaptureRecord, OutdatedReport, ScreenKind, Variants } from '../../../shared/types.ts';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
@@ -42,6 +42,7 @@ export function ScreenRows({
 	takeDisabled,
 	flowId,
 	record,
+	variants,
 	outdated,
 	onView,
 	onOpenChange,
@@ -66,6 +67,8 @@ export function ScreenRows({
 	flowId: string | undefined;
 	/** What the project's runs have taken so far. */
 	record: CaptureRecord | undefined;
+	/** The project's variants; captures of others are left out of the marks. */
+	variants: Variants;
 	/** Which screenshots no longer match the code. */
 	outdated: OutdatedReport | undefined;
 	/** Open the viewer of the saved screen with this id. */
@@ -168,7 +171,7 @@ export function ScreenRows({
 											)}
 											{saved && (
 												<ScreenMarks
-													change={screenChange(record?.screens[saved.storeKey]?.captures ?? {})}
+													change={screenChange(record?.screens[saved.storeKey]?.captures ?? {}, variants)}
 													outdated={outdated?.screens[saved.storeKey]}
 													onOpenChange={() => onOpenChange(saved.screenId)}
 												/>

@@ -217,6 +217,7 @@ function registerProjectHandlers() {
 			appRepo: project.appRepo,
 			list: await flows.get(project.id),
 			record: await captures.get(project.id),
+			variants: project.variants,
 		});
 	});
 	ipcMain.handle(channels.getRecipes, (_event, id) => recipes.get(projectId(id)));

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { CaptureRecord, OutdatedReport } from '../../../shared/types.ts';
+import type { CaptureRecord, OutdatedReport, Variants } from '../../../shared/types.ts';
 import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
@@ -31,6 +31,7 @@ export function ScreensPanel({
 	takeDisabled,
 	flowId,
 	record,
+	variants,
 	outdated,
 	onView,
 	onOpenChange,
@@ -48,6 +49,7 @@ export function ScreensPanel({
 	takeDisabled: boolean;
 	flowId: string | undefined;
 	record: CaptureRecord | undefined;
+	variants: Variants;
 	outdated: OutdatedReport | undefined;
 	onView: (screenId: string) => void;
 	onOpenChange: (screenId: string) => void;
@@ -133,6 +135,7 @@ export function ScreensPanel({
 				takeDisabled={takeDisabled}
 				flowId={flowId}
 				record={record}
+				variants={variants}
 				outdated={outdated}
 				onView={onView}
 				onOpenChange={onOpenChange}

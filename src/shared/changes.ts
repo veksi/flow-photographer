@@ -1,4 +1,5 @@
-import type { CaptureCompare, CaptureEntry, CaptureRecord, CompareResult } from './types.ts';
+import type { CaptureCompare, CaptureEntry, CaptureRecord, CompareResult, Variants } from './types.ts';
+import { variantList } from './variants.ts';
 
 export interface ScreenChange {
 	result: CompareResult;
@@ -16,9 +17,27 @@ function weight({ result, changedShare, sizeChanged }: CaptureCompare): number {
 	return 2 + (sizeChanged || changedShare === null ? Infinity : changedShare);
 }
 
-/** The screen's change over its latest captures: the most changed variant; null when none has a comparison. */
-export function screenChange(captures: Record<string, CaptureEntry>): ScreenChange | null {
-	const compared = Object.entries(captures).flatMap(([variant, entry]) =>
+/**
+ * A screen's captures of the project's current variants. A capture of a variant the project no longer has (its
+ * widths, themes or languages changed since) is never taken again, so it would keep its old state for good. When
+ * the screen has no capture of a current variant, all of its captures count.
+ */
+export function currentCaptures(
+	captures: Record<string, CaptureEntry>,
+	variants: Variants
+): Record<string, CaptureEntry> {
+	const names = new Set(variantList(variants).map((variant) => variant.name));
+	const current = Object.entries(captures).filter(([name]) => names.has(name));
+
+	return current.length ? Object.fromEntries(current) : captures;
+}
+
+/**
+ * The screen's change over its latest captures of the project's current variants: the most changed variant; null
+ * when none has a comparison.
+ */
+export function screenChange(captures: Record<string, CaptureEntry>, variants: Variants): ScreenChange | null {
+	const compared = Object.entries(currentCaptures(captures, variants)).flatMap(([variant, entry]) =>
 		entry.compare ? [{ variant, compare: entry.compare }] : []
 	);
 	let best: (typeof compared)[number] | undefined;
