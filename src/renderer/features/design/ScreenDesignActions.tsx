@@ -6,6 +6,7 @@ import { variantList } from '../../../shared/variants.ts';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys, useDesignLinks } from '../../lib/queries.ts';
+import { errorText } from '../../lib/text.ts';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { Menu } from '../../ui/Menu.tsx';
 import { useCapture } from '../capture/useCapture.ts';
@@ -32,6 +33,8 @@ export function ScreenDesignActions({
 	const bridge = useBridge();
 	const client = useQueryClient();
 	const [linking, setLinking] = useState(false);
+	// What went wrong with the last unlink; cleared by the next menu action.
+	const [failure, setFailure] = useState('');
 	const key = screenStoreKey(flowId, screenId);
 	const link = useDesignLinks(project.id).data?.[key] ?? null;
 	const { record } = useCapture(project);
@@ -39,26 +42,39 @@ export function ScreenDesignActions({
 	const captured = compareVariant(variantList(project.variants), record?.screens[key]?.captures, null) !== null;
 
 	async function unlink() {
+		setFailure('');
 		try {
 			await bridge.unlinkDesign(project.id, flowId, screenId);
-		} finally {
-			await Promise.all([
-				client.invalidateQueries({ queryKey: keys.designLinks(project.id) }),
-				client.invalidateQueries({ queryKey: ['designReview', project.id] }),
-			]);
+		} catch (error) {
+			setFailure(`Couldn't unlink the design frame: ${errorText(error)}`);
 		}
+		await Promise.all([
+			client.invalidateQueries({ queryKey: keys.designLinks(project.id) }),
+			client.invalidateQueries({ queryKey: ['designReview', project.id] }),
+		]);
 	}
 
 	return (
 		<>
+			{failure && (
+				<span role="alert" className="self-center text-xs text-bad-fg">
+					{failure}
+				</span>
+			)}
 			{link && captured && (
 				<IconButton aria-label="Compare with design" icon="compare" iconSize={16} size="small" onClick={onCompare} />
 			)}
 			<Menu
 				label="More actions"
 				items={[
-					{ label: 'Link design frame…', onSelect: () => setLinking(true) },
-					...(link ? [{ label: 'Unlink design frame', onSelect: () => void unlink().catch(() => {}) }] : []),
+					{
+						label: 'Link design frame…',
+						onSelect: () => {
+							setFailure('');
+							setLinking(true);
+						},
+					},
+					...(link ? [{ label: 'Unlink design frame', onSelect: () => void unlink() }] : []),
 				]}
 			/>
 			{linking && (

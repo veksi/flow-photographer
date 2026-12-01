@@ -139,6 +139,23 @@ describe('ScreenDesignActions', () => {
 		await waitFor(() => expect(vi.mocked(bridge.getDesignLinks).mock.calls.length).toBeGreaterThan(loads));
 	});
 
+	test('a failed unlink says so in an alert, keeps the link, and clears on the next menu action', async () => {
+		const { bridge, user } = setup({ linked: true, captured: true });
+
+		vi.mocked(bridge.unlinkDesign).mockRejectedValueOnce(new Error('disk full'));
+		await screen.findByRole('button', { name: 'Compare with design' });
+
+		await user.click(menuButton());
+		await user.click(screen.getByRole('menuitem', { name: 'Unlink design frame' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't unlink the design frame: disk full");
+		expect(screen.getByRole('button', { name: 'Compare with design' })).toBeInTheDocument();
+
+		await user.click(menuButton());
+		await user.click(screen.getByRole('menuitem', { name: 'Link design frame…' }));
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
 	test('linked without a capture has no compare button', async () => {
 		const { bridge } = setup({ linked: true, captured: false });
 
