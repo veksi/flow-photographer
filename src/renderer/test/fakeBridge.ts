@@ -9,6 +9,7 @@ import type {
 	LoginEvent,
 	Project,
 	ScanEvent,
+	SharePreview,
 } from '../../shared/types.ts';
 
 /** A project for tests. Values are made up. */
@@ -35,6 +36,23 @@ export const designLinkFixture: DesignLink = {
 	nodeId: '1:2',
 	url: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Shop?node-id=1-2',
 };
+
+/** A share's preview for tests. Values are made up. */
+export function previewFixture(overrides: Partial<SharePreview> = {}): SharePreview {
+	return {
+		projectId: 'alpha',
+		name: 'Alpha',
+		host: 'alpha.example.com',
+		flows: 2,
+		hiddenFlows: 1,
+		screens: 5,
+		hiddenScreens: 4,
+		recipes: 2,
+		designLinks: 1,
+		existing: null,
+		...overrides,
+	};
+}
 
 export const emptyFlows: FlowList = {
 	scannedAt: null,
@@ -126,6 +144,17 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 
 			return () => void designReviewListeners.delete(callback);
 		}),
+		copyShareCode: vi.fn(async () => ({ length: 1200, long: false })),
+		exportShareFile: vi.fn(async (): Promise<string | null> => null),
+		readClipboardShare: vi.fn(async () => ({
+			ok: false as const,
+			error: 'The clipboard holds no Flow Photographer share.',
+		})),
+		pickShareFile: vi.fn(async () => null),
+		previewShare: vi.fn(async () => ({ ok: true as const, preview: previewFixture() })),
+		importShare: vi.fn(async () => ({ ok: true as const, project: projectFixture() })),
+		getShareDifferences: vi.fn(async () => ({ ok: true as const, differences: [] })),
+		applyShareChoices: vi.fn(async () => ({ ok: true as const, project: projectFixture(), loggedOut: false })),
 		...overrides,
 	};
 

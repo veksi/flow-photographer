@@ -11,10 +11,14 @@ import {
 	itemId,
 	linkText,
 	projectId,
+	importMode,
 	projectInput,
+	shareChoiceMap,
+	shareText,
 	variantName,
 	variantsChoice,
 } from './ipc-input.ts';
+import { maxShareBytes } from './share-format.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
@@ -277,5 +281,40 @@ test('flag passes true and false and refuses anything else', () => {
 
 	for (const bad of ['true', 1, 0, null, undefined, {}]) {
 		assert.throws(() => flag(bad), /Not true or false/, JSON.stringify(bad));
+	}
+});
+
+test('shareText passes a share of sane size and refuses anything else', () => {
+	assert.equal(shareText('flowphoto:1:abc'), 'flowphoto:1:abc');
+
+	for (const bad of ['', 5, null, ['x'], 'x'.repeat(maxShareBytes + 1)]) {
+		assert.throws(
+			() => shareText(bad),
+			/^Error: Not a share\.$/,
+			typeof bad === 'string' ? `${bad.length}` : String(bad)
+		);
+	}
+});
+
+test('importMode is new or copy', () => {
+	assert.equal(importMode('new'), 'new');
+	assert.equal(importMode('copy'), 'copy');
+
+	for (const bad of ['update', '', 1]) {
+		assert.throws(() => importMode(bad), /^Error: Not an import mode\.$/, String(bad));
+	}
+});
+
+test('shareChoiceMap takes a plain map of review choices, rebuilt', () => {
+	const choices = { '["setting","name"]': 'theirs' };
+	const checked = shareChoiceMap(JSON.parse(JSON.stringify(choices)));
+
+	assert.deepEqual(checked, choices);
+	assert.equal(Object.getPrototypeOf(checked), Object.prototype);
+
+	const many = Object.fromEntries(Array.from({ length: 20_001 }, (_, i) => [`k${i}`, 'mine']));
+
+	for (const bad of [[], null, 'x', { a: 'yes' }, { ['k'.repeat(2001)]: 'mine' }, { '': 'mine' }, many]) {
+		assert.throws(() => shareChoiceMap(bad), /^Error: Not a list of choices\.$/);
 	}
 });

@@ -4,21 +4,26 @@ import {
 	conflictChoices,
 	detectors,
 	imageKinds,
+	importModes,
 	projectFields,
+	shareChoices,
 } from '../shared/types.ts';
 import type {
 	CaptureScope,
 	ConflictChoice,
 	FlowEdit,
 	ImageKind,
+	ImportMode,
 	Masking,
 	ProjectInput,
 	ScreenRef,
+	ShareChoice,
 	Variants,
 } from '../shared/types.ts';
 import { variantList } from '../shared/variants.ts';
 import { maxLinkLength } from './design-link.ts';
 import { uuidPattern } from './projects.ts';
+import { maxShareBytes } from './share-format.ts';
 
 /**
  * Checks on what the window sends. The window is not trusted: every value it passes over IPC goes
@@ -225,4 +230,43 @@ export function flag(value: unknown): boolean {
 	if (typeof value !== 'boolean') throw new Error('Not true or false.');
 
 	return value;
+}
+
+/** Share text (a code or a file's JSON) of sane size. `decodeShare` and `checkBundle` in main read it. */
+export function shareText(value: unknown): string {
+	if (typeof value !== 'string' || value.length < 1 || value.length > maxShareBytes) throw new Error('Not a share.');
+
+	return value;
+}
+
+export function importMode(value: unknown): ImportMode {
+	const mode = importModes.find((item) => item === value);
+
+	if (!mode) throw new Error('Not an import mode.');
+
+	return mode;
+}
+
+const maxChoices = 20_000;
+const maxChoiceKey = 2000;
+
+/** The review's choices: a plain map of item ids to choices, rebuilt so no prototype or extra comes through. */
+export function shareChoiceMap(value: unknown): Record<string, ShareChoice> {
+	const fail = () => new Error('Not a list of choices.');
+
+	if (!isRecord(value)) throw fail();
+
+	const entries = Object.entries(value);
+
+	if (entries.length > maxChoices) throw fail();
+
+	return Object.fromEntries(
+		entries.map(([key, choice]) => {
+			const known = shareChoices.find((item) => item === choice);
+
+			if (!known || key.length < 1 || key.length > maxChoiceKey) throw fail();
+
+			return [key, known];
+		})
+	);
 }

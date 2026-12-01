@@ -57,6 +57,15 @@ const bridge: FlowBridge = {
 		ipcRenderer.invoke(channels.startDesignReview, projectId, flowId, screenId),
 	cancelDesignReview: () => ipcRenderer.invoke(channels.cancelDesignReview),
 	onDesignReviewState: (callback) => subscribe(channels.onDesignReviewState, callback),
+	copyShareCode: (projectId) => ipcRenderer.invoke(channels.copyShareCode, projectId),
+	exportShareFile: (projectId) => ipcRenderer.invoke(channels.exportShareFile, projectId),
+	readClipboardShare: () => ipcRenderer.invoke(channels.readClipboardShare),
+	pickShareFile: () => ipcRenderer.invoke(channels.pickShareFile),
+	previewShare: (text) => ipcRenderer.invoke(channels.previewShare, text),
+	importShare: (text, mode) => ipcRenderer.invoke(channels.importShare, text, mode),
+	getShareDifferences: (projectId, text) => ipcRenderer.invoke(channels.getShareDifferences, projectId, text),
+	applyShareChoices: (projectId, text, choices) =>
+		ipcRenderer.invoke(channels.applyShareChoices, projectId, text, choices),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

@@ -1,6 +1,6 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
 import type { LinkDesignResult } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
@@ -20,10 +20,13 @@ import {
 	flag,
 	flowEdits,
 	imageKind,
+	importMode,
 	itemId,
 	linkText,
 	projectId,
 	projectInput,
+	shareChoiceMap,
+	shareText,
 	variantName,
 	variantsChoice,
 } from './ipc-input.ts';
@@ -34,6 +37,8 @@ import { createRecipeStore } from './recipes.ts';
 import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
 import { checkSetup, figmaItem } from './setup-check.ts';
+import { clipboardShare, copyResult, createShareManager } from './share.ts';
+import { maxShareBytes, shareMessages } from './share-format.ts';
 import { loadShellPath } from './shell-path.ts';
 import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, createUpdater } from './updater.ts';
@@ -162,6 +167,19 @@ function registerProjectHandlers() {
 		checkSession: (id) => login.check(id),
 	});
 
+	const share = createShareManager({
+		projects: store,
+		flows,
+		recipes,
+		design,
+		busy: (id) =>
+			scan.runningProjectId() === id
+				? 'Wait for the scan to finish.'
+				: capture.runningProjectId() === id
+					? 'Wait for the screenshots to finish.'
+					: null,
+	});
+
 	ipcMain.handle(channels.appInfo, async () => ({
 		version: app.getVersion(),
 		commit: await updater.currentCommit(),
@@ -285,6 +303,50 @@ function registerProjectHandlers() {
 			void reviews.start(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) })
 	);
 	ipcMain.handle(channels.cancelDesignReview, () => reviews.cancel());
+	ipcMain.handle(channels.copyShareCode, async (_event, id) => {
+		const code = await share.code(projectId(id));
+
+		await clipboard.writeText(code);
+
+		return copyResult(code);
+	});
+	ipcMain.handle(channels.exportShareFile, async (event, id) => {
+		const { fileName, text } = await share.file(projectId(id));
+		const window = BrowserWindow.fromWebContents(event.sender);
+		const options: Electron.SaveDialogOptions = {
+			defaultPath: path.join(app.getPath('downloads'), fileName),
+			filters: [{ name: 'Flow Photographer share', extensions: ['json'] }],
+		};
+		const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+
+		if (result.canceled || !result.filePath) return null;
+		await writeFile(result.filePath, text);
+
+		return result.filePath;
+	});
+	// The clipboard's text reaches the window only when it looks like a share.
+	ipcMain.handle(channels.readClipboardShare, async () => clipboardShare(await clipboard.readText()));
+	ipcMain.handle(channels.pickShareFile, async (event) => {
+		const window = BrowserWindow.fromWebContents(event.sender);
+		const options: Electron.OpenDialogOptions = {
+			properties: ['openFile'],
+			filters: [{ name: 'Flow Photographer share', extensions: ['json'] }],
+		};
+		const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+		const file = result.canceled ? undefined : result.filePaths[0];
+
+		if (!file) return null;
+		// A file over the limit is never read.
+		if ((await stat(file)).size > maxShareBytes) return { ok: false, error: shareMessages.tooBig };
+
+		return { ok: true, text: await readFile(file, 'utf8') };
+	});
+	ipcMain.handle(channels.previewShare, (_event, text) => share.preview(shareText(text)));
+	ipcMain.handle(channels.importShare, (_event, text, mode) => share.importShare(shareText(text), importMode(mode)));
+	ipcMain.handle(channels.getShareDifferences, (_event, id, text) => share.differences(projectId(id), shareText(text)));
+	ipcMain.handle(channels.applyShareChoices, (_event, id, text, choices) =>
+		share.apply(projectId(id), shareText(text), shareChoiceMap(choices))
+	);
 	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 

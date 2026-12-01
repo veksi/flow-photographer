@@ -1,20 +1,26 @@
 import type {
 	AppInfo,
+	ApplyShareResult,
 	ApplyUpdateResult,
 	CaptureEvent,
 	CaptureRecord,
 	CaptureScope,
 	ConflictChoice,
+	CopyShareResult,
 	DesignLink,
 	DesignReviewEvent,
 	DesignReviewView,
+	DifferencesResult,
 	FlowEdit,
 	FlowList,
 	ImageKind,
+	ImportMode,
+	ImportResult,
 	InstallResult,
 	LinkDesignResult,
 	LoginEvent,
 	OutdatedReport,
+	PreviewResult,
 	Project,
 	ProjectInput,
 	ProjectList,
@@ -24,6 +30,8 @@ import type {
 	ScanEvent,
 	SessionStatus,
 	SetupItem,
+	ShareChoice,
+	ShareTextResult,
 	UpdateStatus,
 	Variants,
 } from './types.ts';
@@ -68,6 +76,14 @@ export const channels = {
 	startDesignReview: 'design:start',
 	cancelDesignReview: 'design:cancel',
 	onDesignReviewState: 'design:state',
+	copyShareCode: 'share:copy',
+	exportShareFile: 'share:export',
+	readClipboardShare: 'share:read-clipboard',
+	pickShareFile: 'share:pick-file',
+	previewShare: 'share:preview',
+	importShare: 'share:import',
+	getShareDifferences: 'share:differences',
+	applyShareChoices: 'share:apply',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -125,4 +141,22 @@ export interface FlowBridge {
 	startDesignReview: (projectId: string, flowId: string, screenId: string) => Promise<void>;
 	cancelDesignReview: () => Promise<void>;
 	onDesignReviewState: (callback: (event: DesignReviewEvent) => void) => () => void;
+	/** Puts the project's share code on the clipboard; the window only asks. */
+	copyShareCode: (projectId: string) => Promise<CopyShareResult>;
+	/** Saves the project's share as a JSON file; the saved path, or null when the save dialog was cancelled. */
+	exportShareFile: (projectId: string) => Promise<string | null>;
+	/** The clipboard's text, only when it looks like a share. */
+	readClipboardShare: () => Promise<ShareTextResult>;
+	/** A chosen share file's text; null when the open dialog was cancelled. */
+	pickShareFile: () => Promise<ShareTextResult | null>;
+	/** What a share holds, before anything is saved. Main reads and checks it; the window never parses it. */
+	previewShare: (text: string) => Promise<PreviewResult>;
+	importShare: (text: string, mode: ImportMode) => Promise<ImportResult>;
+	/** Update mine: what the share would change in the project. */
+	getShareDifferences: (projectId: string, text: string) => Promise<DifferencesResult>;
+	applyShareChoices: (
+		projectId: string,
+		text: string,
+		choices: Record<string, ShareChoice>
+	) => Promise<ApplyShareResult>;
 }
