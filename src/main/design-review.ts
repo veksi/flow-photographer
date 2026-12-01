@@ -155,8 +155,9 @@ export function createDesignReviewManager({
 		} catch (error) {
 			send('failed', error instanceof Error ? error.message : String(error));
 		} finally {
-			if (folder) await rm(folder, { recursive: true, force: true });
+			// First: a folder that can't be removed must not block every later comparison.
 			running = null;
+			if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
 		}
 	}
 

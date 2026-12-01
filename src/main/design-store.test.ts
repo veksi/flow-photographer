@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type { DesignFile, DesignLink, ScreenRef, StoredDesignReview } from '../shared/types.ts';
 import { createDesignStore } from './design-store.ts';
@@ -40,8 +41,10 @@ const reviewOf = (bytes: Buffer, link = linkX): StoredDesignReview => ({
 	at: '2026-11-30T10:00:00.000Z',
 });
 
-async function setup() {
-	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-design-'));
+async function setup(t: TestContext) {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'design-store-test-'));
+
+	t.after(() => rm(dataDir, { recursive: true, force: true }));
 	const file = path.join(dataDir, 'design', `${projectId}.json`);
 	const images = path.join(dataDir, 'design', projectId);
 	const imagesIn = () => readdir(images).catch(() => [] as string[]);
@@ -55,8 +58,8 @@ const exists = (file: string) =>
 		() => false
 	);
 
-test('links and reviews are kept in separate maps', async () => {
-	const { dataDir, file, store } = await setup();
+test('links and reviews are kept in separate maps', async (t) => {
+	const { dataDir, file, store } = await setup(t);
 	const review = reviewOf(png);
 
 	await store.link(projectId, x, linkX);
@@ -71,14 +74,14 @@ test('links and reviews are kept in separate maps', async () => {
 	assert.deepEqual(await store.reviewImage(projectId, review.sha256), png);
 });
 
-test('an unknown project reads as empty', async () => {
-	const { store } = await setup();
+test('an unknown project reads as empty', async (t) => {
+	const { store } = await setup(t);
 
 	assert.deepEqual(await store.get(projectId), { version: 1, links: {}, reviews: {} });
 });
 
-test('linking again keeps the review', async () => {
-	const { store } = await setup();
+test('linking again keeps the review', async (t) => {
+	const { store } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	await store.saveReview(projectId, x, reviewOf(png), png);
@@ -90,8 +93,8 @@ test('linking again keeps the review', async () => {
 	assert.deepEqual(file.reviews[keyX], reviewOf(png));
 });
 
-test('unlink removes the link, the review and its image, and leaves other screens alone', async () => {
-	const { store, images, imagesIn } = await setup();
+test('unlink removes the link, the review and its image, and leaves other screens alone', async (t) => {
+	const { store, images, imagesIn } = await setup(t);
 	const [reviewX, reviewY] = [reviewOf(png), reviewOf(otherPng)];
 
 	await store.link(projectId, x, linkX);
@@ -108,8 +111,8 @@ test('unlink removes the link, the review and its image, and leaves other screen
 	assert.equal(await store.reviewImage(projectId, reviewX.sha256), null);
 });
 
-test('an image that another review names stays when one review goes', async () => {
-	const { store, imagesIn } = await setup();
+test('an image that another review names stays when one review goes', async (t) => {
+	const { store, imagesIn } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	await store.link(projectId, y, linkX);
@@ -120,8 +123,8 @@ test('an image that another review names stays when one review goes', async () =
 	assert.deepEqual(await imagesIn(), [`${sha(png)}.png`]);
 });
 
-test('a review for a screen with no link is not stored', async () => {
-	const { store, file, imagesIn } = await setup();
+test('a review for a screen with no link is not stored', async (t) => {
+	const { store, file, imagesIn } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	assert.equal(await store.saveReview(projectId, y, reviewOf(otherPng), otherPng), false);
@@ -131,8 +134,8 @@ test('a review for a screen with no link is not stored', async () => {
 	assert.equal(JSON.parse(await readFile(file, 'utf8')).reviews[keyY], undefined);
 });
 
-test('a newer review replaces the image of the one before', async () => {
-	const { store, images, imagesIn } = await setup();
+test('a newer review replaces the image of the one before', async (t) => {
+	const { store, images, imagesIn } = await setup(t);
 	const [older, newer] = [reviewOf(png), reviewOf(otherPng)];
 
 	await store.link(projectId, x, linkX);
@@ -144,8 +147,8 @@ test('a newer review replaces the image of the one before', async () => {
 	assert.deepEqual((await store.get(projectId)).reviews[keyX], newer);
 });
 
-test('saving the same image again keeps it', async () => {
-	const { store, imagesIn } = await setup();
+test('saving the same image again keeps it', async (t) => {
+	const { store, imagesIn } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	await store.saveReview(projectId, x, reviewOf(png), png);
@@ -154,16 +157,16 @@ test('saving the same image again keeps it', async () => {
 	assert.deepEqual(await imagesIn(), [`${sha(png)}.png`]);
 });
 
-test('reviewImage refuses anything but a sha256', async () => {
-	const { store } = await setup();
+test('reviewImage refuses anything but a sha256', async (t) => {
+	const { store } = await setup(t);
 
 	for (const name of ['../x', 'ABC', 'A'.repeat(64), `${'a'.repeat(63)}/`, '']) {
 		assert.equal(await store.reviewImage(projectId, name), null);
 	}
 });
 
-test('a damaged file is kept aside and reads as empty', async () => {
-	const { store, file } = await setup();
+test('a damaged file is kept aside and reads as empty', async (t) => {
+	const { store, file } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	await writeFile(file, '{ not json');
@@ -172,8 +175,8 @@ test('a damaged file is kept aside and reads as empty', async () => {
 	assert.equal((await readdir(path.dirname(file))).filter((name) => name.includes('.damaged-')).length, 1);
 });
 
-test('entries that do not check out are dropped on read', async () => {
-	const { file, dataDir } = await setup();
+test('entries that do not check out are dropped on read', async (t) => {
+	const { file, dataDir } = await setup(t);
 	const good = reviewOf(png);
 	const stored = {
 		version: 1,
@@ -213,8 +216,8 @@ test('entries that do not check out are dropped on read', async () => {
 	assert.deepEqual(read.reviews[keyX]?.result.differences, good.result.differences);
 });
 
-test('remove deletes the file and the image folder', async () => {
-	const { store, file, images } = await setup();
+test('remove deletes the file and the image folder', async (t) => {
+	const { store, file, images } = await setup(t);
 
 	await store.link(projectId, x, linkX);
 	await store.saveReview(projectId, x, reviewOf(png), png);
@@ -225,8 +228,8 @@ test('remove deletes the file and the image folder', async () => {
 	await store.remove(projectId);
 });
 
-test('a project id that is not a UUID is refused', async () => {
-	const { store } = await setup();
+test('a project id that is not a UUID is refused', async (t) => {
+	const { store } = await setup(t);
 
 	await assert.rejects(store.get('../x'), /Not a project id/);
 	await assert.rejects(store.link('../x', x, linkX), /Not a project id/);

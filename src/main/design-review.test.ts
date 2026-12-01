@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -578,4 +578,26 @@ test('a screen unlinked during the run gets no review', async (t) => {
 	assert.deepEqual(await readdir(path.join(s.dataDir, 'design', s.projectId)).catch(() => []), []);
 	assert.deepEqual(s.figmaCalls.worked, []);
 	assert.ok(await gone(String(s.calls[0]?.cwd)));
+});
+
+test('a temp folder that cannot be removed does not block the next comparison', async (t) => {
+	// Claude's folder turns read-only, so removing the screenshot in it fails.
+	const lockFolder: Answer = async (call) => {
+		t.after(async () => {
+			await chmod(call.cwd, 0o700);
+			await rm(call.cwd, { recursive: true, force: true });
+		});
+		await chmod(call.cwd, 0o500);
+
+		return goodAnswer();
+	};
+	const s = await setup(t, { answers: [lockFolder, () => goodAnswer()] });
+
+	await s.manager.start(s.projectId, ref);
+	assert.equal(s.events.at(-1)?.state, 'done');
+	assert.equal(await gone(String(s.calls[0]?.cwd)), false, 'the folder is still there');
+
+	await s.manager.start(s.projectId, ref);
+	assert.equal(s.events.at(-1)?.state, 'done');
+	assert.equal(s.calls.length, 2);
 });
