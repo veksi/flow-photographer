@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '../../ui/Button.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { screenChange } from '../../../shared/changes.ts';
@@ -46,6 +47,7 @@ export function ScreenRows({
 	outdated,
 	onView,
 	onOpenChange,
+	trailing,
 }: {
 	rows: ScreenRow[];
 	/** Keys of the rows to show. */
@@ -75,6 +77,8 @@ export function ScreenRows({
 	onView: (screenId: string) => void;
 	/** Open what changed on the saved screen with this id. */
 	onOpenChange: (screenId: string) => void;
+	/** Extra actions at the end of a saved, live row's buttons. */
+	trailing?: (screenId: string) => ReactNode;
 }) {
 	const numbers = rows.reduce<number[]>(
 		(all, row, index) => [...all, (all[index - 1] ?? 0) + (row.deleted ? 0 : 1)],
@@ -216,6 +220,7 @@ export function ScreenRows({
 								onClick={() => below !== undefined && onMove(index, below)}
 							/>
 							<IconButton aria-label="Remove screen" icon="trash" size="small" onClick={() => onRemove(row.key)} />
+							{saved && trailing?.(saved.screenId)}
 						</span>
 					</li>
 				);

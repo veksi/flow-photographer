@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { Flow, OutdatedReport, Variants } from '../../../shared/types.ts';
-import { emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
+import { designLinkFixture, emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
 import { stackText } from './stackLabels.ts';
@@ -372,6 +372,36 @@ describe('Re-take outdated', () => {
 
 		expect(bridge.getOutdated).toHaveBeenCalled();
 		expect(screen.queryByText(/Couldn't fetch/)).not.toBeInTheDocument();
+	});
+});
+
+describe('design links on the project page', () => {
+	test('stay quiet: nothing outside the flow editor mentions a design frame or comparing', async () => {
+		const key = screenStoreKey('a', 's1');
+		const { bridge } = renderWithApp(
+			<ProjectPage project={projectFixture()} onEdit={() => {}} onEditFlow={() => {}} />,
+			{
+				bridge: fakeBridge({
+					getDesignLinks: vi.fn(async () => ({ [key]: designLinkFixture })),
+					getCaptures: vi.fn(async () => ({
+						version: 1 as const,
+						lastRun: null,
+						screens: { [key]: { captures: {}, last: null } },
+					})),
+				}),
+			}
+		);
+
+		await waitFor(() => expect(bridge.getCaptures).toHaveBeenCalled());
+
+		const nudge = /design frame|compare with design/i;
+
+		expect(document.body.textContent).not.toMatch(nudge);
+		expect(
+			Array.from(document.querySelectorAll('[aria-label]')).filter((element) =>
+				nudge.test(element.getAttribute('aria-label') ?? '')
+			)
+		).toEqual([]);
 	});
 });
 

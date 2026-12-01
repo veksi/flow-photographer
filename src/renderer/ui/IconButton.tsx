@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentProps } from 'react';
 import { Icon, type IconName } from './Icon.tsx';
 
 const sizes = { normal: 'size-8', small: 'size-[30px]' };
@@ -10,7 +10,7 @@ export function IconButton({
 	size = 'normal',
 	className,
 	...rest
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'children'> & {
+}: Omit<ComponentProps<'button'>, 'aria-label' | 'children'> & {
 	'aria-label': string;
 	icon: IconName;
 	iconSize?: number;

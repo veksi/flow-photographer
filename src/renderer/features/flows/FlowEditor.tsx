@@ -6,6 +6,7 @@ import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { BeforeAfterViewer } from '../capture/BeforeAfterViewer.tsx';
 import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
+import { ScreenDesignActions } from '../design/ScreenDesignActions.tsx';
 import { useOutdated } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { EditorBar } from './EditorBar.tsx';
@@ -54,6 +55,8 @@ export function FlowEditor({
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [comparing, setComparing] = useState<string | null>(null);
+	// The screen whose design comparison is open. Nothing reads it yet, so only the setter is bound.
+	const [, setReviewing] = useState<string | null>(null);
 	const { running, record } = useCapture(project);
 	// Reads the report the project page checked; asking again would fetch the app repo for every flow opened.
 	const outdated = useOutdated(project.id, false).data;
@@ -152,6 +155,19 @@ export function FlowEditor({
 							outdated={outdated}
 							onView={setViewing}
 							onOpenChange={setComparing}
+							// A screen of an ignored or deleted flow can't be linked: main refuses it.
+							trailing={
+								existing?.state === 'active'
+									? (screenId) => (
+											<ScreenDesignActions
+												project={project}
+												flowId={existing.id}
+												screenId={screenId}
+												onCompare={() => setReviewing(screenId)}
+											/>
+										)
+									: undefined
+							}
 						/>
 					</div>
 					<FlowSidePanel

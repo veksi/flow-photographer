@@ -12,7 +12,9 @@ export type IconName =
 	| 'close'
 	| 'check'
 	| 'camera'
-	| 'duplicate';
+	| 'duplicate'
+	| 'more'
+	| 'compare';
 
 type Drawing = { box: number; width?: number; filled?: boolean; shapes: ReactNode };
 
@@ -65,6 +67,27 @@ const drawings: Record<IconName, Drawing> = {
 			<>
 				<rect x="2.5" y="4.5" width="9" height="11" />
 				<rect x="8.5" y="2.5" width="9" height="11" />
+			</>
+		),
+	},
+	more: {
+		box: 16,
+		filled: true,
+		shapes: (
+			<>
+				<circle cx="3" cy="8" r="1.4" />
+				<circle cx="8" cy="8" r="1.4" />
+				<circle cx="13" cy="8" r="1.4" />
+			</>
+		),
+	},
+	compare: {
+		box: 20,
+		width: 1.3,
+		shapes: (
+			<>
+				<rect x="1.5" y="4.5" width="10" height="11" />
+				<rect x="8.5" y="4.5" width="10" height="11" />
 			</>
 		),
 	},

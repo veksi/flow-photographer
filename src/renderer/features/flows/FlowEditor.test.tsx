@@ -12,7 +12,7 @@ import type {
 } from '../../../shared/types.ts';
 import { bestEffort } from '../capture/changeText.ts';
 import { createQueryClient, keys } from '../../lib/queries.ts';
-import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
+import { designLinkFixture, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { FlowEditor } from './FlowEditor.tsx';
 
@@ -1141,5 +1141,71 @@ describe('FlowEditor', () => {
 			expect(bridge.getOutdated).toHaveBeenCalledTimes(1);
 			expect(bridge.getOutdated).toHaveBeenCalledWith('alpha');
 		});
+	});
+});
+
+describe('FlowEditor design actions', () => {
+	const flow = flowFixture('offers', [screenFixture('summary', 'Summary'), screenFixture('list', 'List')]);
+	const entry = {
+		file: '/tmp/alpha/offers/default.png',
+		takenAt: '2026-11-30T10:00:00.000Z',
+		commit: 'abc1234',
+		sha256: 'hash',
+		width: 1440,
+		height: 900,
+		masked: { counts: { email: 0, iban: 0, phone: 0, card: 0, secret: 0 }, selectors: {}, invalid: [], areas: [] },
+		previous: null,
+		compare: null,
+		diff: null,
+	} satisfies CaptureEntry;
+	// The project takes one variant, so its capture is named `default`.
+	const record: CaptureRecord = {
+		version: 1,
+		lastRun: null,
+		screens: {
+			[screenStoreKey('offers', 'summary')]: { captures: { default: entry }, last: null },
+			[screenStoreKey('offers', 'list')]: { captures: { default: entry }, last: null },
+		},
+	};
+	const render = (list = listOf(flow)) =>
+		renderWithApp(<FlowEditor project={project} list={list} flowId="offers" {...handlers()} />, {
+			bridge: fakeBridge({
+				getDesignLinks: vi.fn(async () => ({ [screenStoreKey('offers', 'summary')]: designLinkFixture })),
+				getCaptures: vi.fn(async () => record),
+			}),
+		});
+	const rowOf = (name: string) =>
+		within(
+			screen
+				.getAllByLabelText('Screen name')
+				.find((input) => (input as HTMLInputElement).value === name)
+				?.closest('li') as HTMLElement
+		);
+
+	test('only the linked screen with a capture has Compare with design; every saved row has the menu', async () => {
+		render();
+
+		expect(await rowOf('Summary').findByRole('button', { name: 'Compare with design' })).toBeInTheDocument();
+		expect(rowOf('List').queryByRole('button', { name: 'Compare with design' })).not.toBeInTheDocument();
+		expect(screen.getAllByRole('button', { name: 'More actions' })).toHaveLength(2);
+	});
+
+	test('a new row and a deleted row have no menu', async () => {
+		const { user } = render(
+			listOf(flowFixture('offers', [...flow.screens, { ...screenFixture('gone', 'Gone'), deleted: true }]))
+		);
+
+		await user.click(screen.getByRole('button', { name: 'Add screen' }));
+		expect(screen.getAllByLabelText('Screen name')).toHaveLength(3);
+		expect(screen.getAllByRole('button', { name: 'More actions' })).toHaveLength(2);
+
+		await user.click(screen.getByRole('radio', { name: /Deleted/ }));
+		expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
+	});
+
+	test('an ignored flow offers no menu', () => {
+		render(listOf({ ...flow, state: 'ignored' }));
+
+		expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
 	});
 });

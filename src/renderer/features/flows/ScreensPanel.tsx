@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { CaptureRecord, OutdatedReport, Variants } from '../../../shared/types.ts';
 import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
@@ -35,6 +35,7 @@ export function ScreensPanel({
 	outdated,
 	onView,
 	onOpenChange,
+	trailing,
 }: {
 	rows: ScreenRow[];
 	invalid: ReadonlySet<string>;
@@ -53,6 +54,8 @@ export function ScreensPanel({
 	outdated: OutdatedReport | undefined;
 	onView: (screenId: string) => void;
 	onOpenChange: (screenId: string) => void;
+	/** Extra actions at the end of a saved, live row's buttons. */
+	trailing?: (screenId: string) => ReactNode;
 }) {
 	const titleId = useId();
 	const [text, setText] = useState('');
@@ -139,6 +142,7 @@ export function ScreensPanel({
 				outdated={outdated}
 				onView={onView}
 				onOpenChange={onOpenChange}
+				trailing={trailing}
 			/>
 			{formError && (
 				<p role="alert" className="m-0 px-1.5 text-[13px] text-bad-fg">

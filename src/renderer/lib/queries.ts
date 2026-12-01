@@ -21,6 +21,7 @@ export const keys = {
 	captures: (id: string) => ['captures', id],
 	outdated: (id: string) => ['outdated', id],
 	recipes: (id: string) => ['recipes', id],
+	designLinks: (id: string) => ['designLinks', id],
 };
 
 /**
@@ -129,6 +130,13 @@ export function useRecipes(id: string) {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.recipes(id), queryFn: () => bridge.getRecipes(id) });
+}
+
+/** The project's Figma frame links, by screen key. */
+export function useDesignLinks(id: string) {
+	const bridge = useBridge();
+
+	return useQuery({ queryKey: keys.designLinks(id), queryFn: () => bridge.getDesignLinks(id) });
 }
 
 /**
