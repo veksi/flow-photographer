@@ -124,8 +124,8 @@ export function createCaptureManager({
 	let running: { projectId: string; controller: AbortController } | null = null;
 
 	/**
-	 * The default variant of each screen the run took at or after `startedAt` that changed, with both its images. A
-	 * screen whose previous or current image can't be read is left out.
+	 * The default variant of each screen the run took at or after `startedAt` that changed. Its images are read only
+	 * when Claude is asked about it.
 	 */
 	async function changedScreens(project: Project, jobs: Job[], startedAt: string): Promise<ExplainItem[]> {
 		const variant = variantList(project.variants)[0]?.name ?? 'default';
@@ -141,21 +141,21 @@ export function createCaptureManager({
 
 				if (!entry?.compare || entry.compare.result !== 'changed' || !(Date.parse(entry.takenAt) >= since)) continue;
 
-				const before = await captures.image(project.id, ref, variant, 'previous', project.screenshotFolder);
-				const after = await captures.image(project.id, ref, variant, 'current', project.screenshotFolder);
+				items.push({
+					ref,
+					variant,
+					flowName: flow.name,
+					screenName: screen.name,
+					changedShare: entry.compare.changedShare,
+					sizeChanged: entry.compare.sizeChanged,
+					images: async () => {
+						const before = await captures.image(project.id, ref, variant, 'previous', project.screenshotFolder);
+						const after =
+							before && (await captures.image(project.id, ref, variant, 'current', project.screenshotFolder));
 
-				if (before && after) {
-					items.push({
-						ref,
-						variant,
-						flowName: flow.name,
-						screenName: screen.name,
-						changedShare: entry.compare.changedShare,
-						sizeChanged: entry.compare.sizeChanged,
-						before,
-						after,
-					});
-				}
+						return before && after ? { before, after } : null;
+					},
+				});
 			}
 		}
 
@@ -193,6 +193,8 @@ export function createCaptureManager({
 
 		if (signal.aborted) return 'off';
 		if (!result.ok) return 'failed';
+		// No line at all: no changed screen's images could be read, so there was nothing to explain.
+		if (!result.lines.length) return 'off';
 		await captures.setExplanations(project.id, result.lines);
 
 		return 'done';

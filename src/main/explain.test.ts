@@ -12,8 +12,11 @@ import { testPng } from './testing/png.ts';
 
 const denyFolders = ['/Users/someone/Library/Application Support/Flow Photographer', '/Users/someone/work/shop'];
 
-/** A changed screen whose images differ by a square at `n` (so each item's bytes are its own). */
-function item(n: number, options: Partial<ExplainItem> = {}): ExplainItem {
+/** A changed screen whose images differ by a square at `n` (so each item's bytes are its own), with those images. */
+function item(n: number, options: Partial<ExplainItem> = {}): ExplainItem & { before: Buffer; after: Buffer } {
+	const before = testPng(40, 40, { block: { x: n % 30, y: 0, size: 2 } });
+	const after = testPng(40, 40, { block: { x: n % 30, y: 10, size: 2 } });
+
 	return {
 		ref: { flowId: `flow-${n}`, screenId: `screen-${n}` },
 		variant: 'default',
@@ -21,8 +24,9 @@ function item(n: number, options: Partial<ExplainItem> = {}): ExplainItem {
 		screenName: `Summary ${n}`,
 		changedShare: 0.1,
 		sizeChanged: false,
-		before: testPng(40, 40, { block: { x: n % 30, y: 0, size: 2 } }),
-		after: testPng(40, 40, { block: { x: n % 30, y: 10, size: 2 } }),
+		images: async () => ({ before, after }),
+		before,
+		after,
 		...options,
 	};
 }
@@ -140,7 +144,7 @@ test('at most 20, the most changed first', async (t) => {
 	const tmpRoot = await tmpRootOf(t);
 	const shares = Array.from({ length: 22 }, (_, index) => item(index + 1, { changedShare: (index + 1) / 100 }));
 	const resized = item(99, { changedShare: 0.05, sizeChanged: true });
-	const fake = fakeRun(answer({ screens: [] }));
+	const fake = fakeRun(answer({ screens: [{ n: 1, line: 'The page got taller.' }] }));
 	const explained = await explainChanges({
 		items: [...shares, resized],
 		denyFolders,
@@ -158,12 +162,53 @@ test('at most 20, the most changed first', async (t) => {
 	assert.equal(files['21-before.png'], undefined);
 	assert.deepEqual(explained, {
 		ok: true,
-		lines: [shares[2], shares[1], shares[0]].map((least) => ({
-			ref: least?.ref,
-			variant: 'default',
-			explanation: notExplained,
-		})),
+		lines: [
+			{ ref: resized.ref, variant: 'default', explanation: 'The page got taller.' },
+			...[shares[2], shares[1], shares[0]].map((least) => ({
+				ref: least?.ref,
+				variant: 'default',
+				explanation: notExplained,
+			})),
+		],
 	});
+});
+
+test('images are read only for the screens Claude is asked about', async (t) => {
+	const tmpRoot = await tmpRootOf(t);
+	const read: number[] = [];
+	const reading = (n: number, unreadable = false) => {
+		const made = item(n, { changedShare: n / 100 });
+
+		return {
+			...made,
+			images: async () => {
+				read.push(n);
+
+				return unreadable ? null : { before: made.before, after: made.after };
+			},
+		};
+	};
+	// 30 is the most changed but can't be read, so 29 down to 10 are asked about.
+	const items = [...Array.from({ length: 29 }, (_, index) => reading(index + 1)), reading(30, true)];
+	const fake = fakeRun(answer({ screens: [{ n: 1, line: 'A row is new.' }] }));
+	const explained = await explainChanges({
+		items,
+		denyFolders,
+		runClaude: fake.run,
+		signal: new AbortController().signal,
+		tmpRoot,
+	});
+
+	assert.deepEqual(read, [30, ...Array.from({ length: 20 }, (_, index) => 29 - index)]);
+	assert.equal(Object.keys(fake.calls[0]?.files ?? {}).length, 40);
+	assert.deepEqual(fake.calls[0]?.files['20-before.png'], items[9]?.before, 'the 0.10 one is the last explained');
+	assert.ok(explained.ok);
+	assert.deepEqual(explained.lines[0], { ref: items[28]?.ref, variant: 'default', explanation: 'A row is new.' });
+	assert.deepEqual(
+		explained.lines.slice(1).map(({ ref, explanation }) => [ref.flowId, explanation]),
+		Array.from({ length: 9 }, (_, index) => [`flow-${9 - index}`, notExplained]),
+		'the rest are not explained, and the unreadable one gets no line'
+	);
 });
 
 test('an unknown share counts as most changed', async (t) => {
@@ -220,6 +265,10 @@ test('a failure says so and sets nothing', async (t) => {
 		{ ok: true, code: 0, stdout: '{ not json', stderr: '' },
 		answer({ screens: [{ n: 1, line: 'x' }] }, { is_error: true, result: 'Out of credit' }),
 		answer(null),
+		// It parses, but holds no line the app can use.
+		answer({ screens: [] }),
+		answer({ screens: [{ n: 9, line: 'x' }] }),
+		answer({ screens: [{ n: 1, line: '   ' }] }),
 	];
 
 	for (const result of failures) {

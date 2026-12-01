@@ -30,6 +30,11 @@ export interface ExplainItem {
 	screenName: string;
 	changedShare: number | null;
 	sizeChanged: boolean;
+	/** Reads the before and after images; null when either can't be read. Read only for the screens Claude is asked about. */
+	images: () => Promise<Images | null>;
+}
+
+interface Images {
 	before: Buffer;
 	after: Buffer;
 }
@@ -105,8 +110,10 @@ const weight = ({ changedShare, sizeChanged }: ExplainItem) =>
 	sizeChanged || changedShare === null ? Infinity : changedShare;
 
 /**
- * Asks Claude about the 20 most changed items; the rest get `notExplained`. On success, `lines` holds Claude's line
- * for each item it answered for, and `notExplained` for the rest; on failure, no lines.
+ * Asks Claude about the 20 most changed items whose images can be read; an item whose images can't be read is left
+ * out, and the rest get `notExplained`. Images are read only for the items asked about. On success, `lines` holds
+ * Claude's line for each item it answered for, and `notExplained` for the rest; it is empty only when nothing could be
+ * asked about. On failure (including an answer with no usable line), no lines.
  */
 export async function explainChanges({
 	items,
@@ -125,8 +132,17 @@ export async function explainChanges({
 > {
 	// Two items that both count as most changed keep their order (`Infinity - Infinity` is not a number).
 	const ranked = [...items].sort((a, b) => (weight(a) === weight(b) ? 0 : weight(b) > weight(a) ? 1 : -1));
-	const asked = ranked.slice(0, maxExplained);
-	const notAsked = ranked.slice(maxExplained).map(({ ref, variant }) => ({ ref, variant, explanation: notExplained }));
+	const asked: (ExplainItem & Images)[] = [];
+	let next = 0;
+
+	for (; next < ranked.length && asked.length < maxExplained; next++) {
+		const item = ranked[next] as ExplainItem;
+		const images = await item.images().catch(() => null);
+
+		if (images) asked.push({ ...item, ...images });
+	}
+
+	const notAsked = ranked.slice(next).map(({ ref, variant }) => ({ ref, variant, explanation: notExplained }));
 
 	if (!asked.length) return { ok: true, lines: [] };
 
@@ -159,6 +175,8 @@ export async function explainChanges({
 
 		return explanation ? [{ ref, variant, explanation }] : [];
 	});
+
+	if (!explained.length) return { ok: false, message: explainFailed };
 
 	return { ok: true, lines: [...explained, ...notAsked] };
 }
