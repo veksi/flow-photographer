@@ -278,7 +278,7 @@ export interface CaptureInfo {
 	file: string;
 	/** ISO time. */
 	takenAt: string;
-	/** The short commit of the app repo at the time; null when it is not a git repo. */
+	/** The commit of the app repo the run compared against (`@{upstream}`, else `HEAD`); null when it is not a git repo. */
 	commit: string | null;
 	sha256: string;
 	width: number;
@@ -359,6 +359,26 @@ export interface CaptureRecord {
 	version: 1;
 	screens: Record<string, ScreenCaptures>;
 	lastRun: RunSummary | null;
+}
+
+/** Whether a screen's screenshot still matches the code, from the files changed since it was taken. */
+export const outdatedStates = ['outdated', 'maybe-outdated', 'cant-tell', 'fresh'] as const;
+export type OutdatedState = (typeof outdatedStates)[number];
+
+export interface ScreenOutdated {
+	state: OutdatedState;
+	/** Why, for the tooltip; null when fresh. */
+	reason: string | null;
+}
+
+/** Which screenshots no longer match the code. */
+export interface OutdatedReport {
+	/** The commit compared against. */
+	commit: string | null;
+	/** Said when the fetch failed; null otherwise. */
+	notice: string | null;
+	/** By `screenStoreKey`, in flow order. Screens with no mark are absent. */
+	screens: Record<string, ScreenOutdated>;
 }
 
 export const imageKinds = ['current', 'previous', 'diff'] as const;

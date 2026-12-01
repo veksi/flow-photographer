@@ -84,6 +84,7 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		}),
 		getCaptures: vi.fn(async () => ({ version: 1 as const, screens: {}, lastRun: null })),
 		getCaptureImage: vi.fn(async () => null),
+		getOutdated: vi.fn(async () => ({ commit: null, notice: null, screens: {} })),
 		getRecipes: vi.fn(async () => ({ version: 1 as const, screens: {} })),
 		clearRecipe: vi.fn(async () => ({ version: 1 as const, screens: {} })),
 		setAllowFormSubmit: vi.fn(async () => projectFixture()),

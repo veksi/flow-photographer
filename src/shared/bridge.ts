@@ -10,6 +10,7 @@ import type {
 	ImageKind,
 	InstallResult,
 	LoginEvent,
+	OutdatedReport,
 	Project,
 	ProjectInput,
 	ProjectList,
@@ -51,6 +52,7 @@ export const channels = {
 	onCaptureState: 'capture:state',
 	getCaptures: 'captures:get',
 	getCaptureImage: 'captures:image',
+	getOutdated: 'captures:outdated',
 	getRecipes: 'recipes:get',
 	clearRecipe: 'recipes:clear',
 	setAllowFormSubmit: 'projects:allow-form-submit',
@@ -91,6 +93,8 @@ export interface FlowBridge {
 		variant: string,
 		which: ImageKind
 	) => Promise<Uint8Array | null>;
+	/** Which screenshots no longer match the code. Fetches the app repo first. */
+	getOutdated: (projectId: string) => Promise<OutdatedReport>;
 	getRecipes: (projectId: string) => Promise<RecipeBook>;
 	clearRecipe: (projectId: string, flowId: string, screenId: string) => Promise<RecipeBook>;
 	setAllowFormSubmit: (projectId: string, allowed: boolean) => Promise<Project>;

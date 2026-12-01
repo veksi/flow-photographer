@@ -41,6 +41,7 @@ const bridge: FlowBridge = {
 	getCaptures: (projectId) => ipcRenderer.invoke(channels.getCaptures, projectId),
 	getCaptureImage: (projectId, flowId, screenId, variant, which) =>
 		ipcRenderer.invoke(channels.getCaptureImage, projectId, flowId, screenId, variant, which),
+	getOutdated: (projectId) => ipcRenderer.invoke(channels.getOutdated, projectId),
 	getRecipes: (projectId) => ipcRenderer.invoke(channels.getRecipes, projectId),
 	clearRecipe: (projectId, flowId, screenId) => ipcRenderer.invoke(channels.clearRecipe, projectId, flowId, screenId),
 	setAllowFormSubmit: (projectId, allowed) => ipcRenderer.invoke(channels.setAllowFormSubmit, projectId, allowed),

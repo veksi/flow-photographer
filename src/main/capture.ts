@@ -21,10 +21,10 @@ import type { CaptureStore } from './captures.ts';
 import { runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
+import { comparedCommit } from './git.ts';
 import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
-import { run } from './run.ts';
 
 export { doneMessage };
 
@@ -36,13 +36,6 @@ export { doneMessage };
 
 const flowTimeoutMs = 10 * 60_000;
 const unreachable = "The test address can't be reached. Check the address, and whether it needs VPN.";
-
-/** The short commit of the app repo; null when it is not a git repo. */
-async function gitCommit(appRepo: string): Promise<string | null> {
-	const result = await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: appRepo });
-
-	return result.ok && result.stdout ? result.stdout : null;
-}
 
 type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
 
@@ -96,7 +89,7 @@ export function createCaptureManager({
 	connect = connectBrowser,
 	browserInstalled = isBrowserInstalled,
 	take = takeFlow,
-	commitOf = gitCommit,
+	commitOf = async (appRepo) => (await comparedCommit(appRepo)).commit,
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
 }: {
@@ -115,6 +108,7 @@ export function createCaptureManager({
 	connect?: (endpoint: string) => Promise<Browser>;
 	browserInstalled?: () => Promise<boolean>;
 	take?: typeof takeFlow;
+	/** The commit the captures are filed under: the one outdated checks compare against. */
 	commitOf?: (appRepo: string) => Promise<string | null>;
 	flowTimeoutMs?: number;
 	now?: () => string;

@@ -1,12 +1,11 @@
 import path from 'node:path';
 import type { ApplyUpdateResult, UpdateStatus } from '../shared/types.ts';
+import { gitEnv } from './git.ts';
 import { run } from './run.ts';
 import type { RunResult } from './run.ts';
 
 /** The app's own git clone: updates are a fast-forward of it. */
 export const appRoot = path.resolve(import.meta.dirname, '..', '..');
-
-const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 
 /** First line of git's error worth showing. */
 const errorLine = (text: string) =>

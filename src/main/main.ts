@@ -22,6 +22,7 @@ import {
 	variantsChoice,
 } from './ipc-input.ts';
 import { createLoginManager } from './login.ts';
+import { checkOutdated } from './outdated.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
 import { run } from './run.ts';
@@ -205,6 +206,17 @@ function registerProjectHandlers() {
 		);
 
 		return bytes ? new Uint8Array(bytes) : null;
+	});
+	ipcMain.handle(channels.getOutdated, async (_event, id) => {
+		const project = await store.get(projectId(id));
+
+		if (!project) return { commit: null, notice: null, screens: {} };
+
+		return checkOutdated({
+			appRepo: project.appRepo,
+			list: await flows.get(project.id),
+			record: await captures.get(project.id),
+		});
 	});
 	ipcMain.handle(channels.getRecipes, (_event, id) => recipes.get(projectId(id)));
 	ipcMain.handle(channels.clearRecipe, async (_event, id, flowId, screenId) => {

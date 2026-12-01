@@ -26,6 +26,7 @@ import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
 import { fakeClaude } from './testing/fake-claude.ts';
+import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
 
@@ -109,19 +110,21 @@ async function setup(
 		session?: SessionStatus['state'] | (() => SessionStatus['state']);
 		sessionMessage?: string;
 		busy?: string | null;
-		appRepo?: boolean;
+		/** False: no app repo. A path: that folder instead of an empty `<root>/repo`. */
+		appRepo?: false | string;
 		projectVariants?: Variants;
 		browserInstalled?: boolean;
-		commitOf?: (appRepo: string) => Promise<string | null>;
+		/** Null: the manager's own default. */
+		commitOf?: ((appRepo: string) => Promise<string | null>) | null;
 		connect?: (endpoint: string) => Promise<Browser>;
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
 	const dataDir = path.join(root, 'data');
-	const appRepo = path.join(root, 'repo');
+	const appRepo = typeof options.appRepo === 'string' ? options.appRepo : path.join(root, 'repo');
 
 	t.after(() => rm(root, { recursive: true, force: true }));
-	await Promise.all([mkdir(dataDir), mkdir(appRepo), mkdir(path.join(root, 'shots'))]);
+	await Promise.all([mkdir(dataDir), mkdir(appRepo, { recursive: true }), mkdir(path.join(root, 'shots'))]);
 
 	const saved = await createProjectStore({ dataDir, picturesDir: path.join(root, 'pictures') }).save({
 		name: 'Test',
@@ -183,7 +186,7 @@ async function setup(
 				} as unknown as Browser;
 			}),
 		browserInstalled: async () => options.browserInstalled ?? true,
-		commitOf: options.commitOf ?? (async () => 'abc1234'),
+		...(options.commitOf === null ? {} : { commitOf: options.commitOf ?? (async () => 'abc1234') }),
 		take: async (job, jobDeps) => {
 			jobs.push(job);
 			deps.push(jobDeps);
@@ -682,6 +685,19 @@ test('a commit that cannot be read is no commit', async (t) => {
 	await s.manager.start(s.projectId, project, oneVariant);
 	assert.equal(s.deps[0]?.commit, null);
 	assert.equal(last(s)?.state, 'done');
+});
+
+test('the capture commit is the compared one', async (t) => {
+	const repos = await createTestRepos({ 'src/pages/offers.tsx': 'v1' });
+
+	t.after(repos.remove);
+
+	const published = await repos.publish({ 'src/pages/offers.tsx': 'v2' });
+	const s = await setup(t, some, { appRepo: repos.app, commitOf: null });
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.equal(s.deps[0]?.commit, published);
+	assert.notEqual(await repos.head(repos.app), published, 'the app clone is left as it was');
 });
 
 test('the summary sentence', () => {
