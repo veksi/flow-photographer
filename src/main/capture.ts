@@ -323,6 +323,10 @@ export function createCaptureManager({
 			emit({ projectId, state: 'starting', message: 'Starting the browser…' });
 
 			const commit = await commitOf(project.appRepo).catch(() => null);
+
+			// Reading the commit fetches the app repo, which can take a while: a cancel meanwhile starts no browser.
+			if (signal.aborted) return emit({ projectId, state: 'cancelled', message: 'Cancelled. No screens taken.' });
+
 			const server = await launchServer();
 
 			try {

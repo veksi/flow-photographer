@@ -186,6 +186,23 @@ test('a short form of a real commit compares normally', async (t) => {
 	});
 });
 
+test("a short commit that is also a branch's name gives Can't tell, not fresh", async (t) => {
+	const r = await setup(t);
+	const short = r.taken.slice(0, 7);
+	const published = await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
+
+	// A branch named like the screenshot's short commit, at the newer commit: git would read the name as the branch.
+	await r.git(r.app, 'fetch', '--quiet');
+	await r.git(r.app, 'branch', short, published);
+
+	const report = await checkOutdated({ appRepo: r.app, list: listOf(), record: both(short) });
+
+	assert.deepEqual(report.screens, {
+		[offers]: { state: 'cant-tell', reason: reasons.gone },
+		[people]: { state: 'cant-tell', reason: reasons.gone },
+	});
+});
+
 test("an empty files gives Can't tell", async (t) => {
 	const r = await setup(t);
 	const list = listOf([]);

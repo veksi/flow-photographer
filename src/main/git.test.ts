@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -27,7 +27,7 @@ function recording() {
 		return git(cwd, args);
 	};
 
-	return { calls, runGit, fetches: () => calls.filter((args) => args[0] === 'fetch').length };
+	return { calls, runGit, fetches: () => calls.filter((args) => args.includes('fetch')).length };
 }
 
 test('with an upstream it fetches and compares against it, and never touches the working tree', async (t) => {
@@ -50,6 +50,45 @@ test('without an upstream it compares against HEAD and does not fetch', async (t
 
 	assert.deepEqual(await comparedCommit(r.app, runGit), { commit: await r.head(r.app), fetchFailed: false });
 	assert.equal(fetches(), 0, JSON.stringify(calls));
+});
+
+test('a detached HEAD compares against HEAD and does not fetch', async (t) => {
+	const r = await repos(t);
+	const { calls, runGit, fetches } = recording();
+
+	await r.publish({ 'src/pages/offers.tsx': 'v2' });
+	await r.git(r.app, 'checkout', '--quiet', '--detach');
+
+	assert.deepEqual(await comparedCommit(r.app, runGit), { commit: await r.head(r.app), fetchFailed: false });
+	assert.equal(fetches(), 0, JSON.stringify(calls));
+});
+
+test('an upstream whose remote-tracking branch is gone has no commit, not HEAD', async (t) => {
+	const r = await repos(t);
+	const { calls, runGit, fetches } = recording();
+
+	await r.publish({ 'src/pages/offers.tsx': 'v2' });
+	await r.git(r.app, 'update-ref', '-d', 'refs/remotes/origin/main');
+
+	assert.deepEqual(await comparedCommit(r.app, runGit), { commit: null, fetchFailed: false });
+	assert.equal(fetches(), 0, JSON.stringify(calls));
+});
+
+test("the fetch runs none of the app repo's hooks", async (t) => {
+	const r = await repos(t);
+	const hooks = path.join(r.root, 'hooks');
+	const marker = path.join(r.root, 'hook-ran');
+	const hook = path.join(hooks, 'reference-transaction');
+
+	await mkdir(hooks);
+	await writeFile(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+	await chmod(hook, 0o755);
+	await r.git(r.app, 'config', 'core.hooksPath', hooks);
+
+	const published = await r.publish({ 'src/pages/offers.tsx': 'v2' });
+
+	assert.deepEqual(await comparedCommit(r.app), { commit: published, fetchFailed: false });
+	await assert.rejects(access(marker), 'the hook never ran');
 });
 
 test('a failed fetch uses what was fetched last and says so', async (t) => {

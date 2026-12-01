@@ -14,6 +14,8 @@ import type { ComparedCommit, Git } from './git.ts';
 
 /** Short or full, SHA-1 or SHA-256. */
 const commitPattern = /^[0-9a-f]{7,64}$/;
+/** What git prints for a resolved commit: a full SHA-1 or SHA-256. */
+const fullCommitPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 const reasons = {
 	noCommit: 'This screenshot has no commit to compare.',
@@ -80,14 +82,19 @@ function capturedScreens(list: FlowList, record: CaptureRecord): Captured[] {
 
 type Changes = { files: string[] } | { reason: string };
 
-/** The files changed between two commits, relative to the app repo; committed changes only. */
+/**
+ * The files changed between two commits, relative to the app repo; committed changes only. `from` is first
+ * resolved to its full commit, which must start with it: git reads a short commit that is also a branch's or
+ * tag's name as that ref, and an ambiguous one as nothing. Either way the screenshot's commit can't be found.
+ */
 async function changedFiles(appRepo: string, runGit: Git, from: string, to: string): Promise<Changes> {
-	const known = await runGit(appRepo, ['cat-file', '-e', `${from}^{commit}`]);
+	const resolved = await runGit(appRepo, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`]);
+	const full = resolved.stdout;
 
-	if (!known.ok) return { reason: reasons.gone };
+	if (!resolved.ok || !fullCommitPattern.test(full) || !full.startsWith(from)) return { reason: reasons.gone };
 
-	// `--` ends the commits: a short commit that is also a file's name is still read as a commit.
-	const diff = await runGit(appRepo, ['diff', '--name-only', '-z', '--no-renames', '--relative', from, to, '--']);
+	// `--` ends the commits, so no name is ever read as a path.
+	const diff = await runGit(appRepo, ['diff', '--name-only', '-z', '--no-renames', '--relative', full, to, '--']);
 
 	if (!diff.ok) return { reason: reasons.diffFailed };
 

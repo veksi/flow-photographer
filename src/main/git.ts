@@ -10,7 +10,29 @@ export const gitEnv: NodeJS.ProcessEnv = {
 
 export type Git = (cwd: string, args: string[]) => Promise<RunResult>;
 
-export const git: Git = (cwd, args) => run('git', args, { cwd, env: gitEnv, timeoutMs: 60_000 });
+/** Git's messages in English whatever the Mac's language, so a failure can be told apart by its message. */
+const englishGitEnv: NodeJS.ProcessEnv = { ...gitEnv, LC_ALL: 'C' };
+
+export const git: Git = (cwd, args) => run('git', args, { cwd, env: englishGitEnv, timeoutMs: 60_000 });
+
+/**
+ * The fetch runs none of the app repo's hooks (its `core.hooksPath` may point at tracked scripts), starts no
+ * garbage collection or maintenance, and leaves submodules alone: it only updates the remote-tracking branches.
+ */
+const fetchArgs = [
+	'-c',
+	'core.hooksPath=/dev/null',
+	'-c',
+	'gc.auto=0',
+	'-c',
+	'maintenance.auto=false',
+	'fetch',
+	'--quiet',
+	'--no-recurse-submodules',
+];
+
+/** What git says when the current branch has no upstream, or HEAD is on no branch: the only failures that mean "use HEAD". */
+const noUpstream = /^fatal: (no upstream configured for branch |HEAD does not point to a branch)/m;
 
 /** The commit screenshots are compared against, and whether the fetch before it failed. */
 export interface ComparedCommit {
@@ -26,9 +48,9 @@ const running = new Map<string, Promise<ComparedCommit>>();
 
 /**
  * The commit the test environment runs: the upstream of the app repo's current branch, fetched first,
- * or `HEAD` when the branch has no upstream (then nothing is fetched). Only fetches and reads: the
- * working tree, the index and local branches stay as they are. Checks of the same repo while one runs
- * share it, so they never race for git's locks.
+ * or `HEAD` when the branch has no upstream or HEAD is detached (then nothing is fetched); null when
+ * git can't say. Only fetches and reads: the working tree, the index and local branches stay as they
+ * are. Checks of the same repo while one runs share it, so they never race for git's locks.
  */
 export function comparedCommit(appRepo: string, runGit: Git = git): Promise<ComparedCommit> {
 	const current = running.get(appRepo);
@@ -50,9 +72,13 @@ async function readComparedCommit(appRepo: string, runGit: Git): Promise<Compare
 	};
 	const upstream = await runGit(appRepo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
 
-	if (!upstream.ok) return { commit: await commitOf('HEAD'), fetchFailed: false };
+	if (!upstream.ok) {
+		// Any other failure (not a repo, a timeout, an upstream whose remote-tracking branch is gone) can't say which
+		// commit the test environment runs; comparing against HEAD then could miss changes.
+		return { commit: noUpstream.test(upstream.stderr) ? await commitOf('HEAD') : null, fetchFailed: false };
+	}
 
-	const fetched = await runGit(appRepo, ['fetch', '--quiet']);
+	const fetched = await runGit(appRepo, fetchArgs);
 
 	return { commit: await commitOf('@{upstream}'), fetchFailed: !fetched.ok };
 }

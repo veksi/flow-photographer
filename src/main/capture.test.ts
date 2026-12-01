@@ -687,6 +687,34 @@ test('a commit that cannot be read is no commit', async (t) => {
 	assert.equal(last(s)?.state, 'done');
 });
 
+test('a cancel while the commit is read starts no browser', async (t) => {
+	let reached = () => {};
+	let release = () => {};
+	const reading = new Promise<void>((resolve) => (reached = resolve));
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const s = await setup(t, some, {
+		commitOf: async () => {
+			reached();
+			await released;
+
+			return 'abc1234';
+		},
+	});
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await reading;
+	s.manager.cancel();
+	release();
+	await run;
+
+	assert.equal(s.stats.launched, 0);
+	assert.equal(s.stats.connected, 0);
+	assert.equal(s.jobs.length, 0);
+	assert.deepEqual(last(s), { projectId: s.projectId, state: 'cancelled', message: 'Cancelled. No screens taken.' });
+	assert.equal(s.manager.runningProjectId(), null);
+	assert.equal((await s.captures.get(s.projectId)).lastRun, null);
+});
+
 test('the capture commit is the compared one', async (t) => {
 	const repos = await createTestRepos({ 'src/pages/offers.tsx': 'v1' });
 
