@@ -521,3 +521,38 @@ export interface DesignLink {
 }
 
 export type LinkDesignResult = { ok: true; link: DesignLink } | { ok: false; error: string };
+
+export const differenceKinds = ['layout', 'spacing', 'text', 'color', 'missing', 'extra', 'other'] as const;
+export type DifferenceKind = (typeof differenceKinds)[number];
+
+export interface DesignDifference {
+	area: Area;
+	kind: DifferenceKind;
+	note: string;
+}
+
+/** What Claude found when it compared a screenshot with a Figma frame. */
+export interface DesignReview {
+	summary: string;
+	differences: DesignDifference[];
+	frame: { width: number; height: number } | null;
+}
+
+export interface StoredDesignReview {
+	result: DesignReview;
+	/** Of the PNG Claude saw. */
+	sha256: string;
+	variant: string;
+	fileKey: string;
+	nodeId: string;
+	/** ISO time. */
+	at: string;
+}
+
+export interface DesignFile {
+	version: 1;
+	/** What sharing carries. */
+	links: Record<string, DesignLink>;
+	/** Stays on this Mac. */
+	reviews: Record<string, StoredDesignReview>;
+}
