@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
+import type { ShareBundle } from '../shared/types.ts';
+import { defaultChoices } from '../shared/share-choices.ts';
 import { createDesignStore } from './design-store.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
@@ -19,7 +21,7 @@ import { encodeShareCode } from './share-format.ts';
 import { flow, now, sampleBook, sampleDesign, sampleLink, sampleList, sampleProject, screen } from './testing/share.ts';
 
 /** Real stores on a temp folder, and the manager over them. */
-async function setup(t: TestContext, options: { newId?: () => string } = {}) {
+async function setup(t: TestContext, options: { newId?: () => string; busy?: (id: string) => string | null } = {}) {
 	const root = await mkdtemp(path.join(tmpdir(), 'share-test-'));
 
 	t.after(() => rm(root, { recursive: true, force: true }));
@@ -354,4 +356,189 @@ test('a failed project write removes what the import wrote', async (t) => {
 		error: "Couldn't import the project: Disk full.",
 	});
 	assert.deepEqual(await filesIn(stores.dataDir), before);
+});
+
+/** A teammate's share of my project as it is now, with `change` applied to it. */
+async function theirShare(stores: Setup, id: string, change: (bundle: ShareBundle) => void = () => {}) {
+	const bundle = buildBundle({
+		project: (await stores.projects.get(id))!,
+		list: await stores.flows.get(id),
+		book: await stores.recipes.get(id),
+		design: await stores.design.get(id),
+		now,
+	});
+
+	change(bundle);
+
+	return encodeShareCode(bundle);
+}
+
+/** Every file under the data folder with its content, to show that the stores are as they were. */
+async function contents(dataDir: string): Promise<Record<string, string>> {
+	return Object.fromEntries(
+		await Promise.all((await filesIn(dataDir)).map(async (file) => [file, await readFile(file, 'utf8')] as const))
+	);
+}
+
+test('differences needs the same project, and one this Mac has', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const other = encodeShareCode(
+		buildBundle({ project: sampleProject(), list: sampleList(), book: sampleBook(), design: sampleDesign(), now })
+	);
+
+	assert.deepEqual(await stores.share.differences(id, other), {
+		ok: false,
+		error: 'This share is for another project.',
+	});
+	assert.deepEqual(await stores.share.differences(sampleProject().id, other), {
+		ok: false,
+		error: 'No such project.',
+	});
+
+	const changed = await theirShare(stores, id, (b) => (b.project.figmaPage = null));
+	const result = await stores.share.differences(id, changed);
+
+	assert.deepEqual(result.ok && result.differences.map((d) => d.id), ['["setting","figmaPage"]']);
+});
+
+const billingFlow = () => flow('billing', 'Billing', '/billing', { screens: [screen('invoice', 'Invoice')] });
+
+test('apply writes exactly the choices', async (t) => {
+	const stores = await setup(t);
+	const { id, project } = await seed(stores);
+	const figmaPage = 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Other';
+	const list = await stores.flows.get(id);
+	const book = await stores.recipes.get(id);
+	const links = (await stores.design.get(id)).links;
+	const text = await theirShare(stores, id, (b) => {
+		b.project.figmaPage = figmaPage;
+		b.project.name = 'Shop staging';
+		b.flows.flows.push(billingFlow());
+	});
+	const result = await stores.share.apply(id, text, {
+		'["setting","name"]': 'mine',
+		'["setting","figmaPage"]': 'theirs',
+		'["flow","billing"]': 'add',
+	});
+
+	assert.ok(result.ok);
+	assert.equal(result.loggedOut, false);
+	assert.deepEqual(await stores.projects.get(id), { ...project, figmaPage });
+	assert.deepEqual(result.project, { ...project, figmaPage });
+	assert.deepEqual(await stores.flows.get(id), { ...list, flows: [...list.flows, billingFlow()] });
+	assert.deepEqual(await stores.recipes.get(id), book);
+	assert.deepEqual((await stores.design.get(id)).links, links);
+});
+
+test('their test address on another host logs out', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.project.testAddress = 'https://staging.example.org'));
+	const result = await stores.share.apply(id, text, { '["setting","testAddress"]': 'theirs' });
+
+	assert.ok(result.ok);
+	assert.equal(result.loggedOut, true);
+	assert.equal((await stores.projects.get(id))?.session, null);
+	assert.deepEqual(await readdir(path.dirname(stores.projects.sessionPath(id))), []);
+});
+
+test('Cancel writes nothing', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.project.name = 'Shop staging'));
+	const before = await contents(stores.dataDir);
+
+	assert.ok((await stores.share.differences(id, text)).ok);
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('a stale review writes nothing', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.flows.flows[0].name = 'Offers list'));
+	const review = await stores.share.differences(id, text);
+
+	assert.ok(review.ok);
+
+	// Theirs and mine now agree on the name, so the review's one difference is gone.
+	const [offers] = (await stores.flows.get(id)).flows;
+	const saved = await stores.flows.saveEdits(id, [
+		{
+			id: offers.id,
+			name: 'Offers list',
+			start: offers.start,
+			state: offers.state,
+			screens: offers.screens.map(({ id: screenId, name, kind, deleted }) => ({ id: screenId, name, kind, deleted })),
+		},
+	]);
+
+	assert.ok(saved.ok);
+
+	const before = await contents(stores.dataDir);
+
+	assert.deepEqual(await stores.share.apply(id, text, defaultChoices(review.differences)), {
+		ok: false,
+		error: 'Your project changed since the review opened. Open the share again.',
+	});
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('a busy project writes nothing', async (t) => {
+	const stores = await setup(t, { busy: () => 'Wait for the scan to finish.' });
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.project.name = 'Shop staging'));
+	const before = await contents(stores.dataDir);
+
+	assert.deepEqual(await stores.share.apply(id, text, { '["setting","name"]': 'theirs' }), {
+		ok: false,
+		error: 'Wait for the scan to finish.',
+	});
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('a full list is refused before anything is written', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const many = Array.from({ length: 497 }, (_, i) => flow(`f${i}`, `Flow ${i}`, `/f${i}`));
+
+	await stores.flows.importList(id, {
+		flows: [...sampleList().flows, ...many],
+		sharedFiles: [],
+		dismissed: [],
+		resolved: [],
+	});
+
+	const text = await theirShare(stores, id, (b) =>
+		b.flows.flows.push(flow('extra-1', 'Extra 1', '/extra-1'), flow('extra-2', 'Extra 2', '/extra-2'))
+	);
+	const before = await contents(stores.dataDir);
+
+	assert.equal((await stores.flows.get(id)).flows.length, 500);
+	assert.deepEqual(await stores.share.apply(id, text, { '["flow","extra-1"]': 'add', '["flow","extra-2"]': 'add' }), {
+		ok: false,
+		error: 'This share has a broken flow list.',
+	});
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('a failed project write says what was saved', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const failing = createShareManager({
+		...stores,
+		projects: {
+			...stores.projects,
+			applyShared: async () => {
+				throw new Error('Disk full.');
+			},
+		},
+		busy: () => null,
+	});
+	const text = await theirShare(stores, id, (b) => (b.project.name = 'Shop staging'));
+
+	assert.deepEqual(await failing.apply(id, text, { '["setting","name"]': 'theirs' }), {
+		ok: false,
+		error: 'Saved the flows, recipes and design links, but not the project settings: Disk full.',
+	});
 });

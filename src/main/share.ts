@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { safeFolderName } from '../shared/folders.ts';
 import type {
+	ApplyShareResult,
 	CopyShareResult,
+	DifferencesResult,
 	ImportMode,
 	ImportResult,
 	PreviewResult,
+	Project,
 	ShareBundle,
+	ShareChoice,
 	SharePreview,
 	ShareTextResult,
 } from '../shared/types.ts';
@@ -15,6 +19,9 @@ import type { FlowStore } from './flows.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
 import { buildBundle, checkBundle } from './share-bundle.ts';
+import { checkFlowList } from './flow-check.ts';
+import { checkChoices, mergeShare, shareDifferences } from './share-merge.ts';
+import type { ShareSnapshot } from './share-merge.ts';
 import { decodeShare, encodeShareCode, looksLikeShare, maxSlackCode, shareFileText } from './share-format.ts';
 
 /**
@@ -32,6 +39,13 @@ export function clipboardShare(text: string): ShareTextResult {
 /** What Copy share code tells the window: a code too long for one Slack message is still copied. */
 export function copyResult(code: string): CopyShareResult {
 	return { length: code.length, long: code.length > maxSlackCode };
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** "the flows, recipes and design links": a list of what was or wasn't saved, for a sentence. */
+function listed(items: string[]): string {
+	return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : (items[0] ?? '');
 }
 
 type Read = { ok: true; bundle: ShareBundle } | { ok: false; error: string };
@@ -91,6 +105,36 @@ export function createShareManager(options: {
 		});
 	}
 
+	/** The designer's project as the four stores hold it now; null when it is gone. */
+	async function snapshot(projectId: string): Promise<ShareSnapshot | null> {
+		const project = await projects.get(projectId);
+
+		if (!project) return null;
+
+		return {
+			project,
+			list: await flows.get(projectId),
+			recipes: (await recipes.get(projectId)).screens,
+			links: (await design.get(projectId)).links,
+		};
+	}
+
+	type Mine = { ok: true; mine: ShareSnapshot; bundle: ShareBundle } | { ok: false; error: string };
+
+	/** The share and my project for Update mine: both must be there, and be the same project. */
+	async function readForUpdate(projectId: string, text: string): Promise<Mine> {
+		const checked = read(text);
+
+		if (!checked.ok) return checked;
+
+		const mine = await snapshot(projectId);
+
+		if (!mine) return { ok: false, error: 'No such project.' };
+		if (checked.bundle.project.id !== projectId) return { ok: false, error: 'This share is for another project.' };
+
+		return { ok: true, mine, bundle: checked.bundle };
+	}
+
 	return {
 		async code(projectId: string): Promise<string> {
 			return encodeShareCode(await bundleOf(projectId));
@@ -111,6 +155,72 @@ export function createShareManager(options: {
 			const existing = await projects.get(checked.bundle.project.id);
 
 			return { ok: true, preview: { ...counts(checked.bundle), existing: existing?.name ?? null } };
+		},
+
+		/** Update mine: what the share would change in my project, for the review. */
+		async differences(projectId: string, text: string): Promise<DifferencesResult> {
+			const read = await readForUpdate(projectId, text);
+
+			return read.ok ? { ok: true, differences: shareDifferences(read.mine, read.bundle) } : read;
+		},
+
+		/**
+		 * Update mine with the designer's choices. Everything is checked before anything is written: the
+		 * project isn't busy, the share is for it, the choices name exactly the differences as they are now
+		 * (else the project changed under the review), and the merged list is one the store takes. Then the
+		 * flow list, recipes and links, and the project last.
+		 */
+		async apply(projectId: string, text: string, choices: Record<string, ShareChoice>): Promise<ApplyShareResult> {
+			const busy = options.busy(projectId);
+
+			if (busy) return { ok: false, error: busy };
+
+			const checked = await readForUpdate(projectId, text);
+
+			if (!checked.ok) return checked;
+
+			const { mine, bundle } = checked;
+			const stale = checkChoices(shareDifferences(mine, bundle), choices);
+
+			if (stale) return { ok: false, error: stale };
+
+			const merged = mergeShare(mine, bundle, choices, now());
+			const list = checkFlowList(merged.list);
+
+			if (!list.ok) return list;
+
+			const steps: [string, () => Promise<unknown>][] = [
+				['flows', () => flows.importList(projectId, list.list)],
+				['recipes', () => recipes.replace(projectId, merged.recipes)],
+				['design links', () => design.replaceLinks(projectId, merged.links)],
+			];
+			let project: Project = mine.project;
+			let loggedOut = false;
+
+			if (Object.keys(merged.settings).length) {
+				steps.push([
+					'project settings',
+					async () => ({ project, loggedOut } = await projects.applyShared(projectId, merged.settings)),
+				]);
+			}
+
+			for (const [index, [, write]] of steps.entries()) {
+				try {
+					await write();
+				} catch (error) {
+					const saved = steps.slice(0, index).map(([name]) => name);
+					const notSaved = steps.slice(index).map(([name]) => name);
+
+					return {
+						ok: false,
+						error: saved.length
+							? `Saved the ${listed(saved)}, but not the ${listed(notSaved)}: ${message(error)}`
+							: `Couldn't update the project: ${message(error)}`,
+					};
+				}
+			}
+
+			return { ok: true, project, loggedOut };
 		},
 
 		/**
@@ -145,7 +255,7 @@ export function createShareManager(options: {
 			} catch (error) {
 				await Promise.all([flows.remove(id), recipes.remove(id), design.remove(id)]);
 
-				return { ok: false, error: `Couldn't import the project: ${error instanceof Error ? error.message : error}` };
+				return { ok: false, error: `Couldn't import the project: ${message(error)}` };
 			}
 		},
 	};
