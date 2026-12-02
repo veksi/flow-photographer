@@ -22,7 +22,9 @@ export const keys = {
 	outdated: (id: string) => ['outdated', id],
 	recipes: (id: string) => ['recipes', id],
 	designLinks: (id: string) => ['designLinks', id],
-	// A screen's design link, last comparison and picture. Starts with `['designReview', projectId]`, so a project's can be read again together.
+	// Every design-review query of a project: the prefix of `designReview`, so they can be read again together.
+	designReviews: (projectId: string) => ['designReview', projectId],
+	// A screen's design link, last comparison and picture. Starts with `keys.designReviews(projectId)`.
 	designReview: (projectId: string, flowId: string, screenId: string) => ['designReview', projectId, flowId, screenId],
 	// Which screen of the project main is comparing right now, asked when a screen's modal mounts.
 	designReviewRunning: (projectId: string) => ['designReviewRunning', projectId],
@@ -50,7 +52,7 @@ export function projectQueryKeys(projectId: string): QueryKey[] {
 		keys.recipes(projectId),
 		keys.designLinks(projectId),
 		keys.designReviewRunning(projectId),
-		['designReview', projectId],
+		keys.designReviews(projectId),
 		['designReviewRun', projectId],
 	];
 }

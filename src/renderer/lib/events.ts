@@ -43,7 +43,7 @@ function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
 		void client.invalidateQueries({ queryKey: keys.recipes(event.projectId) });
 	}
 	// A new screenshot makes a stored comparison stale, and the first one lets a screen be compared.
-	if (event.state !== 'starting') void client.invalidateQueries({ queryKey: ['designReview', event.projectId] });
+	if (event.state !== 'starting') void client.invalidateQueries({ queryKey: keys.designReviews(event.projectId) });
 	// New screenshots are as new as the code they were taken from, and a cancelled run may have taken some.
 	if (event.state === 'done' || event.state === 'cancelled') {
 		void client.invalidateQueries({ queryKey: keys.outdated(event.projectId) });

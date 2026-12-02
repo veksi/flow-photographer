@@ -49,7 +49,7 @@ export function LinkDesignDialog({
 			// A new link changes what an open comparison shows, too.
 			await Promise.all([
 				client.invalidateQueries({ queryKey: keys.designLinks(project.id) }),
-				client.invalidateQueries({ queryKey: ['designReview', project.id] }),
+				client.invalidateQueries({ queryKey: keys.designReviews(project.id) }),
 			]);
 			onClose();
 		} catch (failure) {

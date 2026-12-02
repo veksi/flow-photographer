@@ -50,7 +50,7 @@ export function ScreenDesignActions({
 		}
 		await Promise.all([
 			client.invalidateQueries({ queryKey: keys.designLinks(project.id) }),
-			client.invalidateQueries({ queryKey: ['designReview', project.id] }),
+			client.invalidateQueries({ queryKey: keys.designReviews(project.id) }),
 		]);
 	}
 
