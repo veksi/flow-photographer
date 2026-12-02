@@ -16,8 +16,8 @@ import type {
 	Similar,
 } from '../shared/types.ts';
 import { checkFlowList } from './flow-check.ts';
-import { maxFiles, maxName, maxStart, isStartPath, repoPaths } from './flow-limits.ts';
 import { slug, uniqueId } from './flow-ids.ts';
+import { isStartPath, maxName, maxStart, repoPaths } from './flow-limits.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
 import { createQueue, readStored, writeAtomic } from './storage.ts';
