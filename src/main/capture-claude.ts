@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Flow, RecipeStep, Screen, Variant } from '../shared/types.ts';
+import { guardSentences } from '../shared/guard-sentences.ts';
 import { describeStep } from '../shared/recipe-text.ts';
 import { toolNames } from './capture-tools/tools.ts';
 import { readOnlyArgs } from './claude.ts';
@@ -103,7 +104,7 @@ How to work:
 - You never type a password or a code and never try to log in: the browser is already logged in when the flow needs it. A login page can be a screen to take, such as the flow's own Log in page: capture it without typing into it. If a tool says the login expired, return the screens left as couldn't reach.
 - Stay on ${base}. The tools refuse other addresses.
 - ${submits}
-- Use at most ${stepBudget} actions for each screen. When a screen needs more, return it as couldn't reach with the reason "Took too many steps" and go on to the next.
+- Use at most ${stepBudget} actions for each screen. When a screen needs more, return it as couldn't reach with the reason "${guardSentences.tooManySteps}" and go on to the next.
 - A refusal from a tool is final for that way. Try another way, or return the screen as couldn't reach.
 
 When you are done, return every listed screen: its id, "reached" or "couldnt", and one line saying how it went.`;

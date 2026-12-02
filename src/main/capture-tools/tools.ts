@@ -1,4 +1,5 @@
 import type { Browser, Page } from 'playwright-core';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import { detectors } from '../../shared/types.ts';
 import type { EndCheck, RecipeStep } from '../../shared/types.ts';
 import { isSameHost } from '../address.ts';
@@ -126,12 +127,11 @@ export const toolDefinitions: ToolDefinition[] = [
 const sentences = {
 	openPath: 'Use a path on the test address, starting with /.',
 	press: 'Press only Enter, Escape, Tab or an arrow key.',
-	budget:
-		'Took too many steps. Return this screen as couldn\'t reach with the reason "Took too many steps", then open() the next one.',
-	expired: 'Your login expired. Log in again, then take the rest.',
+	budget: `${guardSentences.tooManySteps}. Return this screen as couldn't reach with the reason "${guardSentences.tooManySteps}", then open() the next one.`,
+	expired: guardSentences.expired,
 	nothingOpen: 'Nothing is open yet. Call open() with a path first.',
-	offHost: 'That page is on another host, so it was not opened.',
-	tooLong: `This screen is more than ${maxSteps} steps from the flow's start, too many to keep. Took too many steps: return it as couldn't reach with that reason.`,
+	offHost: guardSentences.offHost,
+	tooLong: `This screen is more than ${maxSteps} steps from the flow's start, too many to keep. ${guardSentences.tooManySteps}: return it as couldn't reach with that reason.`,
 } as const;
 
 /** Each action gets this long to find its element, act, and for its page to load. */

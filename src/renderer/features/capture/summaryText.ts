@@ -1,3 +1,4 @@
+import { guardSentences } from '../../../shared/guard-sentences.ts';
 import { doneMessage, explainFailed } from '../../../shared/run-summary.ts';
 import type { RunSummary } from '../../../shared/types.ts';
 
@@ -35,6 +36,6 @@ export function summaryLines(summary: RunSummary): string[] {
 			({ selector, screens }) => `Rule '${selector}' matched nothing on ${plural(screens, 'screen')}`
 		),
 		...summary.invalid.map((selector) => `Rule '${selector}' isn't a valid CSS selector`),
-		...(summary.loginExpired ? ['Your login expired. Log in again, then take the rest.'] : []),
+		...(summary.loginExpired ? [guardSentences.expired] : []),
 	];
 }

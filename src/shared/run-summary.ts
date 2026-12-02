@@ -1,3 +1,4 @@
+import { guardSentences } from './guard-sentences.ts';
 import type { RunSummary } from './types.ts';
 
 /** What the summary says when Claude was asked to explain the changes and couldn't. */
@@ -16,7 +17,7 @@ export function doneMessage({
 	const sentences = [
 		taken ? `${screens(taken)} taken: ${changes.join(', ') || 'nothing changed'}.` : 'No screens taken.',
 		...(couldnt ? [`${couldnt} couldn't be reached.`] : []),
-		...(loginExpired ? ['Your login expired. Log in again, then take the rest.'] : []),
+		...(loginExpired ? [guardSentences.expired] : []),
 	];
 
 	return sentences.join(' ');

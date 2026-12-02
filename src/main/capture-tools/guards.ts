@@ -1,5 +1,6 @@
 import type { BrowserContext, Page, Request } from 'playwright-core';
 import type { BlockedWrite } from '../../shared/types.ts';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import { isSameHost } from '../address.ts';
 
 /**
@@ -32,7 +33,6 @@ export interface Guard {
 	status(): number;
 }
 
-const refusalText = 'That page is on another host, so it was not opened.';
 const readMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
@@ -187,7 +187,7 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 		const mainFrameNavigation = isMainFrameNavigation(request);
 
 		if (mainFrameNavigation && !isSameHost(request.url(), options.base)) {
-			refusal = refusalText;
+			refusal = guardSentences.offHost;
 			await route.abort('aborted');
 
 			return;
@@ -247,7 +247,7 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 				// Only a page that is really on another host (a redirect lands here); an error page or about:blank is left alone.
 				if (!/^https?:/i.test(url)) return;
 
-				refusal = refusalText;
+				refusal = guardSentences.offHost;
 				void page
 					.goBack({ timeout: 5000 })
 					.then((response) => (response ? undefined : page.goto(lastHostUrl ?? options.base)))

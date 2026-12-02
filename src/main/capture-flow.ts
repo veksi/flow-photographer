@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright-core';
+import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
 	BlockedWrite,
@@ -89,8 +90,7 @@ export interface FlowOutcome {
 	expired: boolean;
 }
 
-export const expiredReason = 'Your login expired. Log in again, then take the rest.';
-const tooManySteps = 'Took too many steps';
+export const expiredReason = guardSentences.expired;
 const reachedWithoutShot = 'Claude said it reached the screen but took no screenshot.';
 const unanswered = "Claude didn't say how this screen went.";
 const stepBudget = 40;
@@ -381,7 +381,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		failure: string | null
 	): string | null {
 		if (outcome.expired) return expiredReason;
-		if (timedOut()) return tooManySteps;
+		if (timedOut()) return guardSentences.tooManySteps;
 		if (signal.aborted) return null;
 		if (failure !== null) return failure;
 		if (!answer) return unanswered;
