@@ -1,131 +1,19 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
-import { describeStep } from '../../../shared/recipe-text.ts';
-import type { CaptureEntry, Flow, Project, Recipe, Screen } from '../../../shared/types.ts';
+import type { Flow, Project, Screen } from '../../../shared/types.ts';
 import { variantList } from '../../../shared/variants.ts';
-import { useBridge } from '../../lib/bridge.tsx';
-import { keys, useCaptureImage, useCaptures, useRecipes } from '../../lib/queries.ts';
-import { errorText, timeAgo } from '../../lib/text.ts';
-import { Button } from '../../ui/Button.tsx';
+import { useCaptures } from '../../lib/queries.ts';
+import { timeAgo } from '../../lib/text.ts';
 import { Caption } from '../../ui/Caption.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
-import { ImageCanvas } from '../../ui/ImageCanvas.tsx';
 import { Modal } from '../../ui/Modal.tsx';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { captureStatus } from './captureStatus.ts';
-
-/** The picture of one variant, or why there is none. */
-function Picture({
-	project,
-	flow,
-	screen,
-	variant,
-	entry,
-	label,
-	showAreas,
-}: {
-	project: Project;
-	flow: Flow;
-	screen: Screen;
-	variant: string;
-	entry: CaptureEntry;
-	label: string;
-	showAreas: boolean;
-}) {
-	const image = useCaptureImage(project.id, flow.id, screen.id, variant, 'current', entry.sha256);
-	const areas = showAreas
-		? entry.masked.areas.map((area, index) => ({ ...area, label: String(index + 1) }))
-		: undefined;
-
-	if (image.isError) return <p className="m-0 text-bad-fg">{`Couldn't read the picture: ${errorText(image.error)}`}</p>;
-	if (image.data === null) return <p className="m-0 text-muted">There is no picture saved for this variant.</p>;
-	if (!image.data) return <p className="m-0 text-muted">Loading the picture…</p>;
-
-	return <ImageCanvas bytes={image.data} label={label} areas={areas} />;
-}
-
-/** The steps of a recipe in plain words. */
-function RecipeSteps({ title, recipe }: { title: string; recipe: Recipe }) {
-	const id = useId();
-
-	return (
-		<div className="grid gap-1.5">
-			<Caption id={id}>{title}</Caption>
-			<ol aria-labelledby={id} className="m-0 grid list-decimal gap-1 pl-5 text-[13px]">
-				{recipe.steps.map((step, index) => (
-					<li key={index}>{describeStep(step)}</li>
-				))}
-			</ol>
-			{recipe.broken && <p className="m-0 text-xs text-warn-fg">{`Last replay failed: ${recipe.broken}`}</p>}
-		</div>
-	);
-}
-
-/** The screen's recipes (the shared one, then the ones a variant needed) with the button to clear them. */
-function Recipes({ project, flow, screen }: { project: Project; flow: Flow; screen: Screen }) {
-	const bridge = useBridge();
-	const client = useQueryClient();
-	const book = useRecipes(project.id).data;
-	const [cleared, setCleared] = useState(false);
-	const [error, setError] = useState('');
-	const own = book?.screens[screenStoreKey(flow.id, screen.id)];
-	const shown = [
-		...(own?.recipe ? [{ title: 'Recipe', recipe: own.recipe }] : []),
-		...Object.entries(own?.byVariant ?? {}).map(([variant, recipe]) => ({ title: `Recipe for ${variant}`, recipe })),
-	];
-
-	async function clear() {
-		setError('');
-		try {
-			client.setQueryData(keys.recipes(project.id), await bridge.clearRecipe(project.id, flow.id, screen.id));
-			setCleared(true);
-		} catch (failure) {
-			setError(`Couldn't clear the recipe: ${errorText(failure)}`);
-		}
-	}
-
-	if (cleared) {
-		return <p className="m-0 text-[13px] text-muted">Cleared. Claude reaches this screen afresh next time.</p>;
-	}
-	if (!book) return null;
-	if (!shown.length) {
-		return <p className="m-0 text-[13px] text-muted">No recipe yet. Claude finds this screen on the next run.</p>;
-	}
-
-	return (
-		<div className="grid justify-items-start gap-3">
-			{shown.map(({ title, recipe }) => (
-				<RecipeSteps key={title} title={title} recipe={recipe} />
-			))}
-			{error && <p className="m-0 text-[13px] text-bad-fg">{error}</p>}
-			<Button variant="secondary" size="small" onClick={() => void clear()}>
-				Clear recipe
-			</Button>
-		</div>
-	);
-}
-
-/** What Claude did on the way to a screen it didn't reach, one step to a line. */
-function TriedSteps({ tried }: { tried: { tool: string; detail: string; refused: string | null }[] }) {
-	const id = useId();
-
-	return (
-		<div className="grid gap-1.5">
-			<Caption id={id}>Steps Claude tried</Caption>
-			<ol aria-labelledby={id} className="m-0 grid list-decimal gap-1 pl-5 text-[13px]">
-				{tried.map((step, index) => (
-					<li key={index} className="break-words">
-						<span>{`${step.tool} ${step.detail}`}</span>
-						{step.refused && <span className="block text-bad-fg">{`Refused: ${step.refused}`}</span>}
-					</li>
-				))}
-			</ol>
-		</div>
-	);
-}
+import { CapturePicture } from './CapturePicture.tsx';
+import { ScreenRecipes } from './ScreenRecipes.tsx';
+import { TriedSteps } from './TriedSteps.tsx';
 
 /**
  * A screen's last screenshot on a canvas, in a modal dialog: one picture per variant, the covered areas outlined on request,
@@ -189,7 +77,7 @@ export function CaptureViewer({
 										/>
 									</div>
 								)}
-								<Picture
+								<CapturePicture
 									key={variant}
 									project={project}
 									flow={flow}
@@ -226,7 +114,7 @@ export function CaptureViewer({
 							</div>
 						)}
 						{failed && own?.last && own.last.tried.length > 0 && <TriedSteps tried={own.last.tried} />}
-						<Recipes project={project} flow={flow} screen={screen} />
+						<ScreenRecipes project={project} flow={flow} screen={screen} />
 					</div>
 				</div>
 			</div>
