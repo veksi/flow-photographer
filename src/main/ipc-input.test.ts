@@ -57,6 +57,15 @@ test('projectInput refuses fields the form does not have', () => {
 	assert.throws(() => projectInput({ name: 'Shop', __proto__: null, constructor: 'x' }), /Unknown field: constructor/);
 });
 
+test('projectInput refuses a field named after an object built-in, as it does any unknown field', () => {
+	for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+		// JSON.parse makes `__proto__` an own key, as a message from the window would.
+		const input = JSON.parse(`{ "name": "Shop", "${name}": {} }`);
+
+		assert.throws(() => projectInput(input), new RegExp(`Unknown field: ${name}`));
+	}
+});
+
 test('projectInput refuses values that are not text, and text that is too long', () => {
 	assert.throws(() => projectInput({ name: 42 }), /Invalid value for name/);
 	assert.throws(() => projectInput({ name: 'Shop', appRepo: ['/repo'] }), /Invalid value for appRepo/);
