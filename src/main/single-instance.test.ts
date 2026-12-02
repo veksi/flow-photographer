@@ -25,12 +25,18 @@ function fakeApp(lock: boolean) {
 test('claimSingleInstance quits this copy when another one holds the lock', () => {
 	const { app, calls, listeners } = fakeApp(false);
 	let focused = 0;
+	const said: string[] = [];
 
 	assert.equal(
-		claimSingleInstance(app, () => focused++),
+		claimSingleInstance(
+			app,
+			() => focused++,
+			(line) => said.push(line)
+		),
 		false
 	);
 	assert.deepEqual(calls, ['quit']);
+	assert.deepEqual(said, ['Flow Photographer is already open, so this copy quit.']);
 	assert.equal(listeners['second-instance'], undefined);
 	assert.equal(focused, 0);
 });
@@ -38,12 +44,18 @@ test('claimSingleInstance quits this copy when another one holds the lock', () =
 test('claimSingleInstance keeps running and focuses the window when a second copy starts', () => {
 	const { app, calls, listeners } = fakeApp(true);
 	let focused = 0;
+	const said: string[] = [];
 
 	assert.equal(
-		claimSingleInstance(app, () => focused++),
+		claimSingleInstance(
+			app,
+			() => focused++,
+			(line) => said.push(line)
+		),
 		true
 	);
 	assert.deepEqual(calls, []);
+	assert.deepEqual(said, []);
 
 	listeners['second-instance']?.();
 	assert.equal(focused, 1);
