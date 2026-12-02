@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ConflictChoice, FlowList, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
 import { errorText, timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Caption } from '../../ui/Caption.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { DuplicateCard, type DuplicateView } from './DuplicateCard.tsx';
 import { liveScreens } from './FlowItem.tsx';
@@ -168,37 +169,13 @@ function ConflictReview({
  * @param onClose Close the review.
  */
 export function DuplicatesModal({ project, list, onClose }: { project: Project; list: FlowList; onClose: () => void }) {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const all = pendingConflicts(list);
 	const [first] = all;
 	// The count starts when the modal opens. A list that changes under it counts what is pending now.
 	const [decided, setDecided] = useState(0);
 
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
-
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
-
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="duplicates-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(880px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="duplicates-title" size="lg">
 			{first && (
 				<div className="grid gap-5 p-7">
 					<ConflictReview
@@ -211,6 +188,6 @@ export function DuplicatesModal({ project, list, onClose }: { project: Project; 
 					/>
 				</div>
 			)}
-		</dialog>
+		</Modal>
 	);
 }
