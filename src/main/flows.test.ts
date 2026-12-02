@@ -366,46 +366,6 @@ test('deleting or ignoring a flow keeps it, with its state and the time', async 
 
 	const ids = (list: FlowList) => list.flows.map((f) => f.id);
 	const shape = (list: FlowList) => [list.flows[0]?.state, list.flows[0]?.hiddenAt];
-	test('a checked access for a flow with id "constructor" is stored as given', async () => {
-		const store = await freshStore();
-		// Lists stored before ids were kept off Object.prototype names can hold such ids.
-		const stored = await store.importList(projectId, {
-			dismissed: [],
-			resolved: [],
-			sharedFiles: [],
-			flows: ['constructor', 'toString'].map((id) => ({
-				id,
-				name: `Flow ${id}`,
-				start: `/${id}`,
-				access: 'unknown' as const,
-				accessFrom: 'scan' as const,
-				origin: 'scan' as const,
-				edited: false,
-				missing: false,
-				state: 'active' as const,
-				hiddenAt: null,
-				addedAt: now,
-				files: [],
-				screens: [],
-			})),
-		});
-
-		assert.deepEqual(
-			stored.flows.map((flow) => [flow.id, flow.access]),
-			[
-				['constructor', 'unknown'],
-				['toString', 'unknown'],
-			]
-		);
-
-		const list = await store.setCheckedAccess(projectId, new Map<string, Access>([['constructor', 'logged-in']]));
-
-		assert.equal(list.flows[0]?.access, 'logged-in');
-		assert.equal(list.flows[1]?.access, 'unknown'); // "toString" was not checked
-		assert.equal(checkFlowList(list).ok, true);
-		assert.deepEqual(await store.get(projectId), list);
-	});
-
 	const t1 = '2026-11-28T10:00:00.000Z';
 	const t2 = '2026-11-29T10:00:00.000Z';
 	const deleted = await store.saveEdits(projectId, [edit(a, { state: 'deleted' })], t1);
@@ -734,6 +694,46 @@ test('the access check fills in active flows only', async () => {
 			['c', 'deleted', 'unknown', 'scan'],
 		]
 	);
+});
+
+test('a checked access for a flow with id "constructor" is stored as given', async () => {
+	const store = await freshStore();
+	// Lists stored before ids were kept off Object.prototype names can hold such ids.
+	const stored = await store.importList(projectId, {
+		dismissed: [],
+		resolved: [],
+		sharedFiles: [],
+		flows: ['constructor', 'toString'].map((id) => ({
+			id,
+			name: `Flow ${id}`,
+			start: `/${id}`,
+			access: 'unknown' as const,
+			accessFrom: 'scan' as const,
+			origin: 'scan' as const,
+			edited: false,
+			missing: false,
+			state: 'active' as const,
+			hiddenAt: null,
+			addedAt: now,
+			files: [],
+			screens: [],
+		})),
+	});
+
+	assert.deepEqual(
+		stored.flows.map((flow) => [flow.id, flow.access]),
+		[
+			['constructor', 'unknown'],
+			['toString', 'unknown'],
+		]
+	);
+
+	const list = await store.setCheckedAccess(projectId, new Map<string, Access>([['constructor', 'logged-in']]));
+
+	assert.equal(list.flows[0]?.access, 'logged-in');
+	assert.equal(list.flows[1]?.access, 'unknown'); // "toString" was not checked
+	assert.equal(checkFlowList(list).ok, true);
+	assert.deepEqual(await store.get(projectId), list);
 });
 
 const t1 = '2026-11-28T10:00:00.000Z';
