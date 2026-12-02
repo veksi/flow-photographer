@@ -1182,6 +1182,8 @@ test('one screenshot that fails to save does not drop the others of the Claude r
 		['couldnt', "Couldn't save the screenshot."]
 	);
 	assert.equal((await attemptOf(s, 'offers', 'third'))?.outcome, 'taken');
+	// Claude's path to the screen whose image could not be saved is kept.
+	assert.equal(typeof (await recipesOf(s, 'offers', 'second'))?.recipe?.steps.length, 'number');
 	assert.deepEqual(
 		{ taken: outcome.taken, couldnt: outcome.couldnt, images: outcome.images },
 		{ taken: 2, couldnt: 1, images: 2 }
@@ -1224,3 +1226,26 @@ test('a replayed screenshot that fails to save is recorded, and the next screen 
 		{ taken: 1, couldnt: 1, images: 1 }
 	);
 });
+
+test(
+	'a run of only the 390 variant marks its own recipe broken when it fails, not the shared one',
+	{ skip },
+	async (t) => {
+		const s = await setup(t, { variants: twoWidths });
+		const flow = flowOf('offers', '/offers', [screenOf('offer-42', 'Offer 42')]);
+		const ref = refFor('offers', 'offer-42');
+
+		await s.recipes.save(s.project.id, ref, null, offer42Recipe);
+		await s.recipes.save(s.project.id, ref, '390', { ...offer42Recipe, end: { ...offer42Recipe.end, heading: 'old' } });
+
+		const fake = fakeClaude(async () => ({ screens: [{ id: 'offer-42', outcome: 'couldnt', reason: 'Too narrow.' }] }));
+
+		await takeFlow({ ...jobOf(s, flow), variants: onlyNarrow(s) }, depsOf(s, fake));
+
+		const recipes = await recipesOf(s, 'offers', 'offer-42');
+
+		assert.equal(typeof recipes?.byVariant['390']?.broken, 'string');
+		assert.equal(recipes?.recipe?.broken, null);
+		assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.outcome, 'recipe-broke');
+	}
+);

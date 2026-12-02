@@ -337,16 +337,18 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 				await mkdir(path.dirname(meta.file), { recursive: true });
 				await writeAtomic(meta.file, png);
 
+				// The previous slot is a courtesy copy: when it can't be written, `previous` stays as it was.
 				if (old && oldBytes) {
 					const target = previousFile(projectId, ref, variant);
 					const { previous: _older, compare: _compare, diff: _diff, ...info } = old;
 
-					await mkdir(path.dirname(target), { recursive: true });
-					await writeAtomic(target, oldBytes);
-					previous = info;
-				}
-				if (old && path.resolve(old.file) !== path.resolve(meta.file) && isPngInside(meta.folder, old.file)) {
-					await rm(old.file, { force: true });
+					try {
+						await mkdir(path.dirname(target), { recursive: true });
+						await writeAtomic(target, oldBytes);
+						previous = info;
+					} catch {
+						// Keep the earlier previous: its slot file was not replaced.
+					}
 				}
 
 				if (diff) {
@@ -371,6 +373,11 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 					...record,
 					screens: { ...record.screens, [key]: { ...screen, captures: { ...screen.captures, [variant]: saved } } },
 				});
+
+				// Only once the record points at the new file is the old one (at another path) removed.
+				if (old && path.resolve(old.file) !== path.resolve(meta.file) && isPngInside(meta.folder, old.file)) {
+					await rm(old.file, { force: true });
+				}
 
 				return saved;
 			});

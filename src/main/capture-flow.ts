@@ -564,13 +564,18 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 					blocked: output.blocked.length > 0,
 				};
 
-				if (!(await trySave(wanted, variant, await readFile(capturedPng(runDir, shot.index)), shot.report, shot.at))) {
-					unsaved.set(wanted.screen.id, reached);
-					continue;
-				}
+				// The recipe works whether or not the image could be saved, and its store is a separate file.
+				const savedImage = await trySave(
+					wanted,
+					variant,
+					await readFile(capturedPng(runDir, shot.index)),
+					shot.report,
+					shot.at
+				);
 
 				await deps.recipes.save(project.id, refOf(wanted.screen), isShared(variant) ? null : variant.name, shot.recipe);
-				captured.set(wanted.screen.id, reached);
+				if (savedImage) captured.set(wanted.screen.id, reached);
+				else unsaved.set(wanted.screen.id, reached);
 			}
 
 			return {
