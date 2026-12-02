@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -356,6 +356,55 @@ test('a failed project write removes what the import wrote', async (t) => {
 		error: "Couldn't import the project: Disk full.",
 	});
 	assert.deepEqual(await filesIn(stores.dataDir), before);
+});
+
+const rootSkip = process.getuid?.() === 0 && 'chmod 000 does not block root';
+
+test('an import whose flow file is unreadable leaves the files that are there alone', { skip: rootSkip }, async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const code = await stores.share.code(id);
+
+	// The project is gone but its files are still there, as after a delete that stopped half way.
+	await stores.projects.remove(id);
+
+	const flowsFile = path.join(stores.dataDir, 'flows', `${id}.json`);
+	const before = await contents(stores.dataDir);
+
+	await chmod(flowsFile, 0o000);
+	// The temp folder may be gone by now; a file without permission is removed with it anyway.
+	t.after(() => chmod(flowsFile, 0o600).catch(() => undefined));
+
+	const result = await stores.share.importShare(code, 'new');
+
+	assert.ok(!result.ok);
+	assert.match(result.error, /^Couldn't import the project: /);
+
+	await chmod(flowsFile, 0o600);
+
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('Update mine with an unreadable flow file fails and changes nothing', { skip: rootSkip }, async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (bundle) => (bundle.project.figmaPage = null));
+	const review = await stores.share.differences(id, text);
+
+	assert.ok(review.ok);
+
+	const flowsFile = path.join(stores.dataDir, 'flows', `${id}.json`);
+	const before = await contents(stores.dataDir);
+
+	await chmod(flowsFile, 0o000);
+	// The temp folder may be gone by now; a file without permission is removed with it anyway.
+	t.after(() => chmod(flowsFile, 0o600).catch(() => undefined));
+
+	await assert.rejects(stores.share.apply(id, text, defaultChoices(review.differences)));
+	await chmod(flowsFile, 0o600);
+
+	assert.deepEqual(await contents(stores.dataDir), before);
+	assert.ok((await stores.projects.get(id))?.figmaPage);
 });
 
 /** A teammate's share of my project as it is now, with `change` applied to it. */

@@ -262,10 +262,17 @@ export function createShareManager(options: {
 
 			const id = mode === 'copy' ? newId() : bundle.project.id;
 
+			// A store is cleaned up only after this import wrote to it. A write that failed before it replaced
+			// anything (an unreadable file, say) leaves what was there alone.
+			const written: (() => Promise<unknown>)[] = [];
+
 			try {
 				await flows.importList(id, bundle.flows);
+				written.push(() => flows.remove(id));
 				await recipes.replace(id, bundle.recipes);
+				written.push(() => recipes.remove(id));
 				await design.replaceLinks(id, bundle.designLinks);
+				written.push(() => design.remove(id));
 
 				const project = await projects.importProject(
 					{ ...bundle.project, id },
@@ -274,7 +281,7 @@ export function createShareManager(options: {
 
 				return { ok: true, project };
 			} catch (error) {
-				await Promise.all([flows.remove(id), recipes.remove(id), design.remove(id)]);
+				await Promise.all(written.map((remove) => remove()));
 
 				return { ok: false, error: `Couldn't import the project: ${message(error)}` };
 			}

@@ -345,6 +345,13 @@ function applyChoice(list: FlowList, conflict: Conflict, choice: ConflictChoice)
 const strings = (value: unknown): string[] =>
 	Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : [];
 
+/** A parsed file that has the two lists every flow file has had since the first version. */
+function isFlowFile(value: unknown): value is FlowList {
+	return typeof value === 'object' && value !== null && 'flows' in value && 'dismissed' in value
+		? Array.isArray(value.flows) && Array.isArray(value.dismissed)
+		: false;
+}
+
 /**
  * A stored list with the fields lists had before states and files existed filled in: flows are
  * active, screens are not deleted, there are no conflicts and nothing dropped, and no file is known.
@@ -377,15 +384,7 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 	}
 
 	const read = (projectId: string): Promise<FlowList> =>
-		readStored(
-			fileOf(projectId),
-			(list) => {
-				const stored = list as FlowList | null;
-
-				return Array.isArray(stored?.flows) && Array.isArray(stored?.dismissed) ? withDefaults(stored) : null;
-			},
-			emptyList
-		);
+		readStored(fileOf(projectId), (list) => (isFlowFile(list) ? withDefaults(list) : null), emptyList);
 
 	async function write(projectId: string, list: FlowList): Promise<FlowList> {
 		await mkdir(flowsDir, { recursive: true });

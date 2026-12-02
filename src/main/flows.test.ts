@@ -13,6 +13,9 @@ import { flowKey, maxStoredFlows, mergeScan, screenKey } from './merge-scan.ts';
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
 
+/** `chmod 000` does not stop root from reading a file. */
+const runsAsRoot = process.getuid?.() === 0;
+
 const empty: FlowList = { scannedAt: null, dismissed: [], flows: [], conflicts: [], resolved: [], sharedFiles: [] };
 
 const firstScan: ScannedFlow[] = [
@@ -617,29 +620,33 @@ test('a damaged flows file starts empty and is kept aside', async () => {
 	assert.deepEqual(await store.get(projectId), empty);
 });
 
-test("a flow file that can't be read for the moment is left alone and the save fails", async (t) => {
-	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
-	const store = createFlowStore({ dataDir });
-	const file = path.join(dataDir, 'flows', `${projectId}.json`);
-	const { list } = await store.applyScan(projectId, firstScan, now);
-	const [login] = list.flows;
+test(
+	"a flow file that can't be read for the moment is left alone and the save fails",
+	{ skip: runsAsRoot && 'chmod 000 does not block root' },
+	async (t) => {
+		const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+		const store = createFlowStore({ dataDir });
+		const file = path.join(dataDir, 'flows', `${projectId}.json`);
+		const { list } = await store.applyScan(projectId, firstScan, now);
+		const [login] = list.flows;
 
-	assert.ok(login);
+		assert.ok(login);
 
-	const before = await readFile(file, 'utf8');
+		const before = await readFile(file, 'utf8');
 
-	await chmod(file, 0o000);
-	t.after(() => chmod(file, 0o600));
+		await chmod(file, 0o000);
+		t.after(() => chmod(file, 0o600));
 
-	await assert.rejects(store.get(projectId));
-	await assert.rejects(store.saveEdits(projectId, [edit(login, { name: 'Renamed' })]));
-	await assert.rejects(store.applyScan(projectId, [], now));
+		await assert.rejects(store.get(projectId));
+		await assert.rejects(store.saveEdits(projectId, [edit(login, { name: 'Renamed' })]));
+		await assert.rejects(store.applyScan(projectId, [], now));
 
-	await chmod(file, 0o600);
+		await chmod(file, 0o600);
 
-	assert.equal(await readFile(file, 'utf8'), before);
-	assert.deepEqual((await store.get(projectId)).flows, list.flows);
-});
+		assert.equal(await readFile(file, 'utf8'), before);
+		assert.deepEqual((await store.get(projectId)).flows, list.flows);
+	}
+);
 
 test('the store refuses ids that are not project ids', async () => {
 	const store = createFlowStore({ dataDir: await mkdtemp(path.join(tmpdir(), 'flow-flows-')) });
