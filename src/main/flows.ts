@@ -138,9 +138,15 @@ function validateEdits(edits: FlowEdit[], list: FlowList): Record<string, string
 		if (flow?.id && flowIds.has(flow.id)) errors[`${i}.id`] = 'This flow is in the list twice.';
 		if (flow?.id) flowIds.add(flow.id);
 		if (!text(flow?.name)) errors[`${i}.name`] = 'Enter a name.';
-		if (!isStartPath(text(flow?.start, maxStart + 1))) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
+		const stored = flow?.id ? byId.get(flow.id) : undefined;
+		const isNew = !stored;
+		const start = text(flow?.start, maxStart + 1);
+
+		// A start kept as stored passes, so a flow an earlier version let in with a bad start can still be ignored or deleted.
+		if (!isStartPath(start) && (isNew || start !== stored.start)) {
+			errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
+		}
 		// Without an access the stored one stays, so only a new flow must carry one.
-		const isNew = !flow?.id || !byId.has(flow.id);
 
 		if (flow?.access === undefined ? isNew : !accessValues.includes(flow.access)) {
 			errors[`${i}.access`] = 'Choose whether it needs a login.';

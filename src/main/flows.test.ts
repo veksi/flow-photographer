@@ -174,6 +174,52 @@ test('the editor refuses a start of //other.example/x', async () => {
 	assert.deepEqual(result, { ok: false, errors: { '0.start': 'Start with a /, e.g. /offers/new.' } });
 });
 
+test('a stored flow with an off-host start can still be ignored and deleted, but a valid start cannot become one', async () => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	const { flows } = await scanned(store, ['a']);
+	const [a] = flows;
+
+	assert.ok(a);
+
+	// A list stored by an earlier version, when any start was kept.
+	const legacy = { ...empty, flows: [{ ...a, start: 'https://evil.example/x' }] };
+
+	await writeFile(path.join(dataDir, 'flows', `${projectId}.json`), JSON.stringify(legacy));
+
+	const [old] = legacy.flows;
+
+	assert.ok(old);
+
+	const ignored = await store.saveEdits(projectId, [edit(old, { state: 'ignored' })]);
+
+	assert.ok(ignored.ok, JSON.stringify(ignored));
+	assert.equal(ignored.list.flows[0]?.state, 'ignored');
+	assert.equal(ignored.list.flows[0]?.start, 'https://evil.example/x');
+
+	const deleted = await store.saveEdits(projectId, [edit(old, { state: 'deleted' })]);
+
+	assert.ok(deleted.ok, JSON.stringify(deleted));
+	assert.equal(deleted.list.flows[0]?.state, 'deleted');
+
+	// Changing the start to another bad one, or a new flow with one, is still refused.
+	const badStart = { '0.start': 'Start with a /, e.g. /offers/new.' };
+
+	assert.deepEqual(await store.saveEdits(projectId, [edit(old, { start: 'https://other.example/y' })]), {
+		ok: false,
+		errors: badStart,
+	});
+
+	const fresh = await freshStore();
+	const { flows: freshFlows } = await scanned(fresh, ['a']);
+
+	assert.ok(freshFlows[0]);
+	assert.deepEqual(await fresh.saveEdits(projectId, [edit(freshFlows[0], { start: 'https://evil.example/x' })]), {
+		ok: false,
+		errors: badStart,
+	});
+});
+
 test('a start of 300 characters is kept whole by the editor and by Ignore', async () => {
 	const store = await freshStore();
 	const start = `/${'a'.repeat(299)}`;
