@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useMemo, useState } from 'react';
 import type { DesignReviewView, Project, Screen, StoredDesignReview } from '../../../shared/types.ts';
 import { errorText, timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Caption } from '../../ui/Caption.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { ImageCanvas } from '../../ui/ImageCanvas.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { kindLabels } from './kindLabels.ts';
 import { useDesignReview } from './useDesignReview.ts';
 
@@ -80,7 +81,6 @@ export function DesignReviewModal({
 	screen: Screen;
 	onClose: () => void;
 }) {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const { view, event, running, start, cancel } = useDesignReview(project, { flowId, screenId: screen.id });
 	const [focus, setFocus] = useState<number | null>(null);
 	const shown = view.data;
@@ -91,31 +91,8 @@ export function DesignReviewModal({
 	);
 	const url = shown?.link?.url;
 
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
-
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
-
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="design-review-title"
-			onCancel={(cancelEvent) => {
-				// The component closes the dialog by going away.
-				cancelEvent.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(1040px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="design-review-title" size="full">
 			<div className="grid gap-5 p-7">
 				<div className="flex items-start justify-between gap-4">
 					<div className="grid min-w-0 gap-1.5">
@@ -180,6 +157,6 @@ export function DesignReviewModal({
 					</div>
 				)}
 			</div>
-		</dialog>
+		</Modal>
 	);
 }
