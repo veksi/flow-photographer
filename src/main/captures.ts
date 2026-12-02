@@ -351,11 +351,17 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 					}
 				}
 
-				if (diff) {
-					await mkdir(path.dirname(diffTarget), { recursive: true });
-					await writeAtomic(diffTarget, diff);
-				} else {
-					await rm(diffTarget, { force: true });
+				// The diff image is a courtesy too: when it can't be written or the old one can't be removed, the
+				// record says there is none, and the new screenshot is still recorded.
+				try {
+					if (diff) {
+						await mkdir(path.dirname(diffTarget), { recursive: true });
+						await writeAtomic(diffTarget, diff);
+					} else {
+						await rm(diffTarget, { force: true });
+					}
+				} catch {
+					diff = null;
 				}
 
 				const saved: CaptureEntry = {

@@ -693,3 +693,28 @@ test('a failed write of the new file leaves the previous slot and the record as 
 	assert.deepEqual(await readFile(file), otherPng);
 	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', folder), png);
 });
+
+test('a failed write of the diff image does not leave a stale record', async () => {
+	const { store, meta, dataDir, folder } = await setup();
+	const first = await store.saveImage(projectId, ref, 'default', wide, meta('default'));
+
+	// A folder where the diff image goes: it can't be written, whoever runs the test.
+	await mkdir(path.join(diffFolder(dataDir), ref.flowId, ref.screenId, 'default.png'), { recursive: true });
+
+	const entry = await store.saveImage(
+		projectId,
+		ref,
+		'default',
+		withBlock,
+		meta('default', '2026-12-01T10:00:00.000Z')
+	);
+
+	assert.equal(entry.sha256, sha(withBlock));
+	assert.equal(entry.takenAt, '2026-12-01T10:00:00.000Z');
+	assert.equal(entry.diff, null);
+	assert.equal(entry.compare?.result, 'changed');
+	assert.equal(entry.previous?.sha256, first.sha256);
+	assert.deepEqual((await store.get(projectId)).screens[key]?.captures['default'], entry);
+	assert.deepEqual(await readFile(meta('default').file), withBlock);
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', folder), wide);
+});
