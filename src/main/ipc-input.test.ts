@@ -128,19 +128,52 @@ test('projectInput refuses an id that is not a project id', () => {
 	assert.throws(() => projectInput({ id: '../x', name: 'Shop' }), /Not a project id/);
 });
 
-test('flowEdits passes a list of objects and refuses anything else', () => {
-	const edits = [{ name: 'Log in', start: '/login', access: 'unknown', screens: [] }];
+const flowEdit = { id: 'f1', name: 'Log in', start: '/login', access: 'unknown', state: 'active', screens: [] };
+const screenEdit = { id: 's1', name: 'Form', kind: 'page', deleted: false };
+
+test('flowEdits passes a list of flows and refuses anything else', () => {
+	const edits = [{ ...flowEdit, screens: [screenEdit, { name: 'New', kind: 'state', deleted: false }] }];
 
 	assert.equal(flowEdits(edits), edits);
 	assert.deepEqual(flowEdits([]), []);
+
+	// A new flow has no id, and a save that did not touch access leaves it out.
+	const { id: _id, access: _access, ...newFlow } = flowEdit;
+
+	assert.deepEqual(flowEdits([newFlow]), [newFlow]);
 
 	for (const bad of [null, undefined, 'flows', { 0: {} }, [null], ['Log in'], [{}, 42]]) {
 		assert.throws(() => flowEdits(bad), /Not a list of flows/, JSON.stringify(bad));
 	}
 });
 
+test('flowEdits checks the type of every field of a flow and of its screens', () => {
+	const bad = [
+		{ ...flowEdit, name: 1 },
+		{ ...flowEdit, name: undefined },
+		{ ...flowEdit, id: 7 },
+		{ ...flowEdit, start: null },
+		{ ...flowEdit, access: 3 },
+		{ ...flowEdit, state: undefined },
+		{ ...flowEdit, state: {} },
+		{ ...flowEdit, screens: undefined },
+		{ ...flowEdit, screens: 'x' },
+		{ ...flowEdit, screens: [null] },
+		{ ...flowEdit, screens: ['x'] },
+		{ ...flowEdit, screens: [{ ...screenEdit, id: 1 }] },
+		{ ...flowEdit, screens: [{ ...screenEdit, name: 1 }] },
+		{ ...flowEdit, screens: [{ ...screenEdit, kind: undefined }] },
+		{ ...flowEdit, screens: [{ ...screenEdit, deleted: 'no' }] },
+	];
+
+	for (const edit of bad) {
+		assert.throws(() => flowEdits([flowEdit, edit]), /Not a list of flows/, JSON.stringify(edit));
+	}
+	assert.throws(() => flowEdits([{ name: 1 }]), /Not a list of flows/);
+});
+
 test('flowEdits refuses a list too long to be a real one', () => {
-	const flow = { name: 'x'.repeat(1000), start: '/', access: 'unknown', screens: [] };
+	const flow = { name: 'x'.repeat(1000), start: '/', access: 'unknown', state: 'active', screens: [] };
 
 	assert.throws(() => flowEdits(Array.from({ length: 200 }, () => flow)), /too long/);
 	assert.equal(flowEdits(Array.from({ length: 100 }, () => flow)).length, 100);

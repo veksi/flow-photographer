@@ -123,13 +123,37 @@ export function projectInput(input: unknown): ProjectInput {
 	};
 }
 
+const isOptionalText = (value: unknown) => value === undefined || typeof value === 'string';
+
+function isScreenEdit(value: unknown): boolean {
+	return (
+		isRecord(value) &&
+		isOptionalText(value.id) &&
+		typeof value.name === 'string' &&
+		typeof value.kind === 'string' &&
+		typeof value.deleted === 'boolean'
+	);
+}
+
+function isFlowEdit(value: unknown): value is FlowEdit {
+	return (
+		isRecord(value) &&
+		isOptionalText(value.id) &&
+		typeof value.name === 'string' &&
+		typeof value.start === 'string' &&
+		isOptionalText(value.access) &&
+		typeof value.state === 'string' &&
+		Array.isArray(value.screens) &&
+		value.screens.every(isScreenEdit)
+	);
+}
+
 /**
- * The flow editor's list: an array of plain objects, of sane size. The store checks the fields.
+ * The flow editor's list: an array of flows, each field of the right type, of sane size. The store
+ * checks what the values mean.
  */
 export function flowEdits(edits: unknown): FlowEdit[] {
-	if (!Array.isArray(edits) || edits.some((flow) => typeof flow !== 'object' || flow === null)) {
-		throw new Error('Not a list of flows.');
-	}
+	if (!Array.isArray(edits) || !edits.every(isFlowEdit)) throw new Error('Not a list of flows.');
 	if (JSON.stringify(edits).length > maxEditsLength) throw new Error('The list of flows is too long.');
 
 	return edits;
