@@ -58,6 +58,7 @@ function withSummary(change: object): unknown {
 test('each broken item is named', () => {
 	const cases: [string, unknown, string][] = [
 		['a start without /', withOffers((f) => ({ ...f, start: 'offers' })), brokenFlow],
+		['a start on another host', withOffers((f) => ({ ...f, start: '//other.example/x' })), brokenFlow],
 		['an active flow with hiddenAt', withOffers((f) => ({ ...f, hiddenAt: '2026-11-29T09:00:00.000Z' })), brokenFlow],
 		['an ignored flow without hiddenAt', withOffers((f) => ({ ...f, state: 'ignored' })), brokenFlow],
 		['a hiddenAt that is no time', withOffers((f) => ({ ...f, state: 'ignored', hiddenAt: 'soon' })), brokenFlow],

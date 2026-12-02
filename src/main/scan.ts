@@ -3,7 +3,7 @@ import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/type
 import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
-import { maxFiles, maxFlows, maxScreens, parseScanResult } from './flows.ts';
+import { isStartPath, maxFiles, maxFlows, maxScreens, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
 import type { ScanSummary } from './merge-scan.ts';
@@ -222,6 +222,8 @@ export function createScanManager({
 				if (signal.aborted) break;
 				if (flow.state !== 'active' || flow.access !== 'unknown' || flow.accessFrom === 'designer' || flow.missing)
 					continue;
+				// A stored start from before the check, or from an edit: never open a page on another host.
+				if (!isStartPath(flow.start)) continue;
 
 				const url = new URL(flow.start, project.testAddress).href;
 				const access = accessFromProbe(

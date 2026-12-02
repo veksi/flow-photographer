@@ -15,6 +15,7 @@ import type {
 	SharedFlowList,
 	Similar,
 } from '../shared/types.ts';
+import { isLocalPath } from './capture-tools/recipe.ts';
 import { checkFlowList } from './flow-check.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
@@ -41,6 +42,8 @@ export type FlowStore = ReturnType<typeof createFlowStore>;
 export const maxFlows = 40;
 export const maxScreens = 15;
 export const maxName = 120;
+/** The longest start path a flow may have, one limit for the scan, the editor and a share. */
+export const maxStart = 2000;
 const maxReason = 200;
 /** What one flow, or the shared list, may name: the longest file list and path the store keeps. */
 export const maxFiles = 30;
@@ -54,6 +57,9 @@ const emptyList = (): FlowList => ({
 	resolved: [],
 	sharedFiles: [],
 });
+
+/** A start is a path on the test address: one slash first, no host, backslash or control character. */
+export const isStartPath = (value: unknown): value is string => isLocalPath(value) && value.length <= maxStart;
 
 const text = (value: unknown, max = maxName): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
@@ -121,9 +127,10 @@ export function parseScanResult(
 
 	for (const flow of flows.slice(0, maxFlows)) {
 		const name = text(flow?.name);
-		const start = text(flow?.start);
+		// One past the limit, so a start that is too long is refused rather than cut.
+		const start = text(flow?.start, maxStart + 1);
 
-		if (!name || !start.startsWith('/') || !accessValues.includes(flow?.access) || !Array.isArray(flow?.screens)) {
+		if (!name || !isStartPath(start) || !accessValues.includes(flow?.access) || !Array.isArray(flow?.screens)) {
 			return { ok: false, message: `Claude's answer had a flow that doesn't fit: ${name || 'no name'}.` };
 		}
 
@@ -172,7 +179,7 @@ function validateEdits(edits: FlowEdit[], list: FlowList): Record<string, string
 		if (flow?.id && flowIds.has(flow.id)) errors[`${i}.id`] = 'This flow is in the list twice.';
 		if (flow?.id) flowIds.add(flow.id);
 		if (!text(flow?.name)) errors[`${i}.name`] = 'Enter a name.';
-		if (!text(flow?.start).startsWith('/')) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
+		if (!isStartPath(text(flow?.start, maxStart + 1))) errors[`${i}.start`] = 'Start with a /, e.g. /offers/new.';
 		// Without an access the stored one stays, so only a new flow must carry one.
 		const isNew = !flow?.id || !byId.has(flow.id);
 
@@ -244,7 +251,7 @@ function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 	const sent = edits.map((edit): Flow => {
 		const old = edit.id ? byId.get(edit.id) : undefined;
 		const name = text(edit.name);
-		const start = text(edit.start);
+		const start = text(edit.start, maxStart);
 		const screenById = new Map((old?.screens ?? []).map((screen) => [screen.id, screen]));
 		const screenTaken = new Set(screenById.keys());
 		const screens = edit.screens.map((screenEdit): Screen => {

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type { Flow, Screen, SharedFlowList } from '../shared/types.ts';
-import { maxName, repoPaths } from './flows.ts';
+import { isStartPath, maxName, repoPaths } from './flows.ts';
 import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 
 /**
@@ -12,7 +12,6 @@ import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 
 export const maxItemId = 120;
 export const maxListKeys = 5000;
-const maxStart = 2000;
 const maxResolvedKey = 2000;
 const maxNameInMessage = 120;
 
@@ -68,9 +67,7 @@ function flowIsValid(flow: Raw): boolean {
 		isRecord(flow) &&
 		isId(flow.id) &&
 		isName(flow.name) &&
-		typeof flow.start === 'string' &&
-		flow.start.startsWith('/') &&
-		flow.start.length <= maxStart &&
+		isStartPath(flow.start) &&
 		isOneOf(accessValues, flow.access) &&
 		isOneOf(['scan', 'check', 'designer'] as const, flow.accessFrom) &&
 		isOneOf(['scan', 'designer'] as const, flow.origin) &&

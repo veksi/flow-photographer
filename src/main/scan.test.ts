@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -347,7 +347,7 @@ async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]>
 		...overrides,
 	});
 
-	return { project: saved.project, projects, flows, events, calls, probers, manager };
+	return { project: saved.project, projects, flows, dataDir, events, calls, probers, manager };
 }
 
 test('a scan runs Claude in the app repo, saves the flows and checks unknown access', async () => {
@@ -407,6 +407,37 @@ test('the access check looks at every unknown flow with one browser, and closes 
 	await manager.start(project.id);
 
 	assert.deepEqual(probers, [{ probed: ['https://example.com/login', 'https://example.com/offers'], closed: true }]);
+});
+
+test('checkAccess opens no page for a flow whose stored start is //other.example/x', async () => {
+	const { project, dataDir, probers, manager } = await setup({
+		runClaude: async () => answer([{ id: 'about', name: 'About', start: '/about', access: 'unknown', screens: [] }]),
+	});
+	const away = {
+		id: 'away',
+		name: 'Away',
+		start: '//other.example/x',
+		access: 'unknown',
+		accessFrom: 'scan',
+		origin: 'designer',
+		edited: false,
+		missing: false,
+		state: 'active',
+		hiddenAt: null,
+		addedAt: null,
+		files: [],
+		screens: [],
+	};
+
+	// A list from before the start was checked: the designer's own flow, so a scan does not mark it missing.
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(path.join(dataDir, 'flows', `${project.id}.json`), JSON.stringify({ ...emptyList, flows: [away] }));
+	await manager.start(project.id);
+
+	assert.deepEqual(
+		probers.map((p) => p.probed),
+		[['https://example.com/about']]
+	);
 });
 
 test('the access check skips ignored and deleted flows', async () => {

@@ -98,6 +98,57 @@ test('parseScanResult caps sizes and trims text', () => {
 	assert.equal(result.flows[0]?.name, 'Flow 0');
 });
 
+test('parseScanResult refuses a flow whose start is //other.example/x', () => {
+	const result = parseScanResult(
+		JSON.stringify({
+			structured_output: {
+				flows: [{ name: 'Offers', start: '//other.example/x', access: 'unknown', screens: [] }],
+			},
+		})
+	);
+
+	assert.deepEqual(result, { ok: false, message: "Claude's answer had a flow that doesn't fit: Offers." });
+});
+
+test('the editor refuses a start of //other.example/x', async () => {
+	const store = await freshStore();
+	const { flows } = await scanned(store, ['a']);
+	const [a] = flows;
+
+	assert.ok(a);
+
+	const result = await store.saveEdits(projectId, [edit(a, { start: '//other.example/x' })]);
+
+	assert.deepEqual(result, { ok: false, errors: { '0.start': 'Start with a /, e.g. /offers/new.' } });
+});
+
+test('a start of 300 characters is kept whole by the editor and by Ignore', async () => {
+	const store = await freshStore();
+	const start = `/${'a'.repeat(299)}`;
+	const parsed = parseScanResult(
+		JSON.stringify({ structured_output: { flows: [{ id: 'a', name: 'A', start, access: 'unknown', screens: [] }] } })
+	);
+
+	assert.ok(parsed.ok);
+	assert.equal(parsed.flows[0]?.start.length, 300);
+
+	const { list } = await store.applyScan(projectId, parsed.flows, now);
+	const [a] = list.flows;
+
+	assert.ok(a);
+	assert.equal(a.start.length, 300);
+
+	const edited = await store.saveEdits(projectId, [edit(a)]);
+
+	assert.ok(edited.ok);
+	assert.equal(edited.list.flows[0]?.start, start);
+
+	const ignored = await store.saveEdits(projectId, [edit(a, { state: 'ignored' })]);
+
+	assert.ok(ignored.ok);
+	assert.equal(ignored.list.flows[0]?.start, start);
+});
+
 test('parseScanResult reads similarTo and drops one that does not fit, keeping the item', () => {
 	const parse = (similarTo: unknown, screenSimilarTo: unknown = undefined) =>
 		parseScanResult(
