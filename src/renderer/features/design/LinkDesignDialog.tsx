@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, type KeyboardEvent } from 'react';
 import type { DesignLink, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Field, fieldAria } from '../../ui/Field.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { TextInput } from '../../ui/TextInput.tsx';
 
 /**
@@ -32,18 +32,9 @@ export function LinkDesignDialog({
 }) {
 	const bridge = useBridge();
 	const client = useQueryClient();
-	const dialog = useRef<HTMLDialogElement>(null);
 	const [text, setText] = useState(current?.url ?? '');
 	const [error, setError] = useState('');
 	const [saving, setSaving] = useState(false);
-
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
 
 	async function save() {
 		if (saving) return;
@@ -75,17 +66,8 @@ export function LinkDesignDialog({
 		void save();
 	}
 
-	return createPortal(
-		<dialog
-			ref={dialog}
-			aria-labelledby="link-design-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(480px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+	return (
+		<Modal open onClose={onClose} labelledBy="link-design-title">
 			<div className="grid gap-5 p-7">
 				<h2 id="link-design-title" className="m-0 text-xl font-medium">
 					Link design frame
@@ -115,7 +97,6 @@ export function LinkDesignDialog({
 					</Button>
 				</div>
 			</div>
-		</dialog>,
-		document.body
+		</Modal>
 	);
 }
