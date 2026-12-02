@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import { screenChange } from '../../../shared/changes.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { CaptureEntry, CaptureRecord, Flow, ImageKind, Project, Screen } from '../../../shared/types.ts';
@@ -8,6 +8,7 @@ import { errorText, timeAgo } from '../../lib/text.ts';
 import { Caption } from '../../ui/Caption.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { ImageCanvas } from '../../ui/ImageCanvas.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { sharePercent } from './changeText.ts';
 
@@ -95,7 +96,6 @@ export function BeforeAfterViewer({
 	record: CaptureRecord;
 	onClose: () => void;
 }) {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const captures = record.screens[screenStoreKey(flow.id, screen.id)]?.captures ?? {};
 	const change = screenChange(captures, project.variants);
 	const [picked, setPicked] = useState<string | null>(null);
@@ -113,19 +113,6 @@ export function BeforeAfterViewer({
 	// Claude writes a line for the default variant only, so a variant without its own shows the screen's.
 	const explanation = entry?.compare?.explanation ?? change?.explanation ?? null;
 
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
-
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
-
 	const shot = (which: ImageKind, label: string) =>
 		variant !== undefined &&
 		entry && (
@@ -142,17 +129,7 @@ export function BeforeAfterViewer({
 		);
 
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="before-after-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(1040px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="before-after-title" size="full">
 			<div className="grid gap-5 p-7">
 				<div className="flex items-start justify-between gap-4">
 					<div className="grid min-w-0 gap-1.5">
@@ -234,6 +211,6 @@ export function BeforeAfterViewer({
 					</>
 				)}
 			</div>
-		</dialog>
+		</Modal>
 	);
 }
