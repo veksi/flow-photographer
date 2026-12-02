@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { screenChange } from '../../../shared/changes.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
-import type { CaptureEntry, CaptureRecord, Flow, ImageKind, Project, Screen } from '../../../shared/types.ts';
+import type { CaptureRecord, Flow, ImageKind, Project, Screen } from '../../../shared/types.ts';
 import { variantList } from '../../../shared/variants.ts';
-import { useCaptureImage } from '../../lib/queries.ts';
-import { errorText, timeAgo } from '../../lib/text.ts';
 import { Caption } from '../../ui/Caption.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
-import { ImageCanvas } from '../../ui/ImageCanvas.tsx';
 import { Modal } from '../../ui/Modal.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
-import { sharePercent } from './changeText.ts';
+import { BeforeAfterShot } from './BeforeAfterShot.tsx';
+import { ChangeNotes } from './ChangeNotes.tsx';
+import { SliderView } from './SliderView.tsx';
 
 const views = [
 	{ value: 'side', label: 'Side by side' },
@@ -18,62 +17,6 @@ const views = [
 	{ value: 'diff', label: 'Difference' },
 ] as const;
 type View = (typeof views)[number]['value'];
-
-/** The version (the hash) that tells `useCaptureImage` which picture to read; undefined when the entry has none of that kind. */
-function versionOf(entry: CaptureEntry, which: ImageKind): string | undefined {
-	if (which === 'previous') return entry.previous?.sha256;
-	if (which === 'diff') return entry.diff === null ? undefined : entry.sha256;
-
-	return entry.sha256;
-}
-
-const missing: Record<ImageKind, string> = {
-	previous: 'There is no earlier picture of this variant.',
-	current: 'There is no picture saved for this variant.',
-	diff: 'There is no difference image for this variant.',
-};
-
-/** One picture of a variant, with no scrolling box of its own, or why there is none. */
-function Shot({
-	project,
-	flow,
-	screen,
-	variant,
-	entry,
-	which,
-	label,
-	scroll = false,
-}: {
-	project: Project;
-	flow: Flow;
-	screen: Screen;
-	variant: string;
-	entry: CaptureEntry;
-	which: ImageKind;
-	label: string;
-	scroll?: boolean;
-}) {
-	const image = useCaptureImage(project.id, flow.id, screen.id, variant, which, versionOf(entry, which));
-
-	if (versionOf(entry, which) === undefined) return <p className="m-0 p-4 text-muted">{missing[which]}</p>;
-	if (image.isError)
-		return <p className="m-0 p-4 text-bad-fg">{`Couldn't read the picture: ${errorText(image.error)}`}</p>;
-	if (image.data === null) return <p className="m-0 p-4 text-muted">{missing[which]}</p>;
-	if (!image.data) return <p className="m-0 p-4 text-muted">Loading the picture…</p>;
-
-	return <ImageCanvas bytes={image.data} label={label} scroll={scroll} />;
-}
-
-/** What changed on a variant in words: the sizes when the picture changed size, else the share of the screen. */
-function changeSentence(entry: CaptureEntry): string | null {
-	if (entry.compare?.sizeChanged && entry.previous) {
-		return `Size changed: ${entry.previous.width}×${entry.previous.height} → ${entry.width}×${entry.height}`;
-	}
-
-	return entry.compare?.changedShare != null
-		? `${sharePercent(entry.compare.changedShare)} of the screen changed`
-		: null;
-}
 
 /**
  * What changed on a screen, in a modal dialog: the variant's earlier and latest pictures side by side (one scroll for
@@ -116,7 +59,7 @@ export function BeforeAfterViewer({
 	const shot = (which: ImageKind, label: string) =>
 		variant !== undefined &&
 		entry && (
-			<Shot
+			<BeforeAfterShot
 				key={`${variant}-${which}`}
 				project={project}
 				flow={flow}
@@ -170,30 +113,12 @@ export function BeforeAfterViewer({
 							</div>
 						)}
 						{view === 'slider' && (
-							<div className="grid gap-2">
-								<input
-									type="range"
-									min={0}
-									max={100}
-									value={position}
-									aria-label="Slider position"
-									onChange={(event) => setPosition(Number(event.target.value))}
-									className="m-0 w-full cursor-pointer accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-								/>
-								<p className="m-0 text-xs text-muted">After on the left of the slider, before on the right.</p>
-								<div className="max-h-[55vh] overflow-auto rounded-[10px] border border-line">
-									<div className="relative">
-										{shot('previous', 'Before')}
-										<div
-											data-layer="after"
-											className="absolute inset-x-0 top-0"
-											style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
-										>
-											{shot('current', 'After')}
-										</div>
-									</div>
-								</div>
-							</div>
+							<SliderView
+								position={position}
+								onPosition={setPosition}
+								before={shot('previous', 'Before')}
+								after={shot('current', 'After')}
+							/>
 						)}
 						{view === 'diff' &&
 							(entry.compare?.sizeChanged ? (
@@ -203,11 +128,7 @@ export function BeforeAfterViewer({
 									{shot('diff', 'Difference')}
 								</div>
 							))}
-						<div className="grid gap-1">
-							{explanation && <p className="m-0 text-[14px]">{explanation}</p>}
-							{changeSentence(entry) && <p className="m-0 text-[13px]">{changeSentence(entry)}</p>}
-							<p className="m-0 text-[13px] text-muted">{`Taken ${timeAgo(entry.takenAt)}`}</p>
-						</div>
+						<ChangeNotes entry={entry} explanation={explanation} />
 					</>
 				)}
 			</div>
