@@ -71,7 +71,7 @@ Each feature folder holds its components, its hooks and its tests. One component
 ### TypeScript
 
 - TypeScript 7, `strict`, plus `erasableSyntaxOnly`, `verbatimModuleSyntax` and `allowImportingTsExtensions` so code that Node can't run is a type error.
-- Two configs: one for Node (main, shared, scripts) and one for the DOM (renderer, preload, shared), both checked by `pnpm typecheck`.
+- Two configs: one for Node (main, shared, scripts) and one for the DOM (renderer, preload, shared), both checked by `pnpm typecheck`. The Node config keeps the `DOM` lib, because main-process files hold functions that run inside the page (`probeLoginFields`, `maskString`) and need DOM types.
 - The JSDoc types become TypeScript types in the same files. The types the window also needs (`Project`, `Flow`, `FlowList`, `SessionStatus`, `ScanEvent`, `LoginEvent`, `SetupItem`, `UpdateStatus`, ...) move to `src/shared/`, so the window never imports a main-process file.
 - `src/shared/bridge.ts` defines the `FlowBridge` interface: every function the preload exposes, with its types. The preload implements it, `window.flow` is declared with it, and main's IPC handlers use the same channel names. Main keeps checking every value it gets from the window; the types don't replace those checks.
 

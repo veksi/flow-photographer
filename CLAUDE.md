@@ -11,7 +11,7 @@ Electron app for designers: screenshots of a project's screens into Figma. Plan:
 - The window is React. Show values as text in JSX. Never use `dangerouslySetInnerHTML`, and never build an `href` or `src` from data.
 - The built `index.html` must carry exactly the strict CSP (`default-src 'none'`, with `script-src`, `style-src` and `font-src` limited to `'self'`). `vite/csp.ts` checks it on every build. Only `pnpm dev` loosens it, for the Vite client.
 - Never use a licensed font; the window uses Inter (`@fontsource-variable/inter`).
-- Run commands with `run()` (`src/main/run.ts`): no shell, arguments as an array.
+- Run commands with `run()` (`src/main/run.ts`): no shell, arguments as an array. Two exceptions: the login shell in `src/main/shell-path.ts` (a constant command string, needed to read the PATH), and the build scripts in `scripts/` (no shell, arguments as an array, but they may call `node:child_process` directly).
 - Headless Claude runs (`claude -p`, e.g. the scan in `src/main/scan.ts`) get read-only tools, deny rules for `.env` files, keys and `.auth/`, and `--setting-sources user`, so the scanned repo's own Claude settings and hooks never run. Never put a password, session or cookie in a prompt.
 - The app never stores, reads or types a password or one-time code, and never submits a login form: designers log in themselves. Session files (`<userData>/sessions/`) are never logged, printed or read by Claude; Claude only gets their path.
 - The updater only fast-forwards. Never add a reset, stash or force path that could lose local work.
