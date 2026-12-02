@@ -383,6 +383,10 @@ test('the arguments and the prompt stay inside the temp folder', async (t) => {
 	}
 	assert.match(prompt, /AbCdEfGhIjKlMnOpQrStUv/);
 	assert.match(prompt, /1440 × 2100/);
+
+	const deny: string[] = JSON.parse(call.args[call.args.indexOf('--settings') + 1] ?? '{}').permissions.deny;
+
+	for (const folder of [s.dataDir, s.shots]) assert.ok(deny.includes(`Read(/${folder}/**)`), folder);
 });
 
 test("an MCP tool the designer's settings allow is denied in the run", async (t) => {

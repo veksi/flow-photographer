@@ -25,7 +25,7 @@ const figmaTools = [
 ];
 const compareTool = /create_session|get_screenshot|get_metadata/;
 const argsFor = (options: Partial<Parameters<typeof reviewArgs>[0]> = {}) =>
-	reviewArgs({ prompt: 'Compare', folder, figmaTools, allowRules: [], dataDir: '/tmp/data', ...options });
+	reviewArgs({ prompt: 'Compare', folder, figmaTools, allowRules: [], denyFolders: ['/tmp/data'], ...options });
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 const denyOf = (args: string[]): string[] => JSON.parse(valueAfter(args, '--settings')).permissions.deny;
 
@@ -202,6 +202,17 @@ test('reviewArgs denies the home folder when the screenshot is outside it, and o
 
 	// A folder whose name only starts like the home folder is outside it.
 	assert.ok(denyOf(argsFor({ folder: '/Users/someone-else/flow', home: '/Users/someone' })).includes('Read(~/**)'));
+});
+
+test('reviewArgs denies Read of every folder it is given, so a broad allow in the designer settings does not reach them', () => {
+	const repo = '/Volumes/x/repo';
+	const shots = '/Volumes/x/shots/';
+	const deny = denyOf(argsFor({ denyFolders: ['/tmp/data', repo, shots], allowRules: ['Read', 'Read(//**)'] }));
+
+	for (const denied of ['/tmp/data', repo, '/Volumes/x/shots']) assert.ok(deny.includes(`Read(/${denied}/**)`), denied);
+	// The screenshot's own folder stays readable, even when it is inside a folder that is denied.
+	assert.ok(!denyOf(argsFor({ denyFolders: ['/private/var'] })).some((rule) => rule.includes('/private/var/**')));
+	assert.ok(denyOf(argsFor({ denyFolders: ['/private/vault'] })).includes('Read(//private/vault/**)'));
 });
 
 test('reviewArgs refuses a folder that would widen or break the read rule', () => {

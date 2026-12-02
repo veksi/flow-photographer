@@ -80,7 +80,7 @@ export function createDesignReviewManager({
 	design: DesignStore;
 	figma: FigmaTools;
 	emit: (event: DesignReviewEvent) => void;
-	/** The app's own data folder, which Claude may not read. */
+	/** The app's own data folder, which Claude may not read, nor the project's app repo and screenshot folder. */
 	dataDir: string;
 	runClaude?: RunClaude;
 	/** The allow rules of the designer's own Claude settings. */
@@ -140,7 +140,13 @@ export function createDesignReviewManager({
 			const compare = async (): Promise<{ result: RunResult; answer: ReviewAnswer }> => {
 				offered = await figma.allowed();
 
-				const args = reviewArgs({ prompt, folder: cwd, figmaTools: offered, allowRules: await allowRules(), dataDir });
+				const args = reviewArgs({
+					prompt,
+					folder: cwd,
+					figmaTools: offered,
+					allowRules: await allowRules(),
+					denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
+				});
 				const result = await runClaude(args, { cwd, signal, timeoutMs });
 
 				return { result, answer: parseReviewResult(result.stdout, size) };

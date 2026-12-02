@@ -155,7 +155,7 @@ export function reviewArgs({
 	folder,
 	figmaTools,
 	allowRules,
-	dataDir,
+	denyFolders,
 	home = homedir(),
 }: {
 	prompt: string;
@@ -165,8 +165,8 @@ export function reviewArgs({
 	figmaTools: string[];
 	/** The allow rules of the designer's own Claude settings: any MCP tool they let in is denied again. */
 	allowRules: string[];
-	/** The app's data folder, which Claude may not read. */
-	dataDir: string;
+	/** The folders Claude may not read: the app's data folder, the project's app repo and its screenshot folder. */
+	denyFolders: string[];
 	/** The designer's home folder; the default is this Mac's. */
 	home?: string;
 }): string[] {
@@ -181,6 +181,12 @@ export function reviewArgs({
 	// `--setting-sources user` brings in the designer's own allow rules; a deny beats them.
 	const figmaDenies = [...prefixes].flatMap((prefix) => figmaDeniedTools.map((tool) => prefix + tool));
 	// Nor may they let Claude read the home folder, unless the screenshot is in it: a deny would hide it too.
+	// A folder that holds the screenshot's own is left out of the denies: a deny would hide the screenshot too.
+	const denied = denyFolders.filter((denyFolder) => {
+		const root = denyFolder.replace(/\/+$/, '');
+
+		return folder !== root && !folder.startsWith(`${root}/`);
+	});
 	const homeDenies = folder === home || folder.startsWith(`${home}/`) ? [] : ['Read(~/**)'];
 
 	return [
@@ -199,9 +205,7 @@ export function reviewArgs({
 		'--settings',
 		JSON.stringify({
 			permissions: {
-				deny: [
-					...new Set([...denyRules([dataDir]), ...homeDenies, ...figmaDenies, ...mcpDenies(allowRules, prefixes)]),
-				],
+				deny: [...new Set([...denyRules(denied), ...homeDenies, ...figmaDenies, ...mcpDenies(allowRules, prefixes)])],
 			},
 		}),
 		// Only the designer's own settings, which hold the Figma connector; never a project's hooks.
