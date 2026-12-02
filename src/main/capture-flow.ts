@@ -421,7 +421,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				[toolServerEnv.base]: project.testAddress,
 				[toolServerEnv.session]: usesSession ? (deps.sessionPath ?? '') : '',
 			});
-			const hints = Object.fromEntries(
+			const hints = new Map(
 				left.flatMap(({ wanted, failed }): [string, RecipeStep[]][] =>
 					failed ? [[wanted.screen.id, failed.steps]] : []
 				)

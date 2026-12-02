@@ -108,16 +108,30 @@ const input = {
 	base: 'https://shop.example.com',
 	flow,
 	screens,
-	hints: {
-		'new-offer': [
-			{ do: 'open' as const, value: '/offers' },
-			{ do: 'click' as const, target: { testId: 'new-offer' } },
+	hints: new Map([
+		[
+			'new-offer',
+			[
+				{ do: 'open' as const, value: '/offers' },
+				{ do: 'click' as const, target: { testId: 'new-offer' } },
+			],
 		],
-	},
+	]),
 	variant,
 	allowFormSubmit: false,
 	stepBudget: 40,
 };
+
+test('a screen with id "constructor" and no hint gets no hint line', () => {
+	const prompt = capturePrompt({
+		...input,
+		screens: [screen('constructor', 'Constructor', 'page'), screen('toString', 'To string', 'state')],
+		hints: new Map(),
+	});
+
+	assert.doesNotMatch(prompt, /An earlier run reached it/);
+	assert.match(prompt, /- constructor: "Constructor", a page\./);
+});
 
 test('the prompt gives the flow and screens and never a secret', () => {
 	const prompt = capturePrompt(input);

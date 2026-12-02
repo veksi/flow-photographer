@@ -402,6 +402,45 @@ test('differences needs the same project, and one this Mac has', async (t) => {
 	assert.deepEqual(result.ok && result.differences.map((d) => d.id), ['["setting","figmaPage"]']);
 });
 
+test('a list with legacy ids such as "Login_Page" and "offers/new" exports and updates', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const list = await stores.flows.get(id);
+
+	await stores.flows.importList(id, {
+		...list,
+		flows: [
+			...list.flows,
+			flow('Login_Page', 'Log in', '/login', { screens: [screen('Step_1', 'Step one')] }),
+			flow('offers/new', 'New offer', '/offers/new', { screens: [screen('constructor', 'Form')] }),
+		],
+	});
+
+	const text = await theirShare(stores, id, (b) => {
+		const [login, offer] = b.flows.flows.slice(-2);
+
+		login!.name = 'Sign in';
+		offer!.screens[0]!.name = 'New offer form';
+	});
+	const review = await stores.share.differences(id, text);
+
+	assert.ok(review.ok);
+	assert.equal(review.differences.length, 2);
+
+	const choices = Object.fromEntries(review.differences.map((item) => [item.id, 'theirs' as const]));
+
+	assert.ok((await stores.share.apply(id, text, choices)).ok);
+	assert.deepEqual(
+		(await stores.flows.get(id)).flows
+			.slice(-2)
+			.map((item) => [item.id, item.name, item.screens.map((one) => one.name)]),
+		[
+			['Login_Page', 'Sign in', ['Step one']],
+			['offers/new', 'New offer', ['New offer form']],
+		]
+	);
+});
+
 const billingFlow = () => flow('billing', 'Billing', '/billing', { screens: [screen('invoice', 'Invoice')] });
 
 test('apply writes exactly the choices', async (t) => {

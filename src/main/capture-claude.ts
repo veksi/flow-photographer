@@ -63,7 +63,7 @@ export interface CapturePromptInput {
 	/** The screens to take, in the order a user sees them. */
 	screens: Screen[];
 	/** The steps an earlier run used to reach a screen, by screen id. */
-	hints: Record<string, RecipeStep[]>;
+	hints: ReadonlyMap<string, RecipeStep[]>;
 	variant: Variant;
 	allowFormSubmit: boolean;
 	stepBudget: number;
@@ -72,7 +72,7 @@ export interface CapturePromptInput {
 function screenLines({ screens, hints }: CapturePromptInput): string {
 	return screens
 		.map((screen) => {
-			const steps = hints[screen.id];
+			const steps = hints.get(screen.id);
 			const hint = steps?.length
 				? `\n  An earlier run reached it with these steps. Try them first: ${steps.map(describeStep).join('; ')}.`
 				: '';

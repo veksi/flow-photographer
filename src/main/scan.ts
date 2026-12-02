@@ -210,8 +210,8 @@ export function createScanManager({
 	 * Checks flows whose access is still unknown by opening their start page without a session, all
 	 * in one browser. Cancelling closes the browser, which ends the look in progress.
 	 */
-	async function checkAccess(project: Project, list: FlowList, signal: AbortSignal): Promise<Record<string, Access>> {
-		const checked: Record<string, Access> = {};
+	async function checkAccess(project: Project, list: FlowList, signal: AbortSignal): Promise<Map<string, Access>> {
+		const checked = new Map<string, Access>();
 		const prober = openProber();
 		const closeOnCancel = () => void prober.close();
 
@@ -229,7 +229,7 @@ export function createScanManager({
 					await prober.probe({ url, testAddress: project.testAddress, storageStatePath: null })
 				);
 
-				if (access !== 'unknown') checked[flow.id] = access;
+				if (access !== 'unknown') checked.set(flow.id, access);
 			}
 		} finally {
 			signal.removeEventListener('abort', closeOnCancel);

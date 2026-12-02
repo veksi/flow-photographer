@@ -371,6 +371,29 @@ test('a scan runs Claude in the app repo, saves the flows and checks unknown acc
 	assert.equal(list.flows.find((f) => f.id === 'offers')?.accessFrom, 'scan');
 });
 
+test('the access check stores a flow whose id is a name from Object.prototype under its own id', async () => {
+	const { project, flows, manager } = await setup({
+		runClaude: async () =>
+			answer([
+				{ id: 'constructor', name: 'Constructor', start: '/login', access: 'unknown', screens: [] },
+				{ id: 'offers', name: 'Offers', start: '/offers', access: 'logged-in', screens: [] },
+			]),
+	});
+
+	await manager.start(project.id);
+
+	const list = await flows.get(project.id);
+
+	// Made ids never take such a name, so the flow is stored as constructor-2.
+	assert.deepEqual(
+		list.flows.map((flow) => [flow.id, flow.access, flow.accessFrom]),
+		[
+			['constructor-2', 'logged-out', 'check'],
+			['offers', 'logged-in', 'scan'],
+		]
+	);
+});
+
 test('the access check looks at every unknown flow with one browser, and closes it', async () => {
 	const { project, probers, manager } = await setup({
 		runClaude: async () =>

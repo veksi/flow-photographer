@@ -429,17 +429,19 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		 * Sets the access of active flows the app checked itself, unless the designer set it or hid the flow meanwhile.
 		 * `checked` is by flow id.
 		 */
-		setCheckedAccess: (projectId: string, checked: Record<string, Access>) =>
+		setCheckedAccess: (projectId: string, checked: ReadonlyMap<string, Access>) =>
 			exclusive(async () => {
 				const list = await read(projectId);
 
 				return write(projectId, {
 					...list,
-					flows: list.flows.map((flow) =>
-						checked[flow.id] && flow.state === 'active' && flow.accessFrom !== 'designer'
-							? { ...flow, access: checked[flow.id] as Access, accessFrom: 'check' }
-							: flow
-					),
+					flows: list.flows.map((flow) => {
+						const access = checked.get(flow.id);
+
+						return access && flow.state === 'active' && flow.accessFrom !== 'designer'
+							? { ...flow, access, accessFrom: 'check' }
+							: flow;
+					}),
 				});
 			}),
 

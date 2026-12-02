@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
+import type { Access, Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/types.ts';
 import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
+import { checkFlowList } from './flow-check.ts';
 import { createFlowStore, maxFiles, parseScanResult, repoPaths } from './flows.ts';
 import { flowKey, maxStoredFlows, mergeScan, screenKey } from './merge-scan.ts';
 
@@ -365,6 +366,46 @@ test('deleting or ignoring a flow keeps it, with its state and the time', async 
 
 	const ids = (list: FlowList) => list.flows.map((f) => f.id);
 	const shape = (list: FlowList) => [list.flows[0]?.state, list.flows[0]?.hiddenAt];
+	test('a checked access for a flow with id "constructor" is stored as given', async () => {
+		const store = await freshStore();
+		// Lists stored before ids were kept off Object.prototype names can hold such ids.
+		const stored = await store.importList(projectId, {
+			dismissed: [],
+			resolved: [],
+			sharedFiles: [],
+			flows: ['constructor', 'toString'].map((id) => ({
+				id,
+				name: `Flow ${id}`,
+				start: `/${id}`,
+				access: 'unknown' as const,
+				accessFrom: 'scan' as const,
+				origin: 'scan' as const,
+				edited: false,
+				missing: false,
+				state: 'active' as const,
+				hiddenAt: null,
+				addedAt: now,
+				files: [],
+				screens: [],
+			})),
+		});
+
+		assert.deepEqual(
+			stored.flows.map((flow) => [flow.id, flow.access]),
+			[
+				['constructor', 'unknown'],
+				['toString', 'unknown'],
+			]
+		);
+
+		const list = await store.setCheckedAccess(projectId, new Map<string, Access>([['constructor', 'logged-in']]));
+
+		assert.equal(list.flows[0]?.access, 'logged-in');
+		assert.equal(list.flows[1]?.access, 'unknown'); // "toString" was not checked
+		assert.equal(checkFlowList(list).ok, true);
+		assert.deepEqual(await store.get(projectId), list);
+	});
+
 	const t1 = '2026-11-28T10:00:00.000Z';
 	const t2 = '2026-11-29T10:00:00.000Z';
 	const deleted = await store.saveEdits(projectId, [edit(a, { state: 'deleted' })], t1);
@@ -648,7 +689,14 @@ test("the app's own access check fills in flows, but never over the designer's c
 	// The designer decides About themselves, while the check is still running.
 	assert.ok((await store.saveEdits(projectId, [edit(offers), edit(about, { access: 'logged-out' }), edit(help)])).ok);
 
-	const list = await store.setCheckedAccess(projectId, { offers: 'logged-in', about: 'logged-in', gone: 'logged-in' });
+	const list = await store.setCheckedAccess(
+		projectId,
+		new Map<string, Access>([
+			['offers', 'logged-in'],
+			['about', 'logged-in'],
+			['gone', 'logged-in'],
+		])
+	);
 	const byId = Object.fromEntries(list.flows.map((flow) => [flow.id, [flow.access, flow.accessFrom]]));
 
 	assert.deepEqual(byId, {
@@ -669,7 +717,14 @@ test('the access check fills in active flows only', async () => {
 		(await store.saveEdits(projectId, [edit(a), edit(b, { state: 'ignored' }), edit(c, { state: 'deleted' })])).ok
 	);
 
-	const list = await store.setCheckedAccess(projectId, { a: 'logged-in', b: 'logged-in', c: 'logged-in' });
+	const list = await store.setCheckedAccess(
+		projectId,
+		new Map<string, Access>([
+			['a', 'logged-in'],
+			['b', 'logged-in'],
+			['c', 'logged-in'],
+		])
+	);
 
 	assert.deepEqual(
 		list.flows.map((flow) => [flow.id, flow.state, flow.access, flow.accessFrom]),
