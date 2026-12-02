@@ -7,12 +7,16 @@ import type { Server, ServerResponse } from 'node:http';
  * counts the requests it gets, as `"GET /login"`. Nothing here logs anyone in.
  *
  * The app:
- * - `/start` links to `/dash`, `/late` and `/later`.
+ * - `/start` links to `/dash`, `/late`, `/later` and `/shot`.
  * - `/dash` sends the browser to the identity provider's login page (302), as an app does once its
  *   session is gone.
- * - `/late` opens `/dash` 300 ms after it loaded, once per tab.
+ * - `/hold` answers after 2 s: a request in flight that keeps a page's settle from ending.
+ * - `/late` asks `/hold`, and opens `/dash` 300 ms after it loaded, once per tab: always during the
+ *   settle that follows its load.
  * - `/later` keeps one request (`/tick`) in flight at all times, so a page's settle runs to its limit,
  *   and opens `/dash` 7.5 s after it loaded, once per tab.
+ * - `/shot` shows a made-up email, and opens `/dash` the moment anything changes the page, such as
+ *   the masking before a screenshot, once per tab.
  *
  * The identity provider answers `/login` with a login form, and anything else with 404.
  */
@@ -25,7 +29,8 @@ const startPage = page(
 	`<h1>Start</h1>
 	<a href="/dash">Dashboard</a>
 	<a href="/late">Late</a>
-	<a href="/later">Later</a>`
+	<a href="/later">Later</a>
+	<a href="/shot">Shot</a>`
 );
 
 /**
@@ -40,6 +45,17 @@ const awayOnce = (ms: number) =>
 		}
 	</script>`;
 
+/** Opens `/dash` once the page changes after it loaded. */
+const awayOnChange = `<script>
+	new MutationObserver((_, observer) => {
+		observer.disconnect();
+		if (!sessionStorage.getItem('went')) {
+			sessionStorage.setItem('went', '1');
+			location.assign('/dash');
+		}
+	}).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+</script>`;
+
 const loginPage = page(
 	'Sign in',
 	`<h1>Sign in</h1>
@@ -53,10 +69,6 @@ const loginPage = page(
 export interface SsoSite {
 	/** The app, on `127.0.0.1`. */
 	url: string;
-	/** The identity provider, on `localhost`. */
-	idpUrl: string;
-	/** Every request the app got, as `"GET /start"`. */
-	appRequests: string[];
 	/** Every request the identity provider got, as `"GET /login"`. */
 	idpRequests: string[];
 	close: () => Promise<void>;
@@ -79,7 +91,6 @@ const closed = (server: Server) =>
 	});
 
 export async function startSsoSite(): Promise<SsoSite> {
-	const appRequests: string[] = [];
 	const idpRequests: string[] = [];
 	let loginUrl = '';
 
@@ -104,15 +115,22 @@ export async function startSsoSite(): Promise<SsoSite> {
 	const app = createServer((request, response) => {
 		const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
 
-		appRequests.push(`${request.method ?? 'GET'} ${pathname}`);
 		request.resume();
 
 		if (pathname === '/start') html(response, startPage);
 		else if (pathname === '/dash') {
 			response.writeHead(302, { Location: loginUrl });
 			response.end();
-		} else if (pathname === '/late') html(response, page('Late', `<h1>Late</h1>${awayOnce(300)}`));
-		else if (pathname === '/later') {
+		} else if (pathname === '/hold') {
+			setTimeout(() => {
+				response.writeHead(200, { 'Content-Type': 'application/json' });
+				response.end('{}');
+			}, 2000);
+		} else if (pathname === '/late') {
+			html(response, page('Late', `<h1>Late</h1><script>fetch('/hold');</script>${awayOnce(300)}`));
+		} else if (pathname === '/shot') {
+			html(response, page('Shot', `<h1>Shot</h1><p>Contact: jane.doe@example.com</p>${awayOnChange}`));
+		} else if (pathname === '/later') {
 			html(
 				response,
 				page(
@@ -143,8 +161,6 @@ export async function startSsoSite(): Promise<SsoSite> {
 
 	return {
 		url: `http://127.0.0.1:${appPort}/`,
-		idpUrl: `http://localhost:${idpPort}/`,
-		appRequests,
 		idpRequests,
 		close: async () => {
 			await Promise.all([closed(app), closed(idp)]);

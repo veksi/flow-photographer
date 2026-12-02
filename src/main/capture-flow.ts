@@ -23,7 +23,7 @@ import { isSameHost } from './address.ts';
 import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
 import { openFlowContext } from './capture-tools/context.ts';
 import { maskedScreenshot } from './capture-tools/mask.ts';
-import { replayRecipe } from './capture-tools/replay.ts';
+import { replayRecipe, savedLoginGone } from './capture-tools/replay.ts';
 import { capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
 import type { LogLine } from './capture-tools/run-dir.ts';
 import { toolServerEnv } from './capture-tools/server.ts';
@@ -200,6 +200,30 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		signal.addEventListener('abort', stop, { once: true });
 		if (signal.aborted) stop();
 
+		// One session check per replay, shared by the replay and the checks around the shot.
+		let asked = false;
+		const askOnce = async () => (asked ? false : ((asked = true), sessionGone()));
+
+		/**
+		 * Null while the page stayed on the test host. Otherwise the replay fails: as expired when, in a
+		 * session flow, the session check says the saved session is gone (a single sign-on), else as off host.
+		 */
+		const leftHost = async (): Promise<Replayed | null> => {
+			const refused = guard.takeRefusal() === guardSentences.offHost;
+
+			if (!refused && isSameHost(page.url(), project.testAddress)) return null;
+
+			const gone = usesSession && (await askOnce());
+
+			return {
+				ok: false,
+				reason: gone ? savedLoginGone : guardSentences.offHost,
+				expired: gone,
+				shotFailed: false,
+				blocked: guard.blockedWrites(),
+			};
+		};
+
 		try {
 			const result = await replayRecipe(page, recipe, {
 				testAddress: project.testAddress,
@@ -207,7 +231,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				guard,
 				allowFormSubmit: project.allowFormSubmit,
 				settle,
-				...(usesSession ? { sessionGone } : {}),
+				...(usesSession ? { sessionGone: askOnce } : {}),
 			});
 
 			if (!result.ok) return { ...result, shotFailed: false, blocked: guard.blockedWrites() };
@@ -216,29 +240,26 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			await settle();
 
 			// A page that went to another host since the replay's end check is never photographed.
-			if (guard.takeRefusal() !== null || !isSameHost(page.url(), project.testAddress)) {
-				return {
-					ok: false,
-					reason: guardSentences.offHost,
-					expired: false,
-					shotFailed: false,
-					blocked: guard.blockedWrites(),
-				};
-			}
+			const before = await leftHost();
 
-			try {
-				const shot = await maskedScreenshot(page, project.masking);
+			if (before) return before;
 
-				return { ok: true, ...shot, blocked: guard.blockedWrites() };
-			} catch {
-				return {
-					ok: false,
-					reason: "Couldn't take the screenshot.",
-					expired: false,
-					shotFailed: true,
-					blocked: guard.blockedWrites(),
-				};
-			}
+			const shot = await maskedScreenshot(page, project.masking).catch(() => null);
+
+			// Nor one that went during the shot: the picture may show the way there or back, so it is dropped.
+			const during = await leftHost();
+
+			if (during) return during;
+
+			if (shot) return { ok: true, ...shot, blocked: guard.blockedWrites() };
+
+			return {
+				ok: false,
+				reason: "Couldn't take the screenshot.",
+				expired: false,
+				shotFailed: true,
+				blocked: guard.blockedWrites(),
+			};
 		} finally {
 			signal.removeEventListener('abort', stop);
 			addBlocked(guard.blockedWrites());

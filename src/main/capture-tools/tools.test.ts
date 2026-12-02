@@ -909,6 +909,44 @@ test('an off-host landing in a flow without the session never asks the session',
 	assert.equal(checks, 0);
 });
 
+/** Sends the page to the identity provider in 300 ms, while a request of 2 s keeps the page's settle going. */
+const awaySoon = () =>
+	sessionPage().evaluate(() => {
+		void fetch('/hold');
+		setTimeout(() => location.assign('/dash'), 300);
+	});
+
+test('a capture whose page goes to another host while it settles is refused', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, { checkSession: async () => (checks++, true), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	await awaySoon();
+	assert.match(await refused(tools, 'capture', { screenId: 'new-offer' }), /another host/);
+	assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the other host');
+	assert.equal(checks, 1);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+	assert.equal((await readRunOutput(runDir)).expired, false);
+});
+
+test('in a session flow, that capture ends as expired once the session is gone', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, { checkSession: async () => (checks++, false), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	await awaySoon();
+	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), guardSentences.expired);
+	assert.equal(checks, 1);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+	assert.equal((await readRunOutput(runDir)).expired, true);
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
 test('a login page in a flow without the session is not an expiry', { skip }, async (t) => {
 	let checks = 0;
 	const { tools } = await session(t, {}, { checkSession: async () => (checks++, false) });

@@ -525,7 +525,7 @@ export function createToolSession(options: {
 		const withNotes = (text: string) => [text, ...notes].join(' ');
 
 		// In a session flow, a page on another host may be the login of a gone session (single sign-on).
-		if (guardRefusal === sentences.offHost && usesSession && (await sessionGone())) {
+		if (guardRefusal === guardSentences.offHost && usesSession && (await sessionGone())) {
 			return refused(sentences.expired, outcome.detail);
 		}
 
@@ -600,6 +600,12 @@ export function createToolSession(options: {
 		const status = guard.status();
 
 		if (!isHttp(page.url()) || status === 0) return refused(sentences.nothingOpen, detail);
+
+		// A page that went to another host during the settle is never photographed, even once the guard
+		// took it back. In a session flow, it may have been the login of a gone session.
+		if (guard.takeRefusal() === guardSentences.offHost || !isSameHost(page.url(), base)) {
+			return refused(usesSession && (await sessionGone()) ? sentences.expired : sentences.offHost, detail);
+		}
 
 		if (status >= 400 || status < 200) {
 			return refused(`This page answered with an error (${status}), so it isn't the screen.`, detail);

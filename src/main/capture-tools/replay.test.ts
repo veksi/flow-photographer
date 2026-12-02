@@ -252,8 +252,9 @@ test('a redirect off host after the last step fails the replay', { skip }, async
 
 	t.after(() => sso.close());
 
-	// /late is sent on to the login page 300 ms after it loaded, during the last step's settle. The
-	// guard's way back lands on /late again, which matches the end: only its refusal tells them apart.
+	// /late is sent on to the login page 300 ms after it loaded, during the last step's settle (a
+	// request of 2 s keeps it going). The guard's way back lands on /late again, which matches the
+	// end: only its refusal tells them apart.
 	const recipe = ssoRecipe('Late', { path: '/late', status: 200, heading: 'late' });
 	const { result, page } = await replay(t, recipe, { testAddress: sso.url });
 

@@ -1,4 +1,5 @@
 import type { Locator, Page } from 'playwright-core';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import type { Recipe, RecipeStep, Target } from '../../shared/types.ts';
 import { isLoginPage, probeLoginFields } from '../login-page.ts';
 import type { Guard } from './guards.ts';
@@ -23,6 +24,9 @@ export interface ReplayOptions {
 }
 
 export type ReplayResult = { ok: true } | { ok: false; reason: string; expired: boolean };
+
+/** The reason of a replay that ended as expired. */
+export const savedLoginGone = 'The saved login no longer works.';
 
 /** Each step gets this long to find its element and to act. */
 const stepTimeoutMs = 10_000;
@@ -141,11 +145,13 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 		return options.sessionGone().catch(() => false);
 	};
 
-	const expired: ReplayResult = { ok: false, reason: 'The saved login no longer works.', expired: true };
+	const expired: ReplayResult = { ok: false, reason: savedLoginGone, expired: true };
 
-	/** A navigation the guard stopped: in a session flow, the login of a gone session on another host. */
+	/** A navigation the guard stopped. In a session flow, a page on another host may be the login of a gone session. */
 	const refusedBy = async (refusal: string): Promise<ReplayResult> =>
-		(await sessionGone()) ? expired : { ok: false, reason: refusal, expired: false };
+		refusal === guardSentences.offHost && (await sessionGone())
+			? expired
+			: { ok: false, reason: refusal, expired: false };
 
 	/** The end check, as the result of a replay that stopped here. */
 	const finish = async (): Promise<ReplayResult> => {

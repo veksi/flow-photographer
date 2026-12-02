@@ -977,6 +977,58 @@ test('a redirect off host after the replay ended is never photographed', { skip,
 	assert.notEqual((await attemptOf(s, 'later', 'later'))?.outcome, 'taken');
 });
 
+test(
+	'an expiry seen as a login on another host during the last settle is an expiry',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const sso = await startSsoSite();
+
+		t.after(() => sso.close());
+
+		const s = await setup(t, { site: sso });
+		const flow = flowOf('later', '/start', [screenOf('later', 'Later')], 'logged-in');
+		let checks = 0;
+
+		// /later goes to the identity provider during the settle before the screenshot (see the test above).
+		await s.recipes.save(s.project.id, refFor('later', 'later'), null, ssoRecipe('Later', '/later'));
+
+		const fake = fakeClaude(async () => ({ screens: [{ id: 'later', outcome: 'couldnt', reason: 'Not reached.' }] }));
+		const outcome = await takeFlow(
+			jobOf(s, flow, { usesSession: true }),
+			depsOf(s, fake, { checkSession: async () => (checks++, false) })
+		);
+
+		assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the other host');
+		assert.equal(outcome.expired, true);
+		assert.equal(checks, 1);
+		assert.equal(fake.calls.length, 0);
+		// The expiry is not the recipe's fault.
+		assert.equal((await recipesOf(s, 'later', 'later'))?.recipe?.broken, null);
+		assert.ok(!(await exists(captureFile(s.folder, 'later', 1, 'later', 'default'))));
+	}
+);
+
+test('a page that goes to another host during the shot is dropped', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const s = await setup(t, { site: sso });
+	const flow = flowOf('shot', '/start', [screenOf('shot', 'Shot')]);
+
+	// /shot goes to another host the moment the masking changes the page.
+	await s.recipes.save(s.project.id, refFor('shot', 'shot'), null, ssoRecipe('Shot', '/shot'));
+
+	const fake = fakeClaude(async () => ({ screens: [{ id: 'shot', outcome: 'couldnt', reason: 'Not reached.' }] }));
+
+	await takeFlow(jobOf(s, flow), depsOf(s, fake));
+
+	assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the other host');
+	assert.equal((await recipesOf(s, 'shot', 'shot'))?.recipe?.broken, guardSentences.offHost);
+	assert.ok(!(await exists(captureFile(s.folder, 'shot', 1, 'shot', 'default'))));
+	assert.notEqual((await attemptOf(s, 'shot', 'shot'))?.outcome, 'taken');
+});
+
 test('a screenshot that fails after a good replay keeps the recipe', { skip }, async (t) => {
 	const s = await setup(t);
 	const flow = flowOf('no-shot', '/no-shot', [screenOf('no-shot', 'No shot')]);
