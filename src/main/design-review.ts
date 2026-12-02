@@ -31,7 +31,7 @@ import type { RunResult } from './run.ts';
  * differ. One comparison runs at a time, app-wide, and only on a click.
  *
  * Claude gets a temporary folder that holds a copy of the screenshot and nothing else, may read only there, and
- * may call only the Figma connector's read tools. The review is kept with the hash of the bytes Claude saw, so a
+ * may call only the Figma connector's session and read tools. The review is kept with the hash of the bytes Claude saw, so a
  * screenshot taken while it ran makes it out of date.
  */
 

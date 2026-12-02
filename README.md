@@ -110,9 +110,9 @@ Each comparison uses your Claude tokens and runs only when you click **Compare w
 
 Claude sees the frame through your own Figma connector (claude.ai, Settings, Connectors), so the connector must be connected for your Claude login. The setup page shows whether it is, as a hint that never blocks anything. The comparison runs with these limits:
 
-- Claude gets a copy of the screenshot in a temporary folder, and may use only `Read` inside that folder and the connector's screenshot and metadata tools. Figma's tools that edit or create anything are denied, so a comparison changes nothing in Figma.
+- Claude gets a copy of the screenshot in a temporary folder, and may use only `Read` inside that folder and the connector's session, screenshot and metadata tools. Figma's other tools are denied, so a comparison changes nothing in Figma.
 - It isn't allowed to read the app's data (sessions included), the app repo or the screenshot folder, and the prompt holds only the frame's file key and node id and the copy's name.
-- The limits are enforced with Claude's own flags and settings, which also load your `~/.claude/settings.json`. Allow rules you set there for other connectors or tools still apply to the comparison, so check that file if you have allowed anything broad.
+- The limits are enforced with Claude's own flags and settings, which also load your `~/.claude/settings.json`. Any other connector you allow there is denied again for the comparison. Not covered: allow rules in managed settings, your hooks that answer allow, and Figma tools added after this app was written.
 
 Links and the last comparison of each screen are kept in `design/`, next to `projects.json`. The stored comparison stays on this Mac.
 

@@ -7,8 +7,8 @@ import {
 	connectMessage,
 	createFigmaTools,
 	fallbackPrefix,
-	figmaReadTools,
-	figmaWriteTools,
+	figmaCompareTools,
+	figmaDeniedTools,
 	parseMcpList,
 	prefixesFromDenials,
 	toolPrefix,
@@ -22,7 +22,7 @@ const pluginLine = 'plugin:figma:figma: https://mcp.example.com/mcp (HTTP) - ! N
 const notesLine = 'notes: node notes.js - ✓ Connected';
 
 const toolsOf = (...prefixes: string[]) =>
-	prefixes.flatMap((prefix) => figmaReadTools.map((tool) => prefix + tool)).sort();
+	prefixes.flatMap((prefix) => figmaCompareTools.map((tool) => prefix + tool)).sort();
 const freshDir = () => mkdtemp(path.join(tmpdir(), 'flow-figma-tools-'));
 
 test('parseMcpList reads names with colons and each status', () => {
@@ -64,12 +64,13 @@ test('prefixesFromDenials names the Figma servers whose read tools were denied',
 		permission_denials: [
 			{ tool_name: 'mcp__team_Figma__get_screenshot' },
 			{ tool_name: 'mcp__team_Figma__use_figma' },
+			{ tool_name: 'mcp__desk_figma__create_session' },
 			{ tool_name: 'Bash' },
 			{ tool_name: 'mcp__notes__get_screenshot' },
 		],
 	});
 
-	assert.deepEqual(prefixesFromDenials(stdout), ['mcp__team_Figma__']);
+	assert.deepEqual(prefixesFromDenials(stdout), ['mcp__team_Figma__', 'mcp__desk_figma__']);
 	assert.deepEqual(prefixesFromDenials('not json'), []);
 });
 
@@ -78,10 +79,13 @@ test('the fallback is the conventional claude.ai prefix', () => {
 	assert.equal(connectMessage, 'Connect Figma to Claude: claude.ai, Settings, Connectors');
 });
 
-test('figmaWriteTools names the connector tools that change something, and no read tool', () => {
-	assert.ok(figmaWriteTools.includes('use_figma'));
-	assert.ok(figmaWriteTools.includes('create_new_file'));
-	for (const tool of figmaReadTools) assert.ok(!(figmaWriteTools as readonly string[]).includes(tool));
+test('figmaDeniedTools names every other connector tool, and none a comparison calls', () => {
+	assert.deepEqual([...figmaCompareTools].sort(), ['create_session', 'get_metadata', 'get_screenshot']);
+	for (const tool of ['use_figma', 'create_new_file', 'send_feedback', 'download_assets', 'whoami']) {
+		assert.ok((figmaDeniedTools as readonly string[]).includes(tool), tool);
+	}
+	for (const tool of figmaCompareTools) assert.ok(!(figmaDeniedTools as readonly string[]).includes(tool));
+	assert.equal(new Set(figmaDeniedTools).size, figmaDeniedTools.length);
 });
 
 test('allowed lists only the read tools of Figma servers, and the fallback', async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { differenceKinds } from '../shared/types.ts';
@@ -15,10 +15,15 @@ import {
 	screenshotName,
 	userAllowRules,
 } from './design-review-claude.ts';
-import { connectMessage, fallbackPrefix, figmaWriteTools } from './figma-tools.ts';
+import { connectMessage, fallbackPrefix, figmaDeniedTools } from './figma-tools.ts';
 
 const folder = '/private/var/tmp/flow-design-abc';
-const figmaTools = ['mcp__claude_ai_Figma__get_metadata', 'mcp__claude_ai_Figma__get_screenshot'];
+const figmaTools = [
+	'mcp__claude_ai_Figma__create_session',
+	'mcp__claude_ai_Figma__get_metadata',
+	'mcp__claude_ai_Figma__get_screenshot',
+];
+const compareTool = /create_session|get_screenshot|get_metadata/;
 const argsFor = (options: Partial<Parameters<typeof reviewArgs>[0]> = {}) =>
 	reviewArgs({ prompt: 'Compare', folder, figmaTools, allowRules: [], dataDir: '/tmp/data', ...options });
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
@@ -32,7 +37,7 @@ test('reviewArgs keeps Claude to one folder and Figma read tools', () => {
 	assert.equal(after('--tools'), 'Read');
 	assert.equal(
 		after('--allowedTools'),
-		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
+		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__create_session,mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
 	);
 	assert.equal(after('--permission-mode'), 'dontAsk');
 	assert.equal(after('--setting-sources'), 'user');
@@ -46,8 +51,8 @@ test('reviewArgs keeps Claude to one folder and Figma read tools', () => {
 	assert.ok(deny.includes('Read(**/.env)'));
 	for (const rule of denyRules(['/tmp/data'])) assert.ok(deny.includes(rule), rule);
 
-	// What Claude can call: Read in the one folder, and the Figma read tools.
-	const figmaRead = /^mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__(get_screenshot|get_metadata)$/i;
+	// What Claude can call: Read in the one folder, a Figma session and the Figma read tools.
+	const figmaRead = /^mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__(create_session|get_screenshot|get_metadata)$/i;
 
 	for (const entry of after('--allowedTools').split(',')) {
 		assert.ok(entry === `Read(/${folder}/**)` || figmaRead.test(entry), entry);
@@ -63,16 +68,16 @@ test('reviewArgs keeps Claude to one folder and Figma read tools', () => {
 	}
 });
 
-test('reviewArgs denies the Figma write tools of every allowed server, and none of its read tools', () => {
+test('reviewArgs denies every other Figma tool of each allowed server, and none it calls', () => {
 	const other = ['mcp__figma-desktop__get_screenshot', 'mcp__figma-desktop__get_metadata'];
 	const deny = denyOf(argsFor({ figmaTools: [...figmaTools, ...other] }));
 
 	assert.ok(deny.includes('mcp__claude_ai_Figma__use_figma'));
 	assert.ok(deny.includes('mcp__claude_ai_Figma__create_new_file'));
 	for (const prefix of [fallbackPrefix, 'mcp__figma-desktop__']) {
-		for (const tool of figmaWriteTools) assert.ok(deny.includes(prefix + tool), prefix + tool);
+		for (const tool of figmaDeniedTools) assert.ok(deny.includes(prefix + tool), prefix + tool);
 	}
-	assert.ok(!deny.some((rule) => /get_screenshot|get_metadata/.test(rule)));
+	assert.ok(!deny.some((rule) => compareTool.test(rule)));
 	// Each prefix once, however many of its tools are allowed.
 	assert.equal(new Set(deny).size, deny.length);
 });
@@ -87,29 +92,64 @@ test("reviewArgs denies the whole server of any other MCP tool the designer's se
 	assert.ok(!argsFor({ allowRules: ['mcp__other__write'] }).includes('--strict-mcp-config'));
 });
 
-test("reviewArgs keeps the Figma read tools the designer's settings allow, and denies the rest of Figma", () => {
+test("reviewArgs keeps the Figma tools a comparison calls when the designer's settings allow them, and denies the rest", () => {
 	const deny = denyOf(
 		argsFor({
 			allowRules: [
 				'mcp__claude_ai_Figma__get_screenshot',
-				'mcp__claude_ai_Figma__whoami',
-				'mcp__figma-desktop',
-				'mcp__figma-team__*',
+				'mcp__claude_ai_Figma__create_session',
+				'mcp__claude_ai_Figma__some_new_tool',
 				'Read(//Users/someone/**)',
 				'Bash(git status)',
 			],
 		})
 	);
 
-	assert.ok(!deny.some((rule) => /get_screenshot|get_metadata/.test(rule)));
-	assert.ok(deny.includes('mcp__claude_ai_Figma__whoami'));
-	// A whole Figma server can't be denied without its read tools: its write tools are.
-	for (const prefix of ['mcp__figma-desktop__', 'mcp__figma-team__']) {
-		for (const tool of figmaWriteTools) assert.ok(deny.includes(prefix + tool), prefix + tool);
-	}
-	assert.ok(!deny.includes('mcp__figma-desktop') && !deny.includes('mcp__figma-team__*'));
+	assert.ok(!deny.some((rule) => compareTool.test(rule)));
+	assert.ok(deny.includes('mcp__claude_ai_Figma__some_new_tool'));
 	// Rules for tools the run doesn't have (`--tools Read`) need no deny.
 	assert.ok(!deny.some((rule) => rule.startsWith('Bash') || rule === 'Read(//Users/someone/**)'));
+});
+
+test('reviewArgs keeps only the tools a comparison calls of a Figma server the designer allows whole', () => {
+	for (const rule of ['mcp__claude_ai_Figma', 'mcp__claude_ai_Figma__*']) {
+		const deny = denyOf(argsFor({ allowRules: [rule] }));
+
+		assert.ok(deny.includes('mcp__claude_ai_Figma__send_feedback'), rule);
+		assert.ok(deny.includes('mcp__claude_ai_Figma__download_assets'), rule);
+		for (const tool of figmaDeniedTools) assert.ok(deny.includes(fallbackPrefix + tool), tool);
+		assert.ok(!deny.some((entry) => compareTool.test(entry) || entry === rule), rule);
+	}
+});
+
+test('reviewArgs treats only the Figma servers it offers as Figma: any other server is denied whole', () => {
+	const deny = denyOf(
+		argsFor({
+			allowRules: ['mcp__figma-desktop', 'mcp__my-figma-notes__get_screenshot', 'mcp__team_Figma__create_session'],
+		})
+	);
+
+	for (const server of ['mcp__figma-desktop', 'mcp__my-figma-notes', 'mcp__team_Figma']) {
+		assert.ok(deny.includes(server), server);
+	}
+});
+
+test('userAllowRules reads the settings in CLAUDE_CONFIG_DIR when it is set, and in ~/.claude when not', async (t) => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'flow-claude-config-'));
+	const was = process.env.CLAUDE_CONFIG_DIR;
+
+	t.after(async () => {
+		if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = was;
+		await rm(dir, { recursive: true, force: true });
+	});
+	await writeFile(path.join(dir, 'settings.json'), JSON.stringify({ permissions: { allow: ['mcp__picked__tool'] } }));
+
+	process.env.CLAUDE_CONFIG_DIR = dir;
+	assert.deepEqual(await userAllowRules(), ['mcp__picked__tool']);
+
+	delete process.env.CLAUDE_CONFIG_DIR;
+	assert.deepEqual(await userAllowRules(), await userAllowRules(path.join(homedir(), '.claude')));
 });
 
 test("userAllowRules reads the allow rules of the designer's Claude settings, and none from a broken file", async () => {
@@ -145,7 +185,7 @@ test('reviewArgs never allows a tool that is not a Figma read tool', () => {
 
 	assert.equal(
 		valueAfter(args, '--allowedTools'),
-		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
+		'Read(//private/var/tmp/flow-design-abc/**),mcp__claude_ai_Figma__create_session,mcp__claude_ai_Figma__get_metadata,mcp__claude_ai_Figma__get_screenshot'
 	);
 });
 
@@ -201,7 +241,7 @@ test('the prompt names the frame and the file, and nothing else from the Mac', (
 		'frame-not-found',
 		'not-a-frame',
 		'enableBase64Response',
-		'create_session',
+		'Call create_session first',
 	]) {
 		assert.ok(prompt.includes(part), part);
 	}

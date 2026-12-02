@@ -5,12 +5,12 @@ import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind } from '../shared/types.ts';
 import { denyRules } from './claude.ts';
 import { linkMessages } from './design-link.ts';
-import { connectMessage, figmaWriteTools } from './figma-tools.ts';
+import { connectMessage, figmaCompareTools, figmaDeniedTools } from './figma-tools.ts';
 
 /**
  * Claude's part of a design comparison: the arguments for `claude -p`, the prompt, and the reading of its
  * answer. Claude may read only the temporary folder that holds the screenshot, and call only the Figma
- * connector's screenshot and metadata tools. The prompt holds the file key, node id, the screenshot's file name
+ * connector's session, screenshot and metadata tools. The prompt holds the file key, node id, the screenshot's file name
  * and its size, and nothing else from the Mac.
  */
 
@@ -85,10 +85,10 @@ export function reviewPrompt({
 
 The built screen is ${screenshotName} in the working folder, ${grid} pixels. Read it with Read.
 
-The design is the Figma frame with node id ${nodeId} in the file with file key ${fileKey}. Look at it with only these two Figma tools, called directly with that file key and node id:
+The design is the Figma frame with node id ${nodeId} in the file with file key ${fileKey}. Call create_session first, with that file key and a short description of the task, and pass the session id it returns to the tools below. Then look at the frame with only these two Figma tools, called with that file key and node id:
 - get_screenshot, with enableBase64Response: true. Its default answer is a download link this run can't open.
 - get_metadata, when you need the frame's size or its layers.
-Don't call create_session or any other Figma tool: this run can't use them.
+Don't call any other Figma tool: this run can't use them.
 
 Give the frame's size: original_width × original_height from the get_screenshot answer, or the size from get_metadata.
 
@@ -102,7 +102,7 @@ Answer problem "none" when you could compare. Otherwise:
 - "not-a-frame" when the node is a page or a whole file, not a frame.`;
 }
 
-const figmaReadTool = /^(mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__)(get_screenshot|get_metadata)$/i;
+const figmaTool = new RegExp(`^(mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__)(${figmaCompareTools.join('|')})$`, 'i');
 const folderPattern = /^\/[A-Za-z0-9._/-]+$/;
 const mcpRule = /^mcp__(.+?)(?:__(.*))?$/;
 
@@ -123,28 +123,27 @@ export async function userAllowRules(
 }
 
 /**
- * What to deny of the MCP tools the designer's settings allow, other than the Figma read tools. `--strict-mcp-config`
- * would drop the claude.ai Figma connector too, so the other servers are shut out with deny rules, which beat allow
- * rules: a whole server for any other server, the tool itself for a Figma tool, and the write tools for a whole
- * Figma server, which can't be denied without its read tools.
+ * What to deny of the MCP tools the designer's settings allow, beyond the Figma tools every comparison denies.
+ * `--strict-mcp-config` would drop the claude.ai Figma connector too, so other servers are shut out with deny rules,
+ * which beat allow rules. A server is Figma only when its prefix is one of `figmaPrefixes`, the ones the run is
+ * offered; any other server is denied whole. Of a Figma server, a tool allowed by name that a comparison doesn't call
+ * is denied by name, which also catches one missing from `figmaDeniedTools`.
+ * Not covered: allow rules in managed (policy) settings, and user or plugin `PreToolUse` hooks that answer allow.
  */
-function mcpDenies(allowRules: string[]): { rules: string[]; figmaPrefixes: string[] } {
-	const rules: string[] = [];
-	const figmaPrefixes: string[] = [];
-
-	for (const rule of allowRules) {
+function mcpDenies(allowRules: string[], figmaPrefixes: Set<string>): string[] {
+	return allowRules.flatMap((rule) => {
 		const match = mcpRule.exec(rule);
 
-		if (!match || figmaReadTool.test(rule)) continue;
+		if (!match) return [];
 
 		const [, server, tool] = match;
 
-		if (!/figma/i.test(server)) rules.push(`mcp__${server}`);
-		else if (tool === undefined || tool === '*') figmaPrefixes.push(`mcp__${server}__`);
-		else rules.push(rule);
-	}
+		if (!figmaPrefixes.has(`mcp__${server}__`)) return [`mcp__${server}`];
+		// A whole Figma server, and the tools a comparison calls: the run's own Figma denies cover the rest.
+		if (tool === undefined || tool === '*' || (figmaCompareTools as readonly string[]).includes(tool)) return [];
 
-	return { rules, figmaPrefixes };
+		return [rule];
+	});
 }
 
 /**
@@ -162,7 +161,7 @@ export function reviewArgs({
 	prompt: string;
 	/** The absolute temporary folder that holds the screenshot, and nothing else. */
 	folder: string;
-	/** The Figma connector's read tools to allow; any other name is left out. */
+	/** The Figma connector's `figmaCompareTools` to allow; any other name is left out. */
 	figmaTools: string[];
 	/** The allow rules of the designer's own Claude settings: any MCP tool they let in is denied again. */
 	allowRules: string[];
@@ -177,11 +176,10 @@ export function reviewArgs({
 		throw new Error('Not a folder for a review.');
 	}
 
-	const tools = figmaTools.filter((tool) => figmaReadTool.test(tool));
-	const mcp = mcpDenies(allowRules);
-	const prefixes = new Set([...tools.map((tool) => figmaReadTool.exec(tool)![1]), ...mcp.figmaPrefixes]);
+	const tools = figmaTools.filter((tool) => figmaTool.test(tool));
+	const prefixes = new Set(tools.map((tool) => figmaTool.exec(tool)![1]));
 	// `--setting-sources user` brings in the designer's own allow rules; a deny beats them.
-	const figmaDenies = [...prefixes].flatMap((prefix) => figmaWriteTools.map((tool) => prefix + tool));
+	const figmaDenies = [...prefixes].flatMap((prefix) => figmaDeniedTools.map((tool) => prefix + tool));
 	// Nor may they let Claude read the home folder, unless the screenshot is in it: a deny would hide it too.
 	const homeDenies = folder === home || folder.startsWith(`${home}/`) ? [] : ['Read(~/**)'];
 
@@ -200,7 +198,11 @@ export function reviewArgs({
 		'dontAsk',
 		'--settings',
 		JSON.stringify({
-			permissions: { deny: [...new Set([...denyRules([dataDir]), ...homeDenies, ...figmaDenies, ...mcp.rules])] },
+			permissions: {
+				deny: [
+					...new Set([...denyRules([dataDir]), ...homeDenies, ...figmaDenies, ...mcpDenies(allowRules, prefixes)]),
+				],
+			},
 		}),
 		// Only the designer's own settings, which hold the Figma connector; never a project's hooks.
 		'--setting-sources',

@@ -8,38 +8,71 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
 /**
  * Which tools of the designer's Figma connector a comparison may call, found without using any Claude tokens.
  * `claude mcp list` names the servers Claude Code knows (it does not always show claude.ai connectors), a run's
- * `permission_denials` name the tools it was refused, and one conventional prefix is always tried. Only the two
- * read tools of a server whose name contains `figma` are ever allowed.
+ * `permission_denials` name the tools it was refused, and one conventional prefix is always tried. Only the
+ * `figmaCompareTools` of a server whose name contains `figma` are ever allowed.
  */
 
-/** The connector's tools a comparison reads with. */
-export const figmaReadTools = ['get_screenshot', 'get_metadata'] as const;
+/**
+ * The connector's tools a comparison calls: `create_session` opens the file first, as Figma asks even for reading,
+ * and changes no design; the other two read the frame.
+ */
+export const figmaCompareTools = ['create_session', 'get_screenshot', 'get_metadata'] as const;
 
-/** The connector's tools that change or create something in Figma. A comparison never allows them, and denies them. */
-export const figmaWriteTools = [
-	'use_figma',
-	'create_new_file',
-	'create_branch',
-	'upload_assets',
+/**
+ * Every other tool of the claude.ai Figma connector. A comparison denies them all, so a Figma server the designer
+ * allows whole keeps only `figmaCompareTools`. A tool Figma adds later is not on this list and stays a leftover risk.
+ */
+export const figmaDeniedTools = [
 	'add_code_connect_map',
-	'send_code_connect_mappings',
-	'send_code_to_figma',
-	'html_to_figma',
-	'generate_figma_design',
+	'create_branch',
+	'create_generative_plugin',
+	'create_new_file',
+	'create_shader',
+	'download_assets',
+	'export_video',
 	'generate_diagram',
+	'generate_figma_design',
 	'generate_image',
 	'generate_vector_illustration',
-	'create_generative_plugin',
+	'get_code_connect_map',
+	'get_code_connect_suggestions',
+	'get_comments',
+	'get_context_for_code_connect',
+	'get_design_context',
+	'get_figjam',
+	'get_figma_skill',
+	'get_generative_plugin',
+	'get_libraries',
+	'get_motion_context',
+	'get_shader',
+	'get_variable_defs',
+	'html_to_figma',
+	'list_file_shaders',
+	'list_generative_plugins',
+	'list_shaders',
+	'search_design_system',
+	'send_code_connect_mappings',
+	'send_code_to_figma',
+	'send_feedback',
 	'update_generative_plugin',
-	'create_shader',
 	'update_shader',
-	'export_video',
+	'upload_assets',
+	'use_figma',
+	'whoami',
 	'weave_build_workflow',
-	'weave_run_tool',
-	'weave_run_model',
-	'weave_upload_asset',
 	'weave_cancel_tool_run',
+	'weave_find_model',
+	'weave_get_model_run_output',
+	'weave_get_node_catalog',
+	'weave_get_tool_inputs',
+	'weave_get_tool_run_output',
+	'weave_get_workflow',
+	'weave_list_tools',
 	'weave_request_report',
+	'weave_run_model',
+	'weave_run_tool',
+	'weave_search_workspace',
+	'weave_upload_asset',
 ] as const;
 
 /** The prefix of the claude.ai Figma connector's tools, tried even when nothing lists it. */
@@ -61,7 +94,7 @@ export type FigmaCheck =
 export interface FigmaTools {
 	/** Runs `claude mcp list`. `missing` only means the list shows no Figma server, not that there is none. */
 	check(): Promise<FigmaCheck>;
-	/** The tool names to allow: the read tools of every Figma server listed or learned, and of the fallback. */
+	/** The tool names to allow: the `figmaCompareTools` of every Figma server listed or learned, and of the fallback. */
 	allowed(): Promise<string[]>;
 	/**
 	 * Keeps the Figma prefixes among `prefixes`. True when one was new: neither learned before nor among the tool
@@ -103,7 +136,7 @@ export function parseMcpList(stdout: string): McpServerLine[] {
 /** The prefix of a server's tools: `claude.ai Figma` gives `mcp__claude_ai_Figma__`. */
 export const toolPrefix = (serverName: string) => `mcp__${serverName.replace(/[^A-Za-z0-9_-]/g, '_')}__`;
 
-/** The Figma prefixes whose read tools a run's `permission_denials` names. Not JSON gives none. */
+/** The Figma prefixes whose `figmaCompareTools` a run's `permission_denials` names. Not JSON gives none. */
 export function prefixesFromDenials(stdout: string): string[] {
 	let denials: unknown;
 
@@ -116,7 +149,8 @@ export function prefixesFromDenials(stdout: string): string[] {
 
 	const prefixes = denials.flatMap((denial: unknown) => {
 		const name = (denial as { tool_name?: unknown } | null)?.tool_name;
-		const match = typeof name === 'string' ? /^(mcp__.+__)(get_screenshot|get_metadata)$/.exec(name) : null;
+		const match =
+			typeof name === 'string' ? new RegExp(`^(mcp__.+__)(${figmaCompareTools.join('|')})$`).exec(name) : null;
 
 		return match && isFigmaPrefix(match[1]) ? [match[1]] : [];
 	});
@@ -196,7 +230,7 @@ export function createFigmaTools(options: {
 				...(servers ?? []).map((server) => toolPrefix(server.name)).filter(isFigmaPrefix),
 			]);
 
-			return [...prefixes].flatMap((prefix) => figmaReadTools.map((tool) => prefix + tool)).sort();
+			return [...prefixes].flatMap((prefix) => figmaCompareTools.map((tool) => prefix + tool)).sort();
 		},
 		learn: (prefixes, offered) =>
 			queue(async () => {
