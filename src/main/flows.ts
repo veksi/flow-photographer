@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type {
@@ -20,7 +20,7 @@ import { checkFlowList } from './flow-check.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
-import { createQueue, damagedPath, writeAtomic } from './storage.ts';
+import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 /**
  * The flows of a project and the screens in each, as the designer will pick them for screenshots.
@@ -376,26 +376,16 @@ export function createFlowStore({ dataDir }: { dataDir: string }) {
 		return path.join(flowsDir, `${projectId}.json`);
 	}
 
-	async function read(projectId: string): Promise<FlowList> {
-		const file = fileOf(projectId);
-		let content: string;
+	const read = (projectId: string): Promise<FlowList> =>
+		readStored(
+			fileOf(projectId),
+			(list) => {
+				const stored = list as FlowList | null;
 
-		try {
-			content = await readFile(file, 'utf8');
-		} catch {
-			return emptyList();
-		}
-		try {
-			const list = JSON.parse(content);
-
-			if (Array.isArray(list?.flows) && Array.isArray(list?.dismissed)) return withDefaults(list);
-		} catch {
-			// Damaged: kept aside below.
-		}
-		await rename(file, damagedPath(file)).catch(() => undefined);
-
-		return emptyList();
-	}
+				return Array.isArray(stored?.flows) && Array.isArray(stored?.dismissed) ? withDefaults(stored) : null;
+			},
+			emptyList
+		);
 
 	async function write(projectId: string, list: FlowList): Promise<FlowList> {
 		await mkdir(flowsDir, { recursive: true });

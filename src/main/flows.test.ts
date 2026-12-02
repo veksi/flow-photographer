@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -615,6 +615,30 @@ test('a damaged flows file starts empty and is kept aside', async () => {
 	await writeFile(path.join(dataDir, 'flows', `${projectId}.json`), '{oops');
 
 	assert.deepEqual(await store.get(projectId), empty);
+});
+
+test("a flow file that can't be read for the moment is left alone and the save fails", async (t) => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	const file = path.join(dataDir, 'flows', `${projectId}.json`);
+	const { list } = await store.applyScan(projectId, firstScan, now);
+	const [login] = list.flows;
+
+	assert.ok(login);
+
+	const before = await readFile(file, 'utf8');
+
+	await chmod(file, 0o000);
+	t.after(() => chmod(file, 0o600));
+
+	await assert.rejects(store.get(projectId));
+	await assert.rejects(store.saveEdits(projectId, [edit(login, { name: 'Renamed' })]));
+	await assert.rejects(store.applyScan(projectId, [], now));
+
+	await chmod(file, 0o600);
+
+	assert.equal(await readFile(file, 'utf8'), before);
+	assert.deepEqual((await store.get(projectId)).flows, list.flows);
 });
 
 test('the store refuses ids that are not project ids', async () => {
