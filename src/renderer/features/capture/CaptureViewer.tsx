@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { useId, useState } from 'react';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import { describeStep } from '../../../shared/recipe-text.ts';
 import type { CaptureEntry, Flow, Project, Recipe, Screen } from '../../../shared/types.ts';
@@ -12,6 +12,7 @@ import { Caption } from '../../ui/Caption.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { ImageCanvas } from '../../ui/ImageCanvas.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { captureStatus } from './captureStatus.ts';
@@ -142,7 +143,6 @@ export function CaptureViewer({
 	screen: Screen;
 	onClose: () => void;
 }) {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const record = useCaptures(project.id).data;
 	const own = record?.screens[screenStoreKey(flow.id, screen.id)];
 	const status = captureStatus(record, { flowId: flow.id, screenId: screen.id });
@@ -161,31 +161,8 @@ export function CaptureViewer({
 	const entry = variant === undefined ? undefined : own?.captures[variant];
 	const failed = own?.last?.outcome === 'couldnt' || own?.last?.outcome === 'recipe-broke';
 
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
-
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
-
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="viewer-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(1040px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="viewer-title" size="full">
 			<div className="grid gap-5 p-7">
 				<div className="flex items-start justify-between gap-4">
 					<div className="grid min-w-0 gap-1.5">
@@ -253,6 +230,6 @@ export function CaptureViewer({
 					</div>
 				</div>
 			</div>
-		</dialog>
+		</Modal>
 	);
 }
