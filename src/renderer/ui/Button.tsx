@@ -21,8 +21,8 @@ const sizes: Record<Size, string> = {
 
 const shapes: Record<Shape, string> = {
 	pill: 'rounded-full',
-	box: 'h-10 rounded-[10px] px-3.5',
-	square: 'size-10 rounded-[10px] px-0',
+	box: 'h-[42px] rounded-[10px] px-3.5',
+	square: 'size-[42px] rounded-[10px] px-0',
 };
 
 type Props = ComponentProps<'button'> & { variant?: Variant; size?: Size; shape?: Shape };

@@ -30,7 +30,7 @@ export function FolderField({
 	return (
 		<Field label={label} htmlFor={id} hint={hint} error={error} optional={optional}>
 			<FieldRow>
-				<div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] border border-input-line bg-input px-3 text-muted focus-within:border-btn-line focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-focus has-aria-invalid:border-bad-fg">
+				<div className="flex h-[42px] min-w-0 flex-1 items-center gap-2.5 rounded-[10px] border border-input-line bg-input px-3 text-muted focus-within:border-btn-line focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-focus has-aria-invalid:border-bad-fg">
 					<Icon name="folder" size={15} />
 					<TextInput
 						variant="bare"
