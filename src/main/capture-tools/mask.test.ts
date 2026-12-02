@@ -451,6 +451,30 @@ test('a 5-character text field named "postcode" in a long address form is not se
 	assert.equal(values.at(-1), '12345');
 });
 
+test('a field named like a code is secret in a form of 2 text fields, not in a form of 6', { skip }, async () => {
+	const code = '<input type="text" maxlength="6" name="zip-code" value="123456">';
+	const text = (name: string) => `<input type="text" name="${name}" value="Ada">`;
+	const small = await secretCount(`<form>${text('first')}${code}</form>`);
+	const large = await secretCount(
+		`<form>${['first', 'last', 'street', 'city', 'state'].map(text).join('')}${code}</form>`
+	);
+
+	assert.equal(small.secret, 1);
+	assert.equal(large.secret, 0);
+	assert.equal(large.values.at(-1), '123456');
+});
+
+test('without a form, the fields of the whole page are counted', { skip }, async () => {
+	const text = (name: string) => `<input type="text" name="${name}" value="Ada">`;
+	const busy = await secretCount(
+		`${['first', 'last', 'street', 'city'].map(text).join('')}<input type="text" maxlength="6" name="pin" value="123456">`
+	);
+	const quiet = await secretCount(`${text('first')}<input type="text" maxlength="6" name="pin" value="123456">`);
+
+	assert.equal(busy.secret, 0);
+	assert.equal(quiet.secret, 1);
+});
+
 test('a short field with no code hint, or with the wrong length, is not secret', { skip }, async () => {
 	const { secret } = await secretCount(
 		'<form><input type="text" maxlength="6" name="nickname" value="abcdef"></form>' +

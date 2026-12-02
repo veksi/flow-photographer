@@ -223,6 +223,30 @@ test(
 	}
 );
 
+test('the field count decides whether a code-like field is a code field', { skip }, async () => {
+	const browser = await launchChromium(true);
+
+	try {
+		const page = await browser.newPage();
+		const hasCode = async () => (await page.evaluate(probeLoginFields)).hasOneTimeCodeField;
+		const code = '<input type="text" maxlength="6" name="zip-code">';
+		const text = (name: string) => `<input type="text" name="${name}">`;
+		const names = ['first', 'last', 'street', 'city'];
+
+		await page.setContent(`<form>${text('first')}${code}</form>`);
+		assert.equal(await hasCode(), true);
+		await page.setContent(`<form>${[...names, 'state'].map(text).join('')}${code}</form>`);
+		assert.equal(await hasCode(), false);
+		// Without a form, the fields of the whole page are counted.
+		await page.setContent(`${text('first')}${code}`);
+		assert.equal(await hasCode(), true);
+		await page.setContent(`${names.map(text).join('')}${code}`);
+		assert.equal(await hasCode(), false);
+	} finally {
+		await browser.close();
+	}
+});
+
 test('a damaged session file is reported without its contents', { skip }, async (t) => {
 	const { store, project, manager } = await setup(t);
 
