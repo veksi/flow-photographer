@@ -10,6 +10,10 @@ import type { Server, ServerResponse } from 'node:http';
  * - `/start` links to `/dash`, `/late`, `/later`, `/shot` and `/shot-window`.
  * - `/dash` sends the browser to the identity provider's login page (302), as an app does once its
  *   session is gone.
+ * - `/slow-dash` does the same as `/dash` after 1 s.
+ * - `/always` opens `/dash` 100 ms after every time it is shown, also when it comes back from the
+ *   browser's back-forward cache: an app that sends every load of a page to the login. (Not at once:
+ *   a navigation during the load replaces the page in the history, so the way back would skip it.)
  * - `/loop` sends the browser to the identity provider's `/bounce` (302), whose page sends it straight
  *   back to `/loop`: a page that keeps leaving the host on its own.
  * - `/window` has a button that opens the identity provider's login page in a new window.
@@ -127,7 +131,20 @@ export async function startSsoSite(): Promise<SsoSite> {
 		request.resume();
 
 		if (pathname === '/start') html(response, startPage);
-		else if (pathname === '/dash' || pathname === '/loop') {
+		else if (pathname === '/slow-dash') {
+			setTimeout(() => {
+				response.writeHead(302, { Location: loginUrl });
+				response.end();
+			}, 1000);
+		} else if (pathname === '/always') {
+			html(
+				response,
+				page(
+					'Always',
+					`<h1>Always</h1><script>addEventListener('pageshow', () => setTimeout(() => location.assign('/dash'), 100));</script>`
+				)
+			);
+		} else if (pathname === '/dash' || pathname === '/loop') {
 			response.writeHead(302, { Location: pathname === '/dash' ? loginUrl : new URL('/bounce', loginUrl).href });
 			response.end();
 		} else if (pathname === '/window') {

@@ -950,6 +950,67 @@ test('in a session flow, that capture ends as expired once the session is gone',
 	);
 });
 
+/**
+ * Sends the page to /always in 300 ms, while a request of 2 s keeps the page's settle going. /always
+ * goes to the identity provider on every load, so the guard's way back lands there again, and the
+ * guard leaves the page on about:blank.
+ */
+const awayEveryLoad = () =>
+	sessionPage().evaluate(() => {
+		void fetch('/hold');
+		setTimeout(() => location.assign('/always'), 300);
+	});
+
+test('a capture after the guard gave up on the page asks the session in a session flow', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, { checkSession: async () => (checks++, false), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	await awayEveryLoad();
+	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), guardSentences.expired);
+	assert.equal(sessionPage().url(), 'about:blank', 'the guard gave up on the page');
+	assert.equal(checks, 1);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+	assert.equal((await readRunOutput(runDir)).expired, true);
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
+test('with a good session, that capture is an off-host refusal', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, { checkSession: async () => (checks++, true), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	await awayEveryLoad();
+	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), guardSentences.offHost);
+	assert.equal(sessionPage().url(), 'about:blank', 'the guard gave up on the page');
+	assert.equal(checks, 1);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+	assert.equal((await readRunOutput(runDir)).expired, false);
+});
+
+test('a look after the guard gave up on the page says why', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools } = await session(t, ssoFlow, { checkSession: async () => (checks++, false), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	await sessionPage().evaluate(() => location.assign('/always'));
+
+	// Two landings on the provider: the guard brings the page back once, then leaves it on about:blank.
+	for (let tries = 0; sso.idpRequests.length < 2 && tries < 60; tries++)
+		await new Promise((done) => setTimeout(done, 50));
+	for (let tries = 0; sessionPage().url() !== 'about:blank' && tries < 60; tries++)
+		await new Promise((done) => setTimeout(done, 50));
+
+	assert.equal(await refused(tools, 'look'), guardSentences.offHost);
+	assert.equal(checks, 0);
+});
+
 test('a capture whose page opens a pop-up while it settles is refused, with no session check', { skip }, async (t) => {
 	const sso = await ssoSite(t);
 	let checks = 0;

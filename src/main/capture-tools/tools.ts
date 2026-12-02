@@ -559,7 +559,8 @@ export function createToolSession(options: {
 
 		if (!recovered) return refused(sentences.offHost, '');
 
-		if (!isHttp(page.url())) return refused(sentences.nothingOpen, '');
+		// A page the guard gave up on is left on about:blank: say why rather than that nothing is open.
+		if (!isHttp(page.url())) return refused(refusal ?? sentences.nothingOpen, '');
 
 		let items: OutlineItem[];
 
@@ -598,19 +599,19 @@ export function createToolSession(options: {
 		await settle();
 
 		const status = guard.status();
-
-		if (!isHttp(page.url()) || status === 0) return refused(sentences.nothingOpen, detail);
-
 		const refusal = guard.takeRefusal();
 
 		// A page that went to another host during the settle is never photographed, even once the guard
-		// took it back. In a session flow, it may have been the login of a gone session.
-		if (refusal === guardSentences.offHost || !isSameHost(page.url(), base)) {
+		// took it back or gave up on it (about:blank). In a session flow, it may have been the login of a
+		// gone session.
+		if (refusal === guardSentences.offHost || (isHttp(page.url()) && !isSameHost(page.url(), base))) {
 			return refused(usesSession && (await sessionGone()) ? sentences.expired : sentences.offHost, detail);
 		}
 
 		// Anything else the guard stopped meanwhile (a pop-up) is refused for what it is.
 		if (refusal) return refused(refusal, detail);
+
+		if (!isHttp(page.url()) || status === 0) return refused(sentences.nothingOpen, detail);
 
 		if (status >= 400 || status < 200) {
 			return refused(`This page answered with an error (${status}), so it isn't the screen.`, detail);

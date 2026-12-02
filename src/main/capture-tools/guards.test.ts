@@ -272,9 +272,32 @@ test('a page that keeps redirecting off host is recovered once, then left on abo
 	const { page, guard, sso } = await openSso(t, 'loop');
 
 	await page.goto(`${sso.url}loop`).catch(() => undefined);
-	await delay(3000);
+	// The guard's own way back also goes through about:blank, so wait for the second landing first.
+	await eventually(() => sso.idpRequests.length === 2);
+	await eventually(() => page.url() === 'about:blank');
+	await delay(1000);
 
-	assert.ok(sso.idpRequests.length <= 2, `the identity provider got ${sso.idpRequests.join(', ')}`);
+	assert.deepEqual(sso.idpRequests, ['GET /bounce', 'GET /bounce']);
+	assert.equal(page.url(), 'about:blank');
+	assert.equal(guard.takeRefusal(), guardSentences.offHost);
+});
+
+test('a refusal taken while the guard brings a page back starts no second round', { skip }, async (t) => {
+	// The test address sends the page to the identity provider after 1 s, so the guard's way back
+	// (back to about:blank, then the test address) is still running when the refusal is taken.
+	const { page, guard, sso } = await openSso(t, 'slow-dash');
+
+	await page.goto(`${sso.url}dash`).catch(() => undefined);
+	await eventually(() => sso.idpRequests.length === 1);
+	await delay(300);
+	assert.equal(guard.takeRefusal(), guardSentences.offHost);
+
+	// The way back lands on the provider again: that is the same round, so the page is held.
+	await eventually(() => sso.idpRequests.length === 2);
+	await eventually(() => page.url() === 'about:blank');
+	await delay(1500);
+
+	assert.deepEqual(sso.idpRequests, ['GET /login', 'GET /login']);
 	assert.equal(page.url(), 'about:blank');
 	assert.equal(guard.takeRefusal(), guardSentences.offHost);
 });
