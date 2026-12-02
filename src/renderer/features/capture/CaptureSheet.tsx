@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import { captureThemes, captureWidths } from '../../../shared/types.ts';
 import type { CaptureScope, Flow, FlowList, Project, Screen, Variants } from '../../../shared/types.ts';
 import { chosenVariants } from '../../../shared/variants.ts';
@@ -9,6 +9,7 @@ import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { CheckGroup } from '../../ui/CheckGroup.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { useCapture } from './useCapture.ts';
 
@@ -62,7 +63,6 @@ export function CaptureSheet({
 	const bridge = useBridge();
 	const client = useQueryClient();
 	const { start } = useCapture(project);
-	const dialog = useRef<HTMLDialogElement>(null);
 	const [choice, setChoice] = useState<Variants>(() => structuredClone(project.variants));
 	const [allowSubmit, setAllowSubmit] = useState(project.allowFormSubmit);
 	const [submitError, setSubmitError] = useState('');
@@ -75,19 +75,6 @@ export function CaptureSheet({
 	const session = useSession(project.id, needsLogin).data?.state;
 	const loggedOut = needsLogin && (session === 'expired' || session === 'none');
 	const { widths, themes, languages } = project.variants;
-
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
-
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
 
 	function begin() {
 		void start(scope, choice, explain);
@@ -107,17 +94,7 @@ export function CaptureSheet({
 	}
 
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="capture-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(560px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="capture-title">
 			<div className="grid gap-5 p-7">
 				<div className="grid gap-1.5">
 					<h2 id="capture-title" className="m-0 text-xl font-medium">
@@ -200,6 +177,6 @@ export function CaptureSheet({
 					</Button>
 				</div>
 			</div>
-		</dialog>
+		</Modal>
 	);
 }
