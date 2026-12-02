@@ -1,19 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { captureThemes, captureWidths } from '../../../shared/types.ts';
 import type { CaptureScope, Flow, FlowList, Project, Screen, Variants } from '../../../shared/types.ts';
 import { chosenVariants } from '../../../shared/variants.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys, useSession } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
-import { CheckGroup } from '../../ui/CheckGroup.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
 import { Modal } from '../../ui/Modal.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { useCapture } from './useCapture.ts';
-
-const themeLabels = { light: 'Light', dark: 'Dark' } as const;
+import { VariantChoice } from './VariantChoice.tsx';
 
 const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`;
 
@@ -37,10 +34,6 @@ function takenBy(list: FlowList, scope: CaptureScope): { flow: Flow; screens: Sc
 			return screens.length ? [{ flow, screens }] : [];
 		});
 }
-
-/** Adds the value to the list, or takes it out. */
-const toggled = <T,>(list: T[], value: T, on: boolean): T[] =>
-	on ? [...list, value] : list.filter((other) => other !== value);
 
 /**
  * The sheet that starts a run: what it takes, which of the project's widths, themes and languages to take it in, and the
@@ -74,7 +67,6 @@ export function CaptureSheet({
 	const needsLogin = taken.some(({ flow }) => flow.access === 'logged-in');
 	const session = useSession(project.id, needsLogin).data?.state;
 	const loggedOut = needsLogin && (session === 'expired' || session === 'none');
-	const { widths, themes, languages } = project.variants;
 
 	function begin() {
 		void start(scope, choice, explain);
@@ -105,53 +97,7 @@ export function CaptureSheet({
 					</p>
 				</div>
 				<div className="grid gap-4">
-					<CheckGroup label="Widths">
-						{captureWidths
-							.filter((width) => widths.includes(width))
-							.map((width) => (
-								<Checkbox
-									key={width}
-									label={String(width)}
-									checked={choice.widths.includes(width)}
-									onChange={(event) =>
-										setChoice({ ...choice, widths: toggled(choice.widths, width, event.target.checked) })
-									}
-								/>
-							))}
-					</CheckGroup>
-					<CheckGroup label="Themes">
-						{captureThemes
-							.filter((theme) => themes.includes(theme))
-							.map((theme) => (
-								<Checkbox
-									key={theme}
-									label={themeLabels[theme]}
-									checked={choice.themes.includes(theme)}
-									onChange={(event) =>
-										setChoice({ ...choice, themes: toggled(choice.themes, theme, event.target.checked) })
-									}
-								/>
-							))}
-					</CheckGroup>
-					{languages.length > 0 && (
-						<CheckGroup label="Languages">
-							{languages.map((language) => (
-								<Checkbox
-									key={language}
-									label={language}
-									checked={choice.languages.includes(language)}
-									onChange={(event) =>
-										setChoice({
-											...choice,
-											languages: languages.filter((own) =>
-												own === language ? event.target.checked : choice.languages.includes(own)
-											),
-										})
-									}
-								/>
-							))}
-						</CheckGroup>
-					)}
+					<VariantChoice offered={project.variants} choice={choice} onChange={setChoice} />
 					<Checkbox
 						asSwitch
 						label="Claude may submit forms"
