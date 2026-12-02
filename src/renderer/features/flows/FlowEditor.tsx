@@ -1,21 +1,16 @@
-import { useState, type FormEvent } from 'react';
-import type { Access, CaptureScope, FlowEdit, FlowList, Project } from '../../../shared/types.ts';
-import { useBridge } from '../../lib/bridge.tsx';
-import { CaptureSheet } from '../capture/CaptureSheet.tsx';
+import { useState } from 'react';
+import type { Access, CaptureScope, FlowList, Project } from '../../../shared/types.ts';
 import { CaptureStatus } from '../capture/CaptureStatus.tsx';
-import { BeforeAfterViewer } from '../capture/BeforeAfterViewer.tsx';
-import { CaptureViewer } from '../capture/CaptureViewer.tsx';
 import { useCapture } from '../capture/useCapture.ts';
-import { DesignReviewModal } from '../design/DesignReviewModal.tsx';
 import { ScreenDesignActions } from '../design/ScreenDesignActions.tsx';
 import { useOutdated } from '../../lib/queries.ts';
-import { errorText } from '../../lib/text.ts';
 import { EditorBar } from './EditorBar.tsx';
-import { editErrors, type EditFieldName } from './editErrors.ts';
 import { FlowDetails } from './FlowDetails.tsx';
+import { FlowEditorDialogs } from './FlowEditorDialogs.tsx';
 import { FlowSidePanel } from './FlowSidePanel.tsx';
 import { ScreensPanel } from './ScreensPanel.tsx';
 import { toEdits } from './toEdits.ts';
+import { useSaveFlow } from './useSaveFlow.ts';
 import { useScreenRows } from './useScreenRows.ts';
 import { useSetFlowState } from './useSetFlowState.ts';
 
@@ -39,7 +34,6 @@ export function FlowEditor({
 	onSaved: (list: FlowList) => void;
 	onCancel: () => void;
 }) {
-	const bridge = useBridge();
 	const [existing] = useState(() => (flowId ? list.flows.find((flow) => flow.id === flowId) : undefined));
 	const [draft] = useState(() => toEdits(existing ? [existing] : [])[0]);
 	const [name, setName] = useState(draft?.name ?? '');
@@ -49,10 +43,6 @@ export function FlowEditor({
 		draft?.screens ?? [],
 		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
 	);
-	const [errors, setErrors] = useState<Partial<Record<EditFieldName, string>>>({});
-	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
-	const [formError, setFormError] = useState('');
-	const [saving, setSaving] = useState(false);
 	const [taking, setTaking] = useState<CaptureScope | null>(null);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [comparing, setComparing] = useState<string | null>(null);
@@ -61,56 +51,18 @@ export function FlowEditor({
 	const { running, record } = useCapture(project);
 	// Reads the report the project page checked; asking again would fetch the app repo for every flow opened.
 	const outdated = useOutdated(project.id, false).data;
+	const { save, saving, errors, invalid, formError, setFormError } = useSaveFlow(
+		project.id,
+		existing,
+		{ name, start, access, rows },
+		onSaved
+	);
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
-	const viewed = existing?.screens.find((screen) => screen.id === viewing);
-	const compared = existing?.screens.find((screen) => screen.id === comparing);
-	const reviewed = existing?.screens.find((screen) => screen.id === reviewing);
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
 	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
 	const [opened] = useState(form);
-
-	/** Saves this flow alone, then hands over the saved list; or shows what was refused. */
-	async function save(event: FormEvent) {
-		event.preventDefault();
-
-		const edited: FlowEdit = {
-			...(existing && { id: existing.id }),
-			name,
-			start: start.trim(),
-			// Only a choice the designer made, or a new flow's: a scan may have filled in the stored one meanwhile.
-			...((!existing || access !== existing.access) && { access }),
-			state: existing?.state ?? 'active',
-			screens: rows.map((row) => ({
-				...(row.id && { id: row.id }),
-				name: row.name,
-				kind: row.kind,
-				deleted: row.deleted,
-			})),
-		};
-
-		setSaving(true);
-		setErrors({});
-		setInvalid(new Set());
-		setFormError('');
-
-		try {
-			const result = await bridge.saveFlows(project.id, [edited]);
-
-			if (result.ok) return onSaved(result.list);
-
-			// Only this flow was sent, so its errors are keyed by position 0.
-			const shown = editErrors(result.errors, 0, rows.length);
-
-			setErrors(shown.fields);
-			setInvalid(new Set([...shown.badRows].map((row) => rows[row]?.key).filter((key) => key !== undefined)));
-			setFormError(shown.formError);
-		} catch (error) {
-			setFormError(errorText(error));
-		}
-		setSaving(false);
-	}
 
 	return (
 		<>
@@ -179,27 +131,20 @@ export function FlowEditor({
 					/>
 				</div>
 			</form>
-			{existing && viewed && (
-				<CaptureViewer project={project} flow={existing} screen={viewed} onClose={() => setViewing(null)} />
-			)}
-			{existing && compared && record && (
-				<BeforeAfterViewer
-					project={project}
-					flow={existing}
-					screen={compared}
-					record={record}
-					onClose={() => setComparing(null)}
-				/>
-			)}
-			{existing && reviewed && (
-				<DesignReviewModal
-					project={project}
-					flowId={existing.id}
-					screen={reviewed}
-					onClose={() => setReviewing(null)}
-				/>
-			)}
-			{taking && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}
+			<FlowEditorDialogs
+				project={project}
+				list={list}
+				flow={existing}
+				record={record}
+				viewing={viewing}
+				comparing={comparing}
+				reviewing={reviewing}
+				taking={taking}
+				onCloseViewer={() => setViewing(null)}
+				onCloseChange={() => setComparing(null)}
+				onCloseReview={() => setReviewing(null)}
+				onCloseSheet={() => setTaking(null)}
+			/>
 		</>
 	);
 }
