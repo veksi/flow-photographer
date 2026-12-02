@@ -17,13 +17,11 @@ import type { ComparedCommit, Git } from './git.ts';
  * between the commit its screenshot was taken at and the commit the test environment runs.
  *
  * Capture commits and listed paths are read from files on disk, so they are untrusted text. A commit
- * reaches git only once it is plain hex, which can never be read as an option. Listed paths never
+ * reaches git only once it is a full hex commit, which can never be read as an option. Listed paths never
  * reach git at all: they are only compared with the names `git diff` prints.
  */
 
-/** Short or full, SHA-1 or SHA-256. */
-const commitPattern = /^[0-9a-f]{7,64}$/;
-/** What git prints for a resolved commit: a full SHA-1 or SHA-256. */
+/** What git prints for a resolved commit: a full SHA-1 or SHA-256. Captures are filed under such a commit. */
 const fullCommitPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 const reasons = {
@@ -34,7 +32,7 @@ const reasons = {
 	noRepo: "Git couldn't read the app repo.",
 };
 
-const isCommit = (value: string | null): value is string => value !== null && commitPattern.test(value);
+const isCommit = (value: string | null): value is string => value !== null && fullCommitPattern.test(value);
 const cantTell = (reason: string): ScreenOutdated => ({ state: 'cant-tell', reason });
 
 /**
@@ -93,8 +91,7 @@ type Changes = { files: string[] } | { reason: string };
 
 /**
  * The files changed between two commits, relative to the app repo; committed changes only. `from` is first
- * resolved to its full commit, which must start with it: git reads a short commit that is also a branch's or
- * tag's name as that ref, and an ambiguous one as nothing. Either way the screenshot's commit can't be found.
+ * resolved, and must resolve to itself: a commit that isn't in the repo can't be found.
  */
 async function changedFiles(appRepo: string, runGit: Git, from: string, to: string): Promise<Changes> {
 	const resolved = await runGit(appRepo, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`]);

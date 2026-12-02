@@ -178,34 +178,21 @@ test("an unknown commit gives Can't tell", async (t) => {
 	});
 });
 
-test('a short form of a real commit compares normally', async (t) => {
+test("a short form of a real commit gives Can't tell and never reaches git", async (t) => {
 	const r = await setup(t);
+	const { calls, runGit } = recording();
+	const short = r.taken.slice(0, 7);
 
 	await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
 
-	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(r.taken.slice(0, 7)) });
+	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(short), runGit });
+	const noCommit = { state: 'cant-tell', reason: reasons.noCommit };
 
-	assert.deepEqual(report.screens, {
-		[offers]: { state: 'outdated', reason: 'src/pages/offers.tsx changed.' },
-		[people]: fresh,
-	});
-});
-
-test("a short commit that is also a branch's name gives Can't tell, not fresh", async (t) => {
-	const r = await setup(t);
-	const short = r.taken.slice(0, 7);
-	const published = await r.publish({ 'src/pages/offers.tsx': 'offers v2' });
-
-	// A branch named like the screenshot's short commit, at the newer commit: git would read the name as the branch.
-	await r.git(r.app, 'fetch', '--quiet');
-	await r.git(r.app, 'branch', short, published);
-
-	const report = await checkOutdated({ variants, appRepo: r.app, list: listOf(), record: both(short) });
-
-	assert.deepEqual(report.screens, {
-		[offers]: { state: 'cant-tell', reason: reasons.gone },
-		[people]: { state: 'cant-tell', reason: reasons.gone },
-	});
+	assert.deepEqual(report.screens, { [offers]: noCommit, [people]: noCommit });
+	assert.ok(
+		calls.every((args) => args.every((arg) => !arg.includes(short))),
+		JSON.stringify(calls)
+	);
 });
 
 test("an empty files gives Can't tell", async (t) => {

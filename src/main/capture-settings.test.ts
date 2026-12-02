@@ -126,7 +126,7 @@ test('checks name each broken field', () => {
 		});
 	}
 
-	for (const bad of [['api/search'], ['/api search'], ['/ok', '/tab\t']]) {
+	for (const bad of [['api/search'], ['/api search'], ['/ok', '/tab\t'], ['/'], ['/ok', '/']]) {
 		assert.deepEqual(checkCaptureSettings({ allowedWritePaths: bad }), { allowedWritePaths: paths });
 	}
 	assert.deepEqual(checkCaptureSettings({ allowedWritePaths: Array.from({ length: 51 }, (_, i) => `/p${i}`) }), {

@@ -26,7 +26,7 @@ const strings = (value: unknown): string[] =>
 
 const isLanguage = (value: string) => languagePattern.test(value) && value.length <= maxLanguageLength;
 const isSelector = (value: string) => value.trim() !== '' && value.length <= maxRuleLength;
-const isWritePath = (value: string) => /^\/\S*$/.test(value) && value.length <= maxRuleLength;
+const isWritePath = (value: string) => /^\/\S+$/.test(value) && value.length <= maxRuleLength;
 
 /** Names are made from the lowercased code, so `en-GB` and `en-gb` are the same language. */
 function distinctLanguages(languages: string[]): boolean {
