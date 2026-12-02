@@ -84,29 +84,58 @@ export function createLoginWatcher(testAddress: string) {
 
 /**
  * Runs inside the page (Playwright serializes it), so it must not use anything outside its own
- * body. Looks for a visible password field or a visible one-time-code field. The masking and the
- * outline (`makeIsSecret` in `capture-tools/mask.ts`) decide which fields are secret with a fuller copy
- * of these code rules; keep them in step.
+ * body. Looks for a visible password field or a visible one-time-code field, in the document and in
+ * every open shadow root. The masking and the outline (`makeIsSecret` in `capture-tools/mask.ts`)
+ * decide which fields are secret with a copy of these code rules; keep them in step.
  */
 export function probeLoginFields(): { hasPasswordField: boolean; hasOneTimeCodeField: boolean } {
-	const visible = (element: Element) => element.checkVisibility();
-	const inputs = [...document.querySelectorAll('input')].filter(visible);
-	const textLike = inputs.filter((input) => ['text', 'email', 'tel', 'number', 'password', ''].includes(input.type));
-	const looksLikeCode = (input: HTMLInputElement) => {
-		// From the attribute: the element's `autocomplete` is empty when the tokens aren't a valid list.
-		if ((input.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code')) return true;
+	const textTypes = ['', 'text', 'search', 'tel', 'url', 'email', 'number', 'password'];
+	const codeWords = /otp|one.?time|\bcode\b|\bpin\b|token|2fa|mfa|totp|verif|\[0-9\]|\\d/i;
+	const roots: Array<Document | ShadowRoot> = [];
+	const collect = (root: Document | ShadowRoot) => {
+		roots.push(root);
 
-		const numeric = input.inputMode === 'numeric' || input.type === 'number';
-		const length = input.maxLength;
+		const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
 
-		return numeric && length >= 4 && length <= 8 && textLike.length <= 3;
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			if ((node as Element).shadowRoot) collect((node as Element).shadowRoot as ShadowRoot);
+		}
 	};
+	let hasPasswordField = false;
+	let hasOneTimeCodeField = false;
 
-	// Codes typed into one box per digit.
-	const digitBoxes = textLike.filter((input) => input.maxLength === 1).length;
+	collect(document);
 
-	return {
-		hasPasswordField: inputs.some((input) => input.type === 'password'),
-		hasOneTimeCodeField: inputs.some(looksLikeCode) || (digitBoxes >= 4 && digitBoxes <= 8),
-	};
+	for (const root of roots) {
+		const inputs = [...root.querySelectorAll('input')].filter((input) => input.checkVisibility());
+		const textLike = inputs.filter((input) => textTypes.includes(input.type));
+		// The fields around it: those of its form, or of the whole page when it has none.
+		const fieldsAround = (input: HTMLInputElement) =>
+			input.form ? textLike.filter((other) => other.form === input.form).length : textLike.length;
+		const looksLikeCode = (input: HTMLInputElement) => {
+			// From the attribute: the element's `autocomplete` is empty when the tokens aren't a valid list.
+			if ((input.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code')) return true;
+
+			const numeric = input.inputMode === 'numeric' || input.type === 'number';
+			const named = ['name', 'id', 'placeholder', 'aria-label', 'pattern'].some((attribute) =>
+				codeWords.test(input.getAttribute(attribute) ?? '')
+			);
+
+			return (
+				textTypes.includes(input.type) &&
+				input.maxLength >= 4 &&
+				input.maxLength <= 8 &&
+				(numeric || named) &&
+				fieldsAround(input) <= 3
+			);
+		};
+		// Codes typed into one box per digit.
+		const digitBoxes = textLike.filter((input) => input.maxLength === 1).length;
+
+		if (inputs.some((input) => input.type === 'password')) hasPasswordField = true;
+
+		if (inputs.some(looksLikeCode) || (digitBoxes >= 4 && digitBoxes <= 8)) hasOneTimeCodeField = true;
+	}
+
+	return { hasPasswordField, hasOneTimeCodeField };
 }

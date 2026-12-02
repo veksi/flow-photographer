@@ -257,6 +257,22 @@ test('no typing into secrets, no clicks on a login page', { skip }, async (t) =>
 	assert.ok(output.log.some((line) => line.tool === 'fill' && line.detail.includes('someone')));
 });
 
+test('fill into the tel code field is refused, and the value is never logged', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/offers' });
+	await sessionPage().evaluate(() => {
+		document.body.innerHTML =
+			'<form><input type="tel" maxlength="6" name="otp" aria-label="Sign-in code"><input type="text" aria-label="Nickname"></form>';
+	});
+	assert.equal(
+		await refused(tools, 'fill', { ref: await refOf(tools, 'textbox', 'Sign-in code'), text: '482913' }),
+		secretSentence
+	);
+	await tools.close();
+	assert.ok(!JSON.stringify(await readRunOutput(runDir)).includes('482913'), "a code field's text is never logged");
+});
+
 test('submits are refused and writes blocked while forms are off', { skip }, async (t) => {
 	const { tools, runDir } = await session(t);
 

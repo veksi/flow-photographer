@@ -78,13 +78,15 @@ export function maskString(
  * Runs inside the page (its source is sent there), so it must not use anything outside its own
  * body. Makes the test for secret fields, shared by the masking and the outline (`outline.ts`) so
  * they can't disagree: a password input, one marked `current-password`, `new-password` or
- * `one-time-code` (a revealed password is a text input), one box per digit, or a short numeric
- * field among few others. The code rules are worked out once per document or shadow root.
- * `probeLoginFields` (login-page.ts) holds a lighter copy of the code rules for the login check.
+ * `one-time-code` (a revealed password is a text input), one box per digit (4 to 8 of them), or a
+ * text-like field of 4 to 8 characters among few others (at most 3 in its form) that is numeric or
+ * named like a code. The code rules are worked out once per document or shadow root.
+ * `probeLoginFields` (login-page.ts) holds a copy of the code rules for the login check; keep them in step.
  */
 export function makeIsSecret(): (field: Element) => boolean {
 	const textTypes = ['', 'text', 'search', 'tel', 'url', 'email', 'number', 'password'];
 	const secretTokens = ['current-password', 'new-password', 'one-time-code'];
+	const codeWords = /otp|one.?time|\bcode\b|\bpin\b|token|2fa|mfa|totp|verif|\[0-9\]|\\d/i;
 	const codes = new Map<Node, Set<Element>>();
 
 	return (field) => {
@@ -103,13 +105,24 @@ export function makeIsSecret(): (field: Element) => boolean {
 			);
 			const textLike = inputs.filter((input) => textTypes.includes(input.type));
 			const digitBoxes = textLike.filter((input) => input.maxLength === 1);
+			// The fields around it: those of its form, or of the whole page when it has none.
+			const fieldsAround = (input: HTMLInputElement) =>
+				input.form ? textLike.filter((other) => other.form === input.form).length : textLike.length;
 
 			for (const input of inputs) {
 				const numeric = input.inputMode === 'numeric' || input.type === 'number';
 				// From the attribute: the element's `autocomplete` is empty when the tokens aren't a valid list.
 				const tokens = (input.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
 				const marked = tokens.some((token) => secretTokens.includes(token));
-				const short = numeric && input.maxLength >= 4 && input.maxLength <= 8 && textLike.length <= 3;
+				const named = ['name', 'id', 'placeholder', 'aria-label', 'pattern'].some((attribute) =>
+					codeWords.test(input.getAttribute(attribute) ?? '')
+				);
+				const short =
+					textTypes.includes(input.type) &&
+					input.maxLength >= 4 &&
+					input.maxLength <= 8 &&
+					(numeric || named) &&
+					fieldsAround(input) <= 3;
 
 				if (marked || short) found.add(input);
 			}

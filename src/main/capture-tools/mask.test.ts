@@ -389,6 +389,95 @@ test('one-time-code fields are covered whatever the settings', { skip }, async (
 	}
 });
 
+/** Puts a form on the page, covers it with no detectors on, and says how many fields were taken as secret. */
+async function secretCount(html: string): Promise<{ secret: number; values: Array<string | null> }> {
+	const page = await peoplePage();
+
+	try {
+		await page.evaluate((body) => {
+			document.body.innerHTML = body;
+		}, html);
+
+		const report = await maskPage(page, nothing);
+		const { fields } = await readPage(page);
+
+		return {
+			secret: report.counts.secret,
+			values: fields.filter((field) => field.tag === 'input').map((field) => field.value),
+		};
+	} finally {
+		await page.context().close();
+	}
+}
+
+test('a 6-character tel field named "otp" is secret', { skip }, async () => {
+	const { secret, values } = await secretCount(
+		'<form><input type="tel" maxlength="6" name="otp" value="123456"></form>'
+	);
+
+	assert.equal(secret, 1);
+	assert.deepEqual(values, [bullets('123456')]);
+});
+
+test('a 6-character text field with placeholder "Code" is secret', { skip }, async () => {
+	const { secret, values } = await secretCount(
+		'<form><input type="text" maxlength="6" placeholder="Code" value="123456"><input type="text" value="Ada"></form>'
+	);
+
+	assert.equal(secret, 1);
+	assert.deepEqual(values, [bullets('123456'), 'Ada']);
+});
+
+test('a code field is found by its id, aria-label or pattern too', { skip }, async () => {
+	const { secret } = await secretCount(
+		'<form><input type="text" maxlength="6" id="verify-code" value="123456"></form>' +
+			'<form><input type="text" maxlength="8" aria-label="Your PIN" value="12345678"></form>' +
+			'<form><input type="text" maxlength="6" pattern="[0-9]{6}" value="123456"></form>'
+	);
+
+	assert.equal(secret, 3);
+});
+
+test('a 5-character text field named "postcode" in a long address form is not secret', { skip }, async () => {
+	const { secret, values } = await secretCount(
+		'<form>' +
+			'<input type="text" name="first" value="Ada"><input type="text" name="last" value="Example">' +
+			'<input type="text" name="street" value="Main"><input type="text" name="city" value="Town">' +
+			'<input type="text" name="state" value="TS"><input type="text" maxlength="5" name="postcode" value="12345">' +
+			'</form>'
+	);
+
+	assert.equal(secret, 0);
+	assert.equal(values.at(-1), '12345');
+});
+
+test('a short field with no code hint, or with the wrong length, is not secret', { skip }, async () => {
+	const { secret } = await secretCount(
+		'<form><input type="text" maxlength="6" name="nickname" value="abcdef"></form>' +
+			'<form><input type="text" maxlength="12" name="otp" value="123456789012"></form>' +
+			'<form><input type="text" maxlength="3" name="otp" value="123"></form>'
+	);
+
+	assert.equal(secret, 0);
+});
+
+test('a code field in an open shadow root is secret', { skip }, async () => {
+	const page = await peoplePage();
+
+	try {
+		await page.evaluate(() => {
+			const host = document.createElement('div');
+
+			document.body.replaceChildren(host);
+			host.attachShadow({ mode: 'open' }).innerHTML = '<input type="tel" maxlength="6" name="otp" value="123456">';
+		});
+
+		assert.equal((await maskPage(page, nothing)).counts.secret, 1);
+	} finally {
+		await page.context().close();
+	}
+});
+
 test('a revealed password is covered like any password, whatever the settings', { skip }, async () => {
 	const page = await peoplePage();
 

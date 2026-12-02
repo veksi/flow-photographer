@@ -181,6 +181,48 @@ test('split one-digit boxes count as a one-time-code field', { skip }, async () 
 	}
 });
 
+test(
+	'a code field without type=password is a login page, in the document or an open shadow root',
+	{ skip },
+	async () => {
+		const browser = await launchChromium(true);
+
+		try {
+			const page = await browser.newPage();
+			const hasCode = async () => (await page.evaluate(probeLoginFields)).hasOneTimeCodeField;
+
+			await page.setContent('<input type="text" maxlength="6" name="otp">');
+			assert.equal(await hasCode(), true);
+			await page.setContent('<form><input type="tel" maxlength="6" placeholder="Code"></form>');
+			assert.equal(await hasCode(), true);
+			// A postcode among the other fields of an address form is not a code.
+			await page.setContent(
+				'<form>' +
+					['first', 'last', 'street', 'city', 'state'].map((name) => `<input type="text" name="${name}">`).join('') +
+					'<input type="text" maxlength="5" name="postcode"></form>'
+			);
+			assert.equal(await hasCode(), false);
+			await page.setContent('<input type="text" maxlength="6" name="nickname">');
+			assert.equal(await hasCode(), false);
+			await page.setContent('<div id="host"></div>');
+			await page.evaluate(() => {
+				const root = document.querySelector('#host')?.attachShadow({ mode: 'open' });
+
+				if (root) root.innerHTML = '<form><input type="text" name="user"><input type="password" name="pass"></form>';
+			});
+			assert.deepEqual(await page.evaluate(probeLoginFields), { hasPasswordField: true, hasOneTimeCodeField: false });
+			await page.evaluate(() => {
+				const root = document.querySelector('#host')?.shadowRoot;
+
+				if (root) root.innerHTML = '<input type="tel" maxlength="6" name="otp">';
+			});
+			assert.deepEqual(await page.evaluate(probeLoginFields), { hasPasswordField: false, hasOneTimeCodeField: true });
+		} finally {
+			await browser.close();
+		}
+	}
+);
+
 test('a damaged session file is reported without its contents', { skip }, async (t) => {
 	const { store, project, manager } = await setup(t);
 
