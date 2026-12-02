@@ -56,6 +56,7 @@ const bridge: FlowBridge = {
 	startDesignReview: (projectId, flowId, screenId) =>
 		ipcRenderer.invoke(channels.startDesignReview, projectId, flowId, screenId),
 	cancelDesignReview: () => ipcRenderer.invoke(channels.cancelDesignReview),
+	getRunningDesignReview: (projectId) => ipcRenderer.invoke(channels.getRunningDesignReview, projectId),
 	onDesignReviewState: (callback) => subscribe(channels.onDesignReviewState, callback),
 	copyShareCode: (projectId) => ipcRenderer.invoke(channels.copyShareCode, projectId),
 	exportShareFile: (projectId) => ipcRenderer.invoke(channels.exportShareFile, projectId),

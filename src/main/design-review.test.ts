@@ -684,3 +684,46 @@ test('a temp folder that cannot be removed does not block the next comparison', 
 	assert.equal(s.events.at(-1)?.state, 'done');
 	assert.equal(s.calls.length, 2);
 });
+
+test('running names the screen being compared for its project, and nothing after it ends or is cancelled', async (t) => {
+	let reached: () => void = () => undefined;
+	const waitOnSignal: Answer = (call) =>
+		new Promise((resolve) => {
+			reached();
+			call.signal.addEventListener('abort', () => resolve({ ok: false, code: null, stdout: '', stderr: '' }));
+		});
+	let release: () => void = () => undefined;
+	const waiting = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const s = await setup(t, {
+		answers: [
+			waitOnSignal,
+			async () => {
+				reached();
+				await waiting;
+
+				return goodAnswer();
+			},
+		],
+	});
+
+	assert.equal(s.manager.running(s.projectId), null, 'before any run');
+
+	for (const finish of ['cancel', 'done'] as const) {
+		const atClaude = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		const run = s.manager.start(s.projectId, ref);
+
+		await atClaude;
+		assert.deepEqual(s.manager.running(s.projectId), ref);
+		assert.equal(s.manager.running('other'), null, "another project's window is told nothing");
+
+		if (finish === 'cancel') s.manager.cancel();
+		else release();
+
+		await run;
+		assert.equal(s.manager.running(s.projectId), null, `after it ${finish}`);
+	}
+});

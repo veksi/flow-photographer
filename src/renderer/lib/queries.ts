@@ -24,6 +24,8 @@ export const keys = {
 	designLinks: (id: string) => ['designLinks', id],
 	// A screen's design link, last comparison and picture. Starts with `['designReview', projectId]`, so a project's can be read again together.
 	designReview: (projectId: string, flowId: string, screenId: string) => ['designReview', projectId, flowId, screenId],
+	// Which screen of the project main is comparing right now, asked when a screen's modal mounts.
+	designReviewRunning: (projectId: string) => ['designReviewRunning', projectId],
 	// The latest event of the screen's comparison. Per screen, so one screen's refused start can't wipe another's running state.
 	designReviewRun: (projectId: string, flowId: string, screenId: string) => [
 		'designReviewRun',
@@ -47,6 +49,7 @@ export function projectQueryKeys(projectId: string): QueryKey[] {
 		keys.outdated(projectId),
 		keys.recipes(projectId),
 		keys.designLinks(projectId),
+		keys.designReviewRunning(projectId),
 		['designReview', projectId],
 		['designReviewRun', projectId],
 	];

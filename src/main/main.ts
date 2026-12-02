@@ -323,6 +323,7 @@ function registerProjectHandlers() {
 			void reviews.start(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) })
 	);
 	ipcMain.handle(channels.cancelDesignReview, () => reviews.cancel());
+	ipcMain.handle(channels.getRunningDesignReview, (_event, id) => reviews.running(projectId(id)));
 	ipcMain.handle(channels.copyShareCode, async (_event, id) => {
 		const code = await share.code(projectId(id));
 

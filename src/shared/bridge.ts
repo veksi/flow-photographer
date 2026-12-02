@@ -28,6 +28,7 @@ import type {
 	SaveFlowsResult,
 	SaveResult,
 	ScanEvent,
+	ScreenRef,
 	SessionStatus,
 	SetupItem,
 	ShareChoice,
@@ -75,6 +76,7 @@ export const channels = {
 	getDesignReview: 'design:review',
 	startDesignReview: 'design:start',
 	cancelDesignReview: 'design:cancel',
+	getRunningDesignReview: 'design:running',
 	onDesignReviewState: 'design:state',
 	copyShareCode: 'share:copy',
 	exportShareFile: 'share:export',
@@ -140,6 +142,8 @@ export interface FlowBridge {
 	/** Asks Claude to compare the screen with its frame; progress comes through `onDesignReviewState`. */
 	startDesignReview: (projectId: string, flowId: string, screenId: string) => Promise<void>;
 	cancelDesignReview: () => Promise<void>;
+	/** The screen being compared for the project right now, or null: for a window opened after the run began. */
+	getRunningDesignReview: (projectId: string) => Promise<ScreenRef | null>;
 	onDesignReviewState: (callback: (event: DesignReviewEvent) => void) => () => void;
 	/** Puts the project's share code on the clipboard; the window only asks. */
 	copyShareCode: (projectId: string) => Promise<CopyShareResult>;

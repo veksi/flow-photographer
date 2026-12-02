@@ -84,19 +84,19 @@ export function createDesignReviewManager({
 	runClaude?: RunClaude;
 	now?: () => string;
 }) {
-	let running: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
+	let current: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
 
 	async function start(projectId: string, ref: ScreenRef): Promise<void> {
 		const send = (state: DesignReviewEvent['state'], message?: string) =>
 			emit({ projectId, flowId: ref.flowId, screenId: ref.screenId, state, ...(message ? { message } : {}) });
 
-		if (running) return send('failed', 'A comparison is already running. Wait for it or cancel it.');
+		if (current) return send('failed', 'A comparison is already running. Wait for it or cancel it.');
 
 		const controller = new AbortController();
 		const { signal } = controller;
 		let folder: string | null = null;
 
-		running = { projectId, ref, controller };
+		current = { projectId, ref, controller };
 
 		try {
 			const project = await projects.get(projectId);
@@ -177,7 +177,7 @@ export function createDesignReviewManager({
 			send('failed', error instanceof Error ? error.message : String(error));
 		} finally {
 			// First: a folder that can't be removed must not block every later comparison.
-			running = null;
+			current = null;
 			if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
 		}
 	}
@@ -223,24 +223,29 @@ export function createDesignReviewManager({
 		start,
 		view,
 
+		/** The screen being compared for this project, or null: what a window opened mid-run asks, as it saw no event. */
+		running(projectId: string): ScreenRef | null {
+			return current?.projectId === projectId ? current.ref : null;
+		},
+
 		cancel() {
-			running?.controller.abort();
+			current?.controller.abort();
 		},
 
 		/** Stops the comparison when it is this screen's, as when the screen is unlinked. */
 		cancelScreen(projectId: string, ref: ScreenRef) {
 			if (
-				running?.projectId === projectId &&
-				running.ref.flowId === ref.flowId &&
-				running.ref.screenId === ref.screenId
+				current?.projectId === projectId &&
+				current.ref.flowId === ref.flowId &&
+				current.ref.screenId === ref.screenId
 			) {
-				running.controller.abort();
+				current.controller.abort();
 			}
 		},
 
 		/** Stops the comparison when it is one of this project's, as when the project is deleted. */
 		cancelProject(projectId: string) {
-			if (running?.projectId === projectId) running.controller.abort();
+			if (current?.projectId === projectId) current.controller.abort();
 		},
 	};
 }

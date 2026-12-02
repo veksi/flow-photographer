@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { skipToken, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { DesignReviewEvent, DesignReviewView, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
@@ -36,7 +37,25 @@ export function useDesignReview(
 			queryFn: skipToken,
 			initialData: null,
 		}).data ?? null;
+	// A window opened mid-run saw no event, so main says which screen is running; events keep it current from there. Kept
+	// only while this screen shows, so the next mount asks again.
+	const runningScreen = useQuery({
+		queryKey: keys.designReviewRunning(projectId),
+		queryFn: () => bridge.getRunningDesignReview(projectId),
+		staleTime: 0,
+		gcTime: 0,
+	}).data;
 	const running = event?.state === 'running';
+
+	useEffect(() => {
+		if (runningScreen?.flowId !== flowId || runningScreen.screenId !== screenId) return;
+
+		// Never over an event that came first: it is newer than the answer.
+		client.setQueryData<DesignReviewEvent | null>(
+			keys.designReviewRun(projectId, flowId, screenId),
+			(old) => old ?? { projectId, flowId, screenId, state: 'running' }
+		);
+	}, [client, runningScreen, projectId, flowId, screenId]);
 
 	function setEvent(state: DesignReviewEvent['state'], message?: string) {
 		client.setQueryData<DesignReviewEvent>(keys.designReviewRun(projectId, flowId, screenId), {

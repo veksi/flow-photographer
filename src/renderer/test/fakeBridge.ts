@@ -139,6 +139,7 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		getDesignReview: vi.fn(async () => ({ link: null, review: null, stale: false, variant: null, image: null })),
 		startDesignReview: vi.fn(async () => {}),
 		cancelDesignReview: vi.fn(async () => {}),
+		getRunningDesignReview: vi.fn(async () => null),
 		onDesignReviewState: vi.fn((callback: (event: DesignReviewEvent) => void) => {
 			designReviewListeners.add(callback);
 
