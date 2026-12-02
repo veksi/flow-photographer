@@ -12,7 +12,7 @@ import { TextInput } from '../../ui/TextInput.tsx';
 /**
  * A small modal dialog that asks for the Figma link of one screen's frame. Main checks the link: a refusal is shown under
  * the field and the dialog stays open. The dialog is drawn outside the editor's form, so Enter and Save never send that
- * form; Escape and Cancel close without a call.
+ * form; Escape, Cancel and a click on the backdrop close without a call.
  *
  * @param current The screen's link now; its address fills the field.
  * @param onClose Close the dialog (it closes by going away).

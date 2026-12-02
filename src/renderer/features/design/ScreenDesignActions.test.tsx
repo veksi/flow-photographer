@@ -119,6 +119,18 @@ describe('ScreenDesignActions', () => {
 		expect(bridge.linkDesign).toHaveBeenCalledWith('alpha', 'offers', 'summary', 'x');
 	});
 
+	test('a click on the backdrop closes the link dialog without a call', async () => {
+		const { bridge, user } = setup();
+
+		await user.click(menuButton());
+		await user.click(screen.getByRole('menuitem', { name: 'Link design frame…' }));
+		fireEvent.mouseDown(screen.getByRole('dialog'));
+		fireEvent.click(screen.getByRole('dialog'));
+
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(bridge.linkDesign).not.toHaveBeenCalled();
+	});
+
 	test('linked with a capture: Compare with design, the current link in the field, and Unlink', async () => {
 		const { bridge, onCompare, user } = setup({ linked: true, captured: true });
 

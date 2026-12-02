@@ -29,6 +29,8 @@ export function Modal({
 	children: ReactNode;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
+	// Whether the press began on the backdrop: a drag that selects text inside and is released outside must not close.
+	const pressedBackdrop = useRef(false);
 
 	useEffect(() => {
 		const element = dialog.current;
@@ -49,9 +51,13 @@ export function Modal({
 				event.preventDefault();
 				onClose();
 			}}
+			onMouseDown={(event) => {
+				pressedBackdrop.current = event.target === event.currentTarget;
+			}}
 			// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
 			onClick={(event) => {
-				if (event.target === event.currentTarget) onClose();
+				if (pressedBackdrop.current && event.target === event.currentTarget) onClose();
+				pressedBackdrop.current = false;
 			}}
 			className={`m-auto max-h-[calc(100vh-48px)] ${widths[size]} overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text`}
 		>

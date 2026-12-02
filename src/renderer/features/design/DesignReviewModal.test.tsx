@@ -301,6 +301,7 @@ describe('DesignReviewModal', () => {
 		fireEvent.click(screen.getByRole('heading', { name: 'Summary' }));
 		expect(onClose).not.toHaveBeenCalled();
 
+		fireEvent.mouseDown(dialog);
 		fireEvent.click(dialog);
 		expect(onClose).toHaveBeenCalledTimes(1);
 

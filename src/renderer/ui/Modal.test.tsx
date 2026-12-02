@@ -39,9 +39,20 @@ describe('Modal', () => {
 		const onClose = vi.fn();
 		renderModal(onClose);
 
+		fireEvent.mouseDown(screen.getByRole('dialog'));
 		fireEvent.click(screen.getByRole('dialog'));
 
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not close when a drag starts inside and ends on the backdrop', () => {
+		const onClose = vi.fn();
+		renderModal(onClose);
+
+		fireEvent.mouseDown(screen.getByRole('button', { name: 'Inside' }));
+		fireEvent.click(screen.getByRole('dialog'));
+
+		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it('does not close on a click inside', () => {
