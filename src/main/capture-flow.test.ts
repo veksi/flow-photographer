@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserServer } from 'playwright-core';
+import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { detectors } from '../shared/types.ts';
 import type { Access, Detector, Flow, Masking, Recipe, Screen, ScreenRef, Variants } from '../shared/types.ts';
@@ -25,6 +26,7 @@ import type { FakeAnswer, FakeScript } from './testing/fake-claude.ts';
 import { loggedInState, startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
 import { offer42Recipe, offerRecipe } from './testing/recipes.ts';
+import { startSsoSite } from './testing/sso-site.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
 const allDetectors = Object.fromEntries(detectors.map((detector) => [detector, true])) as Record<Detector, boolean>;
@@ -97,7 +99,10 @@ const endlessRecipe: Recipe = openRecipe('/offers', 'offers', [{ do: 'wait', val
 type Setup = Awaited<ReturnType<typeof setup>>;
 
 /** A project made with the real store, its stores and folders in a temp folder removed when the test ends. */
-async function setup(t: TestContext, options: { site?: LoginSite; variants?: Variants; masking?: Masking } = {}) {
+async function setup(
+	t: TestContext,
+	options: { site?: Pick<LoginSite, 'url'>; variants?: Variants; masking?: Masking } = {}
+) {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-flow-test-'));
 	const dataDir = path.join(root, 'data');
 	const folder = path.join(root, 'shots');
@@ -904,6 +909,73 @@ test(
 		assert.equal(fake.calls.length, 0);
 	}
 );
+
+/** A recipe for the app of `startSsoSite`: open /start, click a link, end on its page. */
+const ssoRecipe = (link: string, pathname: string): Recipe => ({
+	...openRecipe(pathname, link.toLowerCase()),
+	steps: [
+		{ do: 'open', value: '/start' },
+		{ do: 'click', target: { role: 'link', name: link } },
+	],
+});
+
+test('an expiry seen as an off-host login stops the session flows and runs Claude for none', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const s = await setup(t, { site: sso });
+	const flow = flowOf('dash', '/start', [screenOf('dash', 'Dashboard'), screenOf('dash-other', 'Other')], 'logged-in');
+	let checks = 0;
+
+	// The session ended on the server: the dashboard sends the page to the identity provider's login.
+	await s.recipes.save(s.project.id, refFor('dash', 'dash'), null, ssoRecipe('Dashboard', '/dash'));
+
+	const fake = fakeClaude(async () => ({
+		screens: [{ id: 'dash-other', outcome: 'couldnt', reason: 'Not reached.' }],
+	}));
+	const outcome = await takeFlow(
+		jobOf(s, flow, { usesSession: true }),
+		depsOf(s, fake, { checkSession: async () => (checks++, false) })
+	);
+	const other = await attemptOf(s, 'dash', 'dash-other');
+
+	assert.equal(outcome.expired, true);
+	assert.equal(fake.calls.length, 0);
+	assert.equal(checks, 1);
+	assert.deepEqual(other && { outcome: other.outcome, reason: other.reason }, {
+		outcome: 'couldnt',
+		reason: expiredReason,
+	});
+	// The expiry is not the recipe's fault.
+	assert.equal((await recipesOf(s, 'dash', 'dash'))?.recipe?.broken, null);
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
+test('a redirect off host after the replay ended is never photographed', { skip, timeout: 60_000 }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const s = await setup(t, { site: sso });
+	const flow = flowOf('later', '/start', [screenOf('later', 'Later')]);
+
+	// /later keeps a request in flight, so each settle runs to its limit, and goes to another host
+	// 7.5 s after it loaded: after the replay's end check, during the settle before the screenshot.
+	await s.recipes.save(s.project.id, refFor('later', 'later'), null, ssoRecipe('Later', '/later'));
+
+	const fake = fakeClaude(async () => ({ screens: [{ id: 'later', outcome: 'couldnt', reason: 'Not reached.' }] }));
+
+	await takeFlow(jobOf(s, flow), depsOf(s, fake));
+
+	assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the other host');
+	assert.equal((await recipesOf(s, 'later', 'later'))?.recipe?.broken, guardSentences.offHost);
+	assert.ok(!(await exists(captureFile(s.folder, 'later', 1, 'later', 'default'))));
+	assert.notEqual((await attemptOf(s, 'later', 'later'))?.outcome, 'taken');
+});
 
 test('a screenshot that fails after a good replay keeps the recipe', { skip }, async (t) => {
 	const s = await setup(t);

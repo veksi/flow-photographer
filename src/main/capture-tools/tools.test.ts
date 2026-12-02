@@ -8,8 +8,11 @@ import type { Browser, BrowserServer, Page } from 'playwright-core';
 import { detectors } from '../../shared/types.ts';
 import type { Detector, Variant } from '../../shared/types.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import { loggedInState, startLoginSite } from '../testing/login-site.ts';
 import type { LoginSite } from '../testing/login-site.ts';
+import { startSsoSite } from '../testing/sso-site.ts';
+import type { SsoSite } from '../testing/sso-site.ts';
 import { maxSteps } from './recipe.ts';
 import { capturedPng, readRunOutput, readRunSettings, writeRunSettings } from './run-dir.ts';
 import type { RunSettings } from './run-dir.ts';
@@ -68,7 +71,8 @@ function runSettings(overrides: Partial<RunSettings> = {}): RunSettings {
 async function session(
 	t: TestContext,
 	overrides: Partial<RunSettings> = {},
-	options: { checkSession?: () => Promise<boolean>; site?: LoginSite } = {}
+	/** `base`: a test address other than a login site's, such as the app of `startSsoSite`. */
+	options: { checkSession?: () => Promise<boolean>; site?: LoginSite; base?: string } = {}
 ): Promise<{ tools: ToolSession; runDir: string; settings: RunSettings; site: LoginSite }> {
 	assert.ok(browser && server);
 
@@ -87,7 +91,7 @@ async function session(
 	const tools = createToolSession({
 		browser,
 		endpoint: server.wsEndpoint(),
-		base: target.url,
+		base: options.base ?? target.url,
 		runDir,
 		sessionPath,
 		settings,
@@ -829,6 +833,80 @@ test('opening a page that has a password field is not an expiry', { skip }, asyn
 	await ok(tools, 'open', { path: '/account/password' });
 	assert.equal(checks, 0);
 	assert.equal((await readRunOutput(runDir)).expired, false);
+});
+
+/** An app whose login is on another host, closed when the test ends. */
+async function ssoSite(t: TestContext): Promise<SsoSite> {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	return sso;
+}
+
+const ssoFlow = { flow: { id: 'dash', name: 'Dashboard', start: '/start', usesSession: true } };
+
+test('a click that lands on a login on another host ends a session flow as expired', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, {
+		checkSession: async () => (checks++, false),
+		base: sso.url,
+	});
+
+	await ok(tools, 'open', { path: '/start' });
+
+	// The app's session is gone: /dash sends the page to the identity provider's login.
+	const result = await tools.call('click', { ref: await refOf(tools, 'link', 'Dashboard') });
+
+	assert.deepEqual(result, { text: guardSentences.expired, isError: true });
+	assert.equal(checks, 1);
+	assert.equal((await readRunOutput(runDir)).expired, true);
+	assert.equal(await refused(tools, 'look'), guardSentences.expired);
+	assert.equal(checks, 1);
+	// The login page was only loaded, never posted to.
+	assert.ok(sso.idpRequests.length > 0);
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
+test('the same landing with a good session is only an off-host refusal', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, {
+		checkSession: async () => (checks++, true),
+		base: sso.url,
+	});
+
+	await ok(tools, 'open', { path: '/start' });
+
+	const result = await tools.call('click', { ref: await refOf(tools, 'link', 'Dashboard') });
+
+	assert.equal(result.isError, true);
+	assert.match(result.text, /another host/);
+	assert.equal(checks, 1);
+	assert.equal((await readRunOutput(runDir)).expired, false);
+	assert.equal(await shownPath(tools), 'Page: /start (200)');
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
+test('an off-host landing in a flow without the session never asks the session', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools } = await session(
+		t,
+		{ flow: { ...ssoFlow.flow, usesSession: false } },
+		{ checkSession: async () => (checks++, false), base: sso.url }
+	);
+
+	await ok(tools, 'open', { path: '/start' });
+	assert.match(await refused(tools, 'click', { ref: await refOf(tools, 'link', 'Dashboard') }), /another host/);
+	assert.equal(checks, 0);
 });
 
 test('a login page in a flow without the session is not an expiry', { skip }, async (t) => {

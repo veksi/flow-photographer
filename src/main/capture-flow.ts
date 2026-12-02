@@ -19,6 +19,7 @@ import type {
 	TriedStep,
 	Variant,
 } from '../shared/types.ts';
+import { isSameHost } from './address.ts';
 import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
 import { openFlowContext } from './capture-tools/context.ts';
 import { maskedScreenshot } from './capture-tools/mask.ts';
@@ -213,6 +214,17 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 			// Once more right before the masking, so nothing arrives between it and the shot.
 			await settle();
+
+			// A page that went to another host since the replay's end check is never photographed.
+			if (guard.takeRefusal() !== null || !isSameHost(page.url(), project.testAddress)) {
+				return {
+					ok: false,
+					reason: guardSentences.offHost,
+					expired: false,
+					shotFailed: false,
+					blocked: guard.blockedWrites(),
+				};
+			}
 
 			try {
 				const shot = await maskedScreenshot(page, project.masking);

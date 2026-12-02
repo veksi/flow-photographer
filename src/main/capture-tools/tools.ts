@@ -19,9 +19,9 @@ import type { RunSettings } from './run-dir.ts';
 /**
  * The nine tools Claude drives the browser with, and every guardrail of the spec, enforced here
  * rather than asked for in the prompt: one host, no login, no writes or submits unless allowed, no
- * file pickers, dialogs dismissed, a step budget, a session check when a step lands on a login page,
- * and personal data covered in everything Claude reads. A refusal is a result with `isError` and
- * one plain sentence, so Claude can try another way.
+ * file pickers, dialogs dismissed, a step budget, a session check when a step lands on a login page
+ * or on another host, and personal data covered in everything Claude reads. A refusal is a result
+ * with `isError` and one plain sentence, so Claude can try another way.
  */
 
 export const toolNames = ['open', 'look', 'click', 'fill', 'choose', 'press', 'wait', 'back', 'capture'] as const;
@@ -523,6 +523,11 @@ export function createToolSession(options: {
 		const guardRefusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
 		const notes = dialogNotes(guard);
 		const withNotes = (text: string) => [text, ...notes].join(' ');
+
+		// In a session flow, a page on another host may be the login of a gone session (single sign-on).
+		if (guardRefusal === sentences.offHost && usesSession && (await sessionGone())) {
+			return refused(sentences.expired, outcome.detail);
+		}
 
 		if (guardRefusal) return refused(withNotes(guardRefusal), outcome.detail);
 

@@ -6,6 +6,7 @@ import type { Recipe, RecipeStep, Variant } from '../../shared/types.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
 import { loggedInState, startLoginSite } from '../testing/login-site.ts';
 import { offerRecipe } from '../testing/recipes.ts';
+import { startSsoSite } from '../testing/sso-site.ts';
 import { openFlowContext } from './context.ts';
 import { replayRecipe } from './replay.ts';
 import type { ReplayOptions } from './replay.ts';
@@ -45,25 +46,27 @@ async function replay(
 		/** Runs on the page before the replay: to serve a page the test site does not have. */
 		prepare?: (page: Page) => Promise<unknown>;
 		sessionGone?: () => Promise<boolean>;
+		/** A test address other than the login site's, such as the app of `startSsoSite`. */
+		testAddress?: string;
 	} = {}
 ) {
 	assert.ok(browser);
 
 	site.writes.length = 0;
 
-	const { loggedIn = true, allowFormSubmit = false, language = null } = options;
+	const { loggedIn = true, allowFormSubmit = false, language = null, testAddress = site.url } = options;
 	const path = loggedIn ? await storageState(t) : null;
 	const { context, page, guard, settle } = await openFlowContext(browser, {
 		variant: defaultVariant,
 		storageStatePath: path,
-		guard: { base: site.url, allowFormSubmit, allowedWritePaths: [] },
+		guard: { base: testAddress, allowFormSubmit, allowedWritePaths: [] },
 	});
 
 	t.after(() => context.close());
 	await options.prepare?.(page);
 
 	const result = await replayRecipe(page, recipe, {
-		testAddress: site.url,
+		testAddress,
 		language,
 		guard,
 		allowFormSubmit,
@@ -205,6 +208,62 @@ test('in a session flow a login page asks the session check once, and it decides
 	assert.equal(checks, 2);
 	// It stopped at the login page: the next step never ran.
 	assert.match(gone.page.url(), /\/login$/);
+});
+
+/** A recipe for the app of `startSsoSite`: open /start, click a link, end on `end`. */
+const ssoRecipe = (link: string, end: Recipe['end']): Recipe => ({
+	...offerRecipe,
+	steps: [
+		{ do: 'open', value: '/start' },
+		{ do: 'click', target: { role: 'link', name: link } },
+	],
+	end,
+});
+
+test('a replay step that lands on another host in a session flow asks the session', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const recipe = ssoRecipe('Dashboard', { path: '/dash', status: 200, heading: 'dashboard' });
+	let checks = 0;
+	const gone = await replay(t, recipe, { testAddress: sso.url, sessionGone: async () => (checks++, true) });
+
+	assert.deepEqual(gone.result, { ok: false, reason: 'The saved login no longer works.', expired: true });
+	assert.equal(checks, 1);
+
+	const good = await replay(t, recipe, { testAddress: sso.url, sessionGone: async () => (checks++, false) });
+
+	assert.deepEqual(good.result, {
+		ok: false,
+		reason: 'That page is on another host, so it was not opened.',
+		expired: false,
+	});
+	assert.equal(checks, 2);
+	// The login page was only loaded, never posted to.
+	assert.deepEqual(
+		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
+		[]
+	);
+});
+
+test('a redirect off host after the last step fails the replay', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	// /late is sent on to the login page 300 ms after it loaded, during the last step's settle. The
+	// guard's way back lands on /late again, which matches the end: only its refusal tells them apart.
+	const recipe = ssoRecipe('Late', { path: '/late', status: 200, heading: 'late' });
+	const { result, page } = await replay(t, recipe, { testAddress: sso.url });
+
+	assert.deepEqual(result, {
+		ok: false,
+		reason: 'That page is on another host, so it was not opened.',
+		expired: false,
+	});
+	assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the login page');
+	assert.match(page.url(), /\/late$/);
 });
 
 test('heading is skipped in another language', { skip }, async (t) => {

@@ -15,8 +15,9 @@ export interface ReplayOptions {
 	settle: () => Promise<void>;
 	/**
 	 * Given in a flow that runs with the saved session: asked once, the first time a step lands on a
-	 * login page. True (the session is gone) ends the replay as expired; false makes the page an
-	 * ordinary in-app page, such as Change password.
+	 * login page or on another host (a single sign-on). True (the session is gone) ends the replay as
+	 * expired; false makes a login page an ordinary in-app page, such as Change password, and another
+	 * host an ordinary refusal.
 	 */
 	sessionGone?: () => Promise<boolean>;
 }
@@ -122,31 +123,54 @@ async function runStep(page: Page, step: RecipeStep, options: ReplayOptions): Pr
  * Plays a recipe on a page of a flow context, with no Claude. Every action goes through the
  * question the live tools ask (`actionRefusal`), because a recipe may have come from a teammate:
  * what was fine once is not assumed fine now. It ends as broken on the first refusal, on a step
- * that can't be done, or when the page it ends on is not the one recorded; as expired when the
- * session check says the saved session is gone.
+ * that can't be done, or when the page it ends on is not the one recorded, also when the guard
+ * stopped a page on another host after the last step; as expired when the session check says the
+ * saved session is gone.
  */
 export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOptions): Promise<ReplayResult> {
 	if (!isRecipe(recipe)) return { ok: false, reason: 'The saved recipe is not valid.', expired: false };
 
+	let sessionChecked = false;
+
+	/** In a session flow, asks the session check, once per replay. */
+	const sessionGone = async (): Promise<boolean> => {
+		if (!options.sessionGone || sessionChecked) return false;
+
+		sessionChecked = true;
+
+		return options.sessionGone().catch(() => false);
+	};
+
+	const expired: ReplayResult = { ok: false, reason: 'The saved login no longer works.', expired: true };
+
+	/** A navigation the guard stopped: in a session flow, the login of a gone session on another host. */
+	const refusedBy = async (refusal: string): Promise<ReplayResult> =>
+		(await sessionGone()) ? expired : { ok: false, reason: refusal, expired: false };
+
 	/** The end check, as the result of a replay that stopped here. */
 	const finish = async (): Promise<ReplayResult> => {
 		const loginPage = await onLoginPage(page, options.testAddress);
+		let result: ReplayResult;
 
 		try {
 			const seen = { ...(await endCheckOf(page, options.guard.status())), loginPage };
 			const reason = matchesEnd(recipe.end, seen, recipe.language === options.language);
 
-			return reason === null ? { ok: true } : { ok: false, reason, expired: false };
+			result = reason === null ? { ok: true } : { ok: false, reason, expired: false };
 		} catch {
 			// The page changed under the check (a script redirected it): that is the page's doing, not an error.
-			return { ok: false, reason: `Couldn't read the page it ended on.`, expired: false };
+			result = { ok: false, reason: `Couldn't read the page it ended on.`, expired: false };
 		}
+
+		// A page that went to another host after the last step. The guard took it back, so the check
+		// may have read the way back and passed: the refusal decides.
+		const refusal = options.guard.takeRefusal();
+
+		return refusal ? refusedBy(refusal) : result;
 	};
 
 	// Anything the guard stopped before the replay started is not this replay's.
 	options.guard.takeRefusal();
-
-	let sessionChecked = false;
 
 	for (const step of recipe.steps) {
 		let failure: string | null = null;
@@ -160,18 +184,14 @@ export async function replayRecipe(page: Page, recipe: Recipe, options: ReplayOp
 		// A navigation the guard stopped explains a failure, and ends a replay that seemed to go on.
 		const refusal = options.guard.takeRefusal();
 
-		if (refusal) return { ok: false, reason: refusal, expired: false };
+		if (refusal) return refusedBy(refusal);
 
 		// Also after a click that only changes the route: its data comes later, and the end check reads it.
 		if (failure === null) await options.settle();
 
 		// In a session flow, a login page may mean the session is gone, whatever step got there.
 		if (options.sessionGone && !sessionChecked && (await onLoginPage(page, options.testAddress))) {
-			sessionChecked = true;
-
-			if (await options.sessionGone().catch(() => false)) {
-				return { ok: false, reason: 'The saved login no longer works.', expired: true };
-			}
+			if (await sessionGone()) return expired;
 		}
 
 		if (failure !== null) return { ok: false, reason: failure, expired: false };
