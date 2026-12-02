@@ -19,3 +19,25 @@ export function claimSingleInstance(
 
 	return true;
 }
+
+interface FocusableWindow {
+	isMinimized: () => boolean;
+	restore: () => void;
+	focus: () => void;
+}
+
+/**
+ * What opening the app again does in the running copy: bring its window to the front, or, on a Mac where the
+ * last window was closed but the app kept running, open a new one. Nothing opens while `canCreate` is false
+ * (the app is still building, or the build failed).
+ */
+export function showOrCreateWindow(windows: FocusableWindow[], canCreate: boolean, create: () => void): void {
+	const window = windows[0];
+
+	if (window) {
+		if (window.isMinimized()) window.restore();
+		window.focus();
+	} else if (canCreate) {
+		create();
+	}
+}

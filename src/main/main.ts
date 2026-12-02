@@ -41,7 +41,7 @@ import { checkSetup, figmaItem } from './setup-check.ts';
 import { clipboardShare, copyResult, createShareManager } from './share.ts';
 import { maxShareBytes, shareMessages } from './share-format.ts';
 import { loadShellPath } from './shell-path.ts';
-import { claimSingleInstance } from './single-instance.ts';
+import { claimSingleInstance, showOrCreateWindow } from './single-instance.ts';
 import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, createUpdater } from './updater.ts';
 
@@ -96,7 +96,10 @@ function createWindow(dev: string | null) {
 	else {
 		window
 			.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'), { hash: snapshotHash(process.env) })
-			.catch(() => void showBrokenBuild(window));
+			.catch(() => {
+				// The window was closed or the app quit during the load: nothing is broken.
+				if (!window.isDestroyed()) void showBrokenBuild(window);
+			});
 	}
 }
 
@@ -392,9 +395,12 @@ let windowsAllowed = false;
 app.on('window-all-closed', () => {
 	if (process.platform !== 'darwin') app.quit();
 });
-app.on('activate', () => {
-	if (windowsAllowed && BrowserWindow.getAllWindows().length === 0) createWindow(devUrl());
-});
+/** Opening the app again: the Dock icon, or a second copy started from the launcher. */
+function reopen() {
+	showOrCreateWindow(BrowserWindow.getAllWindows(), windowsAllowed, () => createWindow(devUrl()));
+}
+
+app.on('activate', reopen);
 
 /** The small window that shows "Updating the app…" while the build runs, or why it failed. */
 function createBuildWindow() {
@@ -487,15 +493,6 @@ async function start() {
 	}
 }
 
-/** Brings the running copy's window to the front when a second copy is opened. */
-function focusWindow() {
-	const window = BrowserWindow.getAllWindows()[0];
-
-	if (!window) return;
-	if (window.isMinimized()) window.restore();
-	window.focus();
-}
-
 // Not awaited: Electron fires `ready` only after this module has finished loading, so a
 // top-level `await app.whenReady()` would wait forever.
-if (claimSingleInstance(app, focusWindow)) void start();
+if (claimSingleInstance(app, reopen)) void start();
