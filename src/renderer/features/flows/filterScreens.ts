@@ -1,4 +1,4 @@
-import type { ScreenRow } from './ScreenRows.tsx';
+import type { ScreenRow } from './screenRow.ts';
 
 /** Which screens the editor shows: the ones that are not deleted (all, or only pages, or only states), or the deleted ones. */
 export type KindFilter = 'all' | 'page' | 'state' | 'deleted';

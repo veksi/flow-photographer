@@ -1,26 +1,12 @@
 import type { ReactNode } from 'react';
-import { Button } from '../../ui/Button.tsx';
-import { IconButton } from '../../ui/IconButton.tsx';
-import { screenChange } from '../../../shared/changes.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { CaptureRecord, OutdatedReport, ScreenKind, Variants } from '../../../shared/types.ts';
-import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
-import { TextInput } from '../../ui/TextInput.tsx';
-import { captureStatus } from '../capture/captureStatus.ts';
-import { ScreenMarks } from '../capture/ScreenMarks.tsx';
-
-/** A screen being edited. `key` identifies the row while it moves; `id` is missing for a screen the designer added. */
-export interface ScreenRow {
-	key: string;
-	id?: string;
-	name: string;
-	kind: ScreenKind;
-	/** Taken out of the flow: shown only under Deleted, with a Restore button. */
-	deleted: boolean;
-	/** The last scan did not find this screen. */
-	missing?: boolean;
-}
+import { DeletedScreenRow } from './DeletedScreenRow.tsx';
+import type { ScreenRow } from './screenRow.ts';
+import { ScreenNameInput } from './ScreenNameInput.tsx';
+import { ScreenRowButtons } from './ScreenRowButtons.tsx';
+import { ScreenRowStatus } from './ScreenRowStatus.tsx';
 
 const kindOptions: { value: ScreenKind; label: string }[] = [
 	{ value: 'page', label: 'Page' },
@@ -97,20 +83,7 @@ export function ScreenRows({
 
 				if (row.deleted) {
 					return (
-						<li
-							key={row.key}
-							className="flex items-center gap-3 rounded-[10px] border-t border-row-line px-1.5 py-2 first:border-t-transparent"
-						>
-							<span className="w-[26px]" />
-							<span
-								aria-hidden="true"
-								className={`size-2 flex-none opacity-50 ${row.kind === 'state' ? 'rounded-[2px] bg-state-bar' : 'rounded-full bg-page-bar'}`}
-							/>
-							<span className="min-w-0 flex-1 truncate px-2.5 text-muted">{row.name}</span>
-							<Button variant="secondary" size="small" onClick={() => onRestore(row.key)}>
-								Restore
-							</Button>
-						</li>
+						<DeletedScreenRow key={row.key} name={row.name} kind={row.kind} onRestore={() => onRestore(row.key)} />
 					);
 				}
 
@@ -118,7 +91,6 @@ export function ScreenRows({
 					flowId !== undefined && row.id !== undefined
 						? { flowId, screenId: row.id, storeKey: screenStoreKey(flowId, row.id) }
 						: null;
-				const status = saved ? captureStatus(record, saved) : null;
 
 				return (
 					<li
@@ -131,59 +103,22 @@ export function ScreenRows({
 							className={`size-2 flex-none ${row.kind === 'state' ? 'rounded-[2px] bg-state-bar' : 'rounded-full bg-page-bar'}`}
 						/>
 						<div className="grid min-w-0 flex-1 justify-items-start gap-0.5">
-							<TextInput
-								ref={(input) => {
-									if (input && focusKey.current === row.key) {
-										focusKey.current = null;
-										input.focus();
-									}
-								}}
-								value={row.name}
-								placeholder="Screen name"
-								aria-label="Screen name"
-								aria-invalid={invalid.has(row.key) || undefined}
-								onChange={(event) => onChange(row.key, { name: event.target.value })}
-								variant="inline"
-								className="w-full"
+							<ScreenNameInput
+								rowKey={row.key}
+								name={row.name}
+								invalid={invalid.has(row.key)}
+								focusRef={focusKey}
+								onChange={(name) => onChange(row.key, { name })}
 							/>
-							{(row.missing || status) && (
-								<span className="ml-2.5 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-									{row.missing && (
-										<Pill tone="warn" dot>
-											Not found in last scan
-										</Pill>
-									)}
-									{status && (
-										<>
-											{status.tone === 'neutral' ? (
-												<Pill tone="neutral">{status.label}</Pill>
-											) : (
-												<button
-													type="button"
-													onClick={() => row.id !== undefined && onView(row.id)}
-													className="cursor-pointer rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-												>
-													<Pill tone={status.tone} dot>
-														{status.label}
-													</Pill>
-												</button>
-											)}
-											{status.detail && (
-												<span title={status.detail} className="min-w-0 truncate text-xs text-muted">
-													{status.detail}
-												</span>
-											)}
-											{saved && (
-												<ScreenMarks
-													change={screenChange(record?.screens[saved.storeKey]?.captures ?? {}, variants)}
-													outdated={outdated?.screens[saved.storeKey]}
-													onOpenChange={() => onOpenChange(saved.screenId)}
-												/>
-											)}
-										</>
-									)}
-								</span>
-							)}
+							<ScreenRowStatus
+								missing={row.missing === true}
+								saved={saved}
+								record={record}
+								variants={variants}
+								outdated={outdated}
+								onView={onView}
+								onOpenChange={onOpenChange}
+							/>
 						</div>
 						<Segmented
 							label="Page or state"
@@ -192,36 +127,16 @@ export function ScreenRows({
 							value={row.kind}
 							onChange={(kind) => onChange(row.key, { kind })}
 						/>
-						<span className="flex gap-0.5">
-							{row.id !== undefined && (
-								<IconButton
-									aria-label="Take this screen"
-									icon="camera"
-									iconSize={16}
-									size="small"
-									disabled={takeDisabled}
-									onClick={() => row.id !== undefined && onTake(row.id)}
-								/>
-							)}
-							<IconButton
-								aria-label="Move up"
-								icon="chevronUp"
-								iconSize={12}
-								size="small"
-								disabled={above === undefined}
-								onClick={() => above !== undefined && onMove(index, above)}
-							/>
-							<IconButton
-								aria-label="Move down"
-								icon="chevronDown"
-								iconSize={12}
-								size="small"
-								disabled={below === undefined}
-								onClick={() => below !== undefined && onMove(index, below)}
-							/>
-							<IconButton aria-label="Remove screen" icon="trash" size="small" onClick={() => onRemove(row.key)} />
+						<ScreenRowButtons
+							canTake={row.id !== undefined}
+							takeDisabled={takeDisabled}
+							onTake={() => row.id !== undefined && onTake(row.id)}
+							onUp={above === undefined ? undefined : () => onMove(index, above)}
+							onDown={below === undefined ? undefined : () => onMove(index, below)}
+							onRemove={() => onRemove(row.key)}
+						>
 							{saved && trailing?.(saved.screenId)}
-						</span>
+						</ScreenRowButtons>
 					</li>
 				);
 			})}

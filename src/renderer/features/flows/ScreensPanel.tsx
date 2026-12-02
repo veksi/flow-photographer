@@ -3,7 +3,8 @@ import type { CaptureRecord, OutdatedReport, Variants } from '../../../shared/ty
 import { Card } from '../../ui/Card.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { filterScreens, type KindFilter } from './filterScreens.ts';
-import { ScreenRows, type ScreenRow } from './ScreenRows.tsx';
+import type { ScreenRow } from './screenRow.ts';
+import { ScreenRows } from './ScreenRows.tsx';
 import { ScreensFilterBar } from './ScreensFilterBar.tsx';
 import { screensSummary } from './screensSummary.ts';
 

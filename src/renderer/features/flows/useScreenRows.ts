@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ScreenEdit } from '../../../shared/types.ts';
-import type { ScreenRow } from './ScreenRows.tsx';
+import type { ScreenRow } from './screenRow.ts';
 
 /**
  * The flow editor's screens in order, deleted ones included: the rows (with the ids of those the last scan did not find
