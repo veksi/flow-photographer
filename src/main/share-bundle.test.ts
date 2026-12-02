@@ -188,3 +188,23 @@ test('a link is kept as parseDesignLink gives it', () => {
 		url: `https://www.figma.com/design/${figmaKey}/Shop?node-id=12-34`,
 	});
 });
+
+test('a recipe field the format does not name does not travel', () => {
+	const original = structuredClone(sampleBook().screens[screenStoreKey('offers', 'summary')].recipe);
+	const book = structuredClone(sampleBook());
+	const key = screenStoreKey('offers', 'summary');
+	const stored = book.screens[key] as any;
+
+	stored.note = 'private';
+	stored.recipe.note = 'private';
+	stored.recipe.end.note = 'private';
+	stored.recipe.steps[0].note = 'private';
+	stored.byVariant['1440'] = { ...structuredClone(stored.recipe), note: 'private' };
+
+	const bundle = buildBundle({ project: sampleProject(), list: sampleList(), book, design: sampleDesign(), now });
+
+	assert.equal(JSON.stringify(bundle).includes('private'), false);
+	assert.deepEqual(bundle.recipes[key].recipe, original);
+	assert.deepEqual(Object.keys(bundle.recipes[key].byVariant), ['1440']);
+	assert.deepEqual(checkBundle(JSON.parse(JSON.stringify(bundle))), { ok: true, bundle });
+});

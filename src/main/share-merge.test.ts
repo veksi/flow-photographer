@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type { ShareBundle, ShareChoice, SharedFlowList } from '../shared/types.ts';
+import { flowKey, screenKey } from './merge-scan.ts';
 import { buildBundle } from './share-bundle.ts';
 import { choicesForAll, defaultChoices, differenceSummary } from '../shared/share-choices.ts';
 import { checkChoices, mergeShare, shareDifferences } from './share-merge.ts';
@@ -223,7 +224,7 @@ test('taking theirs sets the flow as the editor would, keeps my order, and adds 
 		offers.screens.map((s) => [s.id, s.kind, s.edited]),
 		[
 			['list', 'page', false],
-			['summary', 'state', false],
+			['summary', 'state', true],
 			['empty', 'page', false],
 		]
 	);
@@ -432,4 +433,67 @@ test('the summary counts differences and new items, and the shortcuts set only d
 		'["flow","offers"]': 'mine',
 		'["flow","billing"]': 'skip',
 	});
+});
+
+test('taking their screen with a new kind marks it edited', () => {
+	const share = theirs((b) => {
+		b.flows.flows[0].screens[1].kind = 'state';
+	});
+	const merged = mergeShare(mine(), share, { '["screen","offers","summary"]': 'theirs' }, now);
+	const [, summary] = merged.list.flows[0].screens;
+
+	assert.equal(summary.kind, 'state');
+	assert.equal(summary.edited, true);
+});
+
+test('their remembered keys for items matched by path are rewritten to my ids', () => {
+	const share = theirs((b) => {
+		b.flows.flows[0] = flow('offer-list', 'Create an offer', '/offers', {
+			screens: [screen('overview', 'Offer list'), screen('summary', 'Summary')],
+		});
+		b.recipes = {};
+		b.designLinks = {};
+		b.flows.dismissed = ['offer-list', 'gone'];
+		b.flows.resolved = [
+			flowKey('offer-list', '/offers'),
+			screenKey('offer-list', 'overview', 'Offer list'),
+			screenKey('offer-list', 'summary', 'Summary'),
+			flowKey('elsewhere', '/elsewhere'),
+			screenKey('elsewhere', 'x', 'X'),
+			'not a key',
+		];
+	});
+	const merged = mergeShare(mine(), share, {}, now);
+
+	assert.deepEqual(merged.list.dismissed, ['old', 'offers', 'gone']);
+	assert.deepEqual(merged.list.resolved, [
+		'["flow","/legacy"]',
+		flowKey('offers', '/offers'),
+		screenKey('offers', 'list', 'Offer list'),
+		screenKey('offers', 'summary', 'Summary'),
+		flowKey('elsewhere', '/elsewhere'),
+		screenKey('elsewhere', 'x', 'X'),
+		'not a key',
+	]);
+});
+
+test('two of their flows matching one of mine: the second is offered as new', () => {
+	const share = theirs((b) => {
+		// The first matches mine by id, the second only by start path.
+		b.flows.flows.unshift(flow('offers-copy', 'Offers copy', '/offers'));
+		b.flows.flows[1] = flow('offers', 'Create an offer', '/elsewhere');
+		b.recipes = {};
+		b.designLinks = {};
+	});
+	const differences = shareDifferences(mine(), share);
+	const copy = differences.find((d) => d.id === '["flow","offers-copy"]');
+
+	assert.equal(copy?.kind, 'new');
+
+	const merged = mergeShare(mine(), share, choose('add', '["flow","offers-copy"]'), now);
+
+	assert.deepEqual(
+		merged.list.flows.map((f) => f.id),
+		['offers', 'settings', 'offers-copy']
+	);
 });

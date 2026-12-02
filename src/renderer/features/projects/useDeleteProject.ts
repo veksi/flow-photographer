@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
-import { keys } from '../../lib/queries.ts';
+import { keys, projectQueryKeys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 
 /**
@@ -25,9 +25,7 @@ export function useDeleteProject(
 
 			return;
 		}
-		client.removeQueries({ queryKey: keys.session(project.id) });
-		client.removeQueries({ queryKey: keys.flows(project.id) });
-		client.removeQueries({ queryKey: keys.scan(project.id) });
+		for (const queryKey of projectQueryKeys(project.id)) client.removeQueries({ queryKey });
 		await client.invalidateQueries({ queryKey: keys.projects });
 		onDeleted();
 	};

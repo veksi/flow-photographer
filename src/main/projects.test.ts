@@ -44,7 +44,7 @@ test('save reports every invalid field', async () => {
 	const result = await store.save({
 		name: ' ',
 		testAddress: 'ftp://x',
-		figmaPage: 'https://evil.com/design/x',
+		figmaPage: 'https://example.com/design/x',
 		appRepo: 'relative/path',
 	});
 

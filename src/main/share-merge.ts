@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { describeStep } from '../shared/recipe-text.ts';
 import { detectors } from '../shared/types.ts';
-import { normalizedName, normalizedPath } from './merge-scan.ts';
+import { flowKey, normalizedName, normalizedPath, parseKey, screenKey } from './merge-scan.ts';
 import type {
 	Access,
 	DesignLink,
@@ -184,7 +184,7 @@ function takeScreen(mine: Screen, theirs: Screen): Screen {
 		name: theirs.name,
 		kind: theirs.kind,
 		deleted: theirs.deleted,
-		edited: mine.edited || mine.name !== theirs.name,
+		edited: mine.edited || mine.name !== theirs.name || mine.kind !== theirs.kind,
 	};
 }
 
@@ -338,6 +338,51 @@ export function checkChoices(differences: ShareDifference[], choices: Record<str
 
 const union = (mine: string[], theirs: string[]) => [...new Set([...mine, ...theirs])];
 
+/**
+ * Their `dismissed` and `resolved` entries with my ids for the flows and screens I matched with theirs: a
+ * scan on this Mac knows those items by my ids. Entries that don't parse, or that name something I did not
+ * match, stay as they are.
+ */
+function rememberedWithMyIds(mine: ShareSnapshot, theirs: ShareBundle) {
+	const flowIds = new Map<string, string>();
+	const screenIds = new Map<string, string>();
+	const pairs = matchFlows(mine.list.flows, theirs.flows.flows);
+
+	for (const flow of theirs.flows.flows) {
+		const mineFlow = pairs.get(flow.id);
+
+		if (!mineFlow) continue;
+		flowIds.set(flow.id, mineFlow.id);
+		for (const [screenId, mineScreen] of matchScreens(mineFlow.screens, flow.screens)) {
+			if (mineScreen) screenIds.set(screenStoreKey(flow.id, screenId), mineScreen.id);
+		}
+	}
+
+	const resolved = (key: string): string => {
+		const parsed = parseKey(key);
+
+		if (parsed?.kind === 'flow') {
+			const id = flowIds.get(parsed.id);
+
+			return id === undefined ? key : flowKey(id, parsed.start);
+		}
+		if (parsed?.kind === 'screen') {
+			const flowId = flowIds.get(parsed.flowId);
+
+			if (flowId === undefined) return key;
+
+			return screenKey(flowId, screenIds.get(screenStoreKey(parsed.flowId, parsed.id)) ?? parsed.id, parsed.name);
+		}
+
+		return key;
+	};
+
+	return {
+		dismissed: theirs.flows.dismissed.map((id) => flowIds.get(id) ?? id),
+		resolved: theirs.flows.resolved.map(resolved),
+	};
+}
+
 /** Mine with the chosen side of each difference. It never removes an item of mine. */
 export function mergeShare(
 	mine: ShareSnapshot,
@@ -408,13 +453,15 @@ export function mergeShare(
 			links[myKey] = theirs.designLinks[theirKey];
 	}
 
+	const remembered = rememberedWithMyIds(mine, theirs);
+
 	return {
 		settings,
 		list: {
 			flows,
 			sharedFiles: mine.list.sharedFiles.length ? [...mine.list.sharedFiles] : [...theirs.flows.sharedFiles],
-			dismissed: union(mine.list.dismissed, theirs.flows.dismissed),
-			resolved: union(mine.list.resolved, theirs.flows.resolved),
+			dismissed: union(mine.list.dismissed, remembered.dismissed),
+			resolved: union(mine.list.resolved, remembered.resolved),
 		},
 		recipes,
 		links,

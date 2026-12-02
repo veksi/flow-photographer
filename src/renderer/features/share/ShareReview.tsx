@@ -1,7 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { choicesForAll, defaultChoices, differenceSummary } from '../../../shared/share-choices.ts';
 import type { ApplyShareResult, ShareChoice, ShareDifference, ShareGroup } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { keys, projectQueryKeys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Notice } from '../../ui/Notice.tsx';
@@ -116,10 +118,18 @@ export function ShareReview({
 	onCancel: () => void;
 }) {
 	const bridge = useBridge();
+	const client = useQueryClient();
 	const [choices, setChoices] = useState(() => defaultChoices(differences));
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const choose = (id: string, choice: ShareChoice) => setChoices((current) => ({ ...current, [id]: choice }));
+
+	/** A failed Apply may have saved some of the stores, so what the window holds for the project is read again. */
+	function readAgain() {
+		for (const queryKey of [keys.projects, ...projectQueryKeys(projectId)]) {
+			void client.invalidateQueries({ queryKey });
+		}
+	}
 
 	async function apply() {
 		setError(null);
@@ -128,8 +138,12 @@ export function ShareReview({
 			const result = await bridge.applyShareChoices(projectId, text, choices);
 
 			if (result.ok) onDone(result);
-			else setError(result.error);
+			else {
+				readAgain();
+				setError(result.error);
+			}
 		} catch (failure) {
+			readAgain();
 			setError(errorText(failure));
 		} finally {
 			setSaving(false);

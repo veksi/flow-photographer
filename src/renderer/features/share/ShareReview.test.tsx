@@ -1,6 +1,8 @@
+import { QueryObserver } from '@tanstack/react-query';
 import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ShareDifference } from '../../../shared/types.ts';
+import { keys } from '../../lib/queries.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ShareReview } from './ShareReview.tsx';
@@ -130,6 +132,24 @@ describe('ShareReview', () => {
 		expect(await screen.findByRole('status')).toHaveTextContent('Wait for the scan to finish.');
 		expect(radio('Test address', 'Theirs')).toHaveAttribute('aria-checked', 'true');
 		expect(onDone).not.toHaveBeenCalled();
+	});
+
+	it('a failed Update mine reads the project again', async () => {
+		const bridge = fakeBridge({
+			applyShareChoices: vi.fn(async () => ({ ok: false as const, error: 'Saved the flows, but not the recipes.' })),
+		});
+		const { user, client } = setup(bridge);
+
+		// The project's page is behind the dialog and still shows its flows.
+		const page = new QueryObserver(client, { queryKey: keys.flows('alpha'), queryFn: () => bridge.getFlows('alpha') });
+		const stop = page.subscribe(() => {});
+
+		await vi.waitFor(() => expect(bridge.getFlows).toHaveBeenCalledTimes(1));
+		await user.click(screen.getByRole('button', { name: 'Apply' }));
+		await screen.findByRole('status');
+
+		await vi.waitFor(() => expect(bridge.getFlows).toHaveBeenCalledTimes(2));
+		stop();
 	});
 
 	it('writes nothing on Cancel', async () => {

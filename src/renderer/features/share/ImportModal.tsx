@@ -9,7 +9,7 @@ import type {
 	ShareTextResult,
 } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
-import { keys } from '../../lib/queries.ts';
+import { keys, projectQueryKeys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Notice } from '../../ui/Notice.tsx';
@@ -105,13 +105,7 @@ export function ImportModal({
 	}
 
 	function updated({ project, loggedOut }: Extract<ApplyShareResult, { ok: true }>) {
-		for (const key of [
-			keys.projects,
-			keys.flows(project.id),
-			keys.recipes(project.id),
-			keys.designLinks(project.id),
-			keys.session(project.id),
-		]) {
+		for (const key of [keys.projects, ...projectQueryKeys(project.id)]) {
 			void client.invalidateQueries({ queryKey: key });
 		}
 		onImported(

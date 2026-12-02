@@ -536,9 +536,8 @@ test('a busy project writes nothing', async (t) => {
 	assert.deepEqual(await contents(stores.dataDir), before);
 });
 
-test('a full list is refused before anything is written', async (t) => {
-	const stores = await setup(t);
-	const { id } = await seed(stores);
+/** My project with 500 flows (the offers one first), and a share that holds the offers flow and one more. */
+async function fullListWithOneMore(stores: Setup, id: string) {
 	const many = Array.from({ length: 497 }, (_, i) => flow(`f${i}`, `Flow ${i}`, `/f${i}`));
 
 	await stores.flows.importList(id, {
@@ -547,16 +546,57 @@ test('a full list is refused before anything is written', async (t) => {
 		dismissed: [],
 		resolved: [],
 	});
+	assert.equal((await stores.flows.get(id)).flows.length, 500);
 
-	const text = await theirShare(stores, id, (b) =>
-		b.flows.flows.push(flow('extra-1', 'Extra 1', '/extra-1'), flow('extra-2', 'Extra 2', '/extra-2'))
-	);
+	return theirShare(stores, id, (b) => {
+		b.flows.flows = [b.flows.flows[0], flow('extra', 'Extra', '/extra')];
+	});
+}
+
+test('Add on a full list blames my list, not the share', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await fullListWithOneMore(stores, id);
 	const before = await contents(stores.dataDir);
 
-	assert.equal((await stores.flows.get(id)).flows.length, 500);
-	assert.deepEqual(await stores.share.apply(id, text, { '["flow","extra-1"]': 'add', '["flow","extra-2"]': 'add' }), {
+	assert.deepEqual(await stores.share.apply(id, text, { '["flow","extra"]': 'add' }), {
 		ok: false,
-		error: 'This share has a broken flow list.',
+		error: 'Your flow list is full (500 flows). Leave out the new flows, or delete some of yours first.',
+	});
+	assert.deepEqual(await contents(stores.dataDir), before);
+});
+
+test('a full list with no Add choice still applies', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await fullListWithOneMore(stores, id);
+
+	assert.ok((await stores.share.apply(id, text, { '["flow","extra"]': 'skip' })).ok);
+	assert.equal((await stores.flows.get(id)).flows.length, 500);
+});
+
+test('Add on a full flow blames my flow, not the share', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const full = Array.from({ length: 100 }, (_, i) => screen(`s${i}`, `Screen ${i}`));
+
+	await stores.flows.importList(id, {
+		flows: [flow('billing', 'Billing', '/billing', { screens: full })],
+		sharedFiles: [],
+		dismissed: [],
+		resolved: [],
+	});
+
+	const text = await theirShare(stores, id, (b) => {
+		b.flows.flows = [flow('billing', 'Billing', '/billing', { screens: [screen('extra', 'Extra')] })];
+		b.recipes = {};
+		b.designLinks = {};
+	});
+	const before = await contents(stores.dataDir);
+
+	assert.deepEqual(await stores.share.apply(id, text, { '["screen","billing","extra"]': 'add' }), {
+		ok: false,
+		error: 'Your flow "Billing" is full (100 screens). Leave out its new screens.',
 	});
 	assert.deepEqual(await contents(stores.dataDir), before);
 });
@@ -579,5 +619,41 @@ test('a failed project write says what was saved', async (t) => {
 	assert.deepEqual(await failing.apply(id, text, { '["setting","name"]': 'theirs' }), {
 		ok: false,
 		error: 'Saved the flows, recipes and design links, but not the project settings: Disk full.',
+	});
+});
+
+/** A manager whose recipe or design link store fails when written to. */
+function failingAt(stores: Setup, step: 'recipes' | 'links') {
+	const fail = async () => {
+		throw new Error('Disk full.');
+	};
+
+	return createShareManager({
+		...stores,
+		recipes: step === 'recipes' ? { ...stores.recipes, replace: fail } : stores.recipes,
+		design: step === 'links' ? { ...stores.design, replaceLinks: fail } : stores.design,
+		busy: () => null,
+	});
+}
+
+test('Apply failing at the recipes step says which parts were saved', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.project.name = 'Shop staging'));
+
+	assert.deepEqual(await failingAt(stores, 'recipes').apply(id, text, { '["setting","name"]': 'theirs' }), {
+		ok: false,
+		error: 'Saved the flows, but not the recipes, design links and project settings: Disk full.',
+	});
+});
+
+test('Apply failing at the design links step says which parts were saved', async (t) => {
+	const stores = await setup(t);
+	const { id } = await seed(stores);
+	const text = await theirShare(stores, id, (b) => (b.project.name = 'Shop staging'));
+
+	assert.deepEqual(await failingAt(stores, 'links').apply(id, text, { '["setting","name"]': 'theirs' }), {
+		ok: false,
+		error: 'Saved the flows and recipes, but not the design links and project settings: Disk full.',
 	});
 });

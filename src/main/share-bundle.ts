@@ -1,5 +1,7 @@
 import type {
 	DesignFile,
+	EndCheck,
+	Target,
 	SharedFlowList,
 	SharedProject,
 	DesignLink,
@@ -8,6 +10,7 @@ import type {
 	Project,
 	Recipe,
 	RecipeBook,
+	RecipeStep,
 	Screen,
 	ScreenRecipes,
 	ShareBundle,
@@ -56,6 +59,53 @@ function sharedFlow(flow: Flow): Flow {
 	};
 }
 
+function sharedTarget(target: Target): Target {
+	const nth = target.nth === undefined ? {} : { nth: target.nth };
+
+	if ('testId' in target) return { testId: target.testId, ...nth };
+	if ('role' in target) return { role: target.role, name: target.name, ...nth };
+
+	return { text: target.text, ...nth };
+}
+
+function sharedStep(step: RecipeStep): RecipeStep {
+	return {
+		do: step.do,
+		...(step.target === undefined ? {} : { target: sharedTarget(step.target) }),
+		...(step.value === undefined ? {} : { value: step.value }),
+		...(step.ms === undefined ? {} : { ms: step.ms }),
+	};
+}
+
+function sharedEnd(end: EndCheck): EndCheck {
+	return {
+		path: end.path,
+		status: end.status,
+		heading: end.heading,
+		...(end.loginPage === undefined ? {} : { loginPage: end.loginPage }),
+	};
+}
+
+/** A recipe as it travels (`savedAt` and `broken` included: the test data in it is the point). */
+export function sharedRecipe(recipe: Recipe): Recipe {
+	return {
+		steps: recipe.steps.map(sharedStep),
+		end: sharedEnd(recipe.end),
+		language: recipe.language,
+		savedAt: recipe.savedAt,
+		broken: recipe.broken,
+	};
+}
+
+export function sharedScreenRecipes(value: ScreenRecipes): ScreenRecipes {
+	return {
+		recipe: value.recipe === null ? null : sharedRecipe(value.recipe),
+		byVariant: Object.fromEntries(
+			Object.entries(value.byVariant).map(([variant, recipe]) => [variant, sharedRecipe(recipe)])
+		),
+	};
+}
+
 function sharedLink(link: DesignLink): DesignLink {
 	return { fileKey: link.fileKey, nodeId: link.nodeId, url: link.url };
 }
@@ -89,8 +139,7 @@ export function buildBundle(input: {
 			dismissed: [...list.dismissed],
 			resolved: [...list.resolved],
 		},
-		// Recipes travel as stored (`savedAt` and `broken` included): the test data in them is the point.
-		recipes: structuredClone(book.screens) as Record<string, ScreenRecipes>,
+		recipes: Object.fromEntries(Object.entries(book.screens).map(([key, value]) => [key, sharedScreenRecipes(value)])),
 		designLinks: Object.fromEntries(Object.entries(design.links).map(([key, link]) => [key, sharedLink(link)])),
 	};
 }
@@ -203,11 +252,10 @@ function readRecipes(value: unknown): ScreenRecipes | null {
 		if (!isRecipe(recipe)) return null;
 	}
 
-	// `isRecipe` allows only the known keys, so a clone of a recipe that passes holds nothing else.
-	return {
-		recipe: value.recipe === null ? null : structuredClone(value.recipe as Recipe),
-		byVariant: Object.fromEntries(byVariant.map(([variant, recipe]) => [variant, structuredClone(recipe as Recipe)])),
-	};
+	return sharedScreenRecipes({
+		recipe: value.recipe as Recipe | null,
+		byVariant: Object.fromEntries(byVariant) as Record<string, Recipe>,
+	});
 }
 
 function readLink(value: unknown): DesignLink | null {

@@ -1,4 +1,4 @@
-import { QueryClient, skipToken, useQuery } from '@tanstack/react-query';
+import { QueryClient, skipToken, useQuery, type QueryKey } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from './loginStatus.ts';
 import type { CaptureEvent, ImageKind, ScanEvent } from '../../shared/types.ts';
@@ -32,6 +32,25 @@ export const keys = {
 		screenId,
 	],
 };
+
+/**
+ * Every query a project owns, as keys: the ones above that take its id, and the prefixes of its design reviews. One
+ * list, so a change to a project (an update from a share, a delete) reaches all of them.
+ */
+export function projectQueryKeys(projectId: string): QueryKey[] {
+	return [
+		keys.session(projectId),
+		keys.flows(projectId),
+		keys.scan(projectId),
+		keys.capture(projectId),
+		keys.captures(projectId),
+		keys.outdated(projectId),
+		keys.recipes(projectId),
+		keys.designLinks(projectId),
+		['designReview', projectId],
+		['designReviewRun', projectId],
+	];
+}
 
 /**
  * Everything comes from the main process and changes only when told to, so nothing refetches on its own, and nothing

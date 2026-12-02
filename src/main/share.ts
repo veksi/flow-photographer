@@ -20,6 +20,7 @@ import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
 import { buildBundle, checkBundle } from './share-bundle.ts';
 import { checkFlowList } from './flow-check.ts';
+import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 import { checkChoices, mergeShare, shareDifferences } from './share-merge.ts';
 import type { ShareSnapshot } from './share-merge.ts';
 import { decodeShare, encodeShareCode, looksLikeShare, maxSlackCode, shareFileText } from './share-format.ts';
@@ -185,6 +186,26 @@ export function createShareManager(options: {
 			if (stale) return { ok: false, error: stale };
 
 			const merged = mergeShare(mine, bundle, choices, now());
+			// The share was checked when it was read, so a list that is too big now is too big because of what
+			// I added to mine: say so, rather than blame the share.
+			const { flows: mergedFlows } = merged.list;
+
+			if (mergedFlows.length > maxStoredFlows) {
+				return {
+					ok: false,
+					error: `Your flow list is full (${maxStoredFlows} flows). Leave out the new flows, or delete some of yours first.`,
+				};
+			}
+
+			const crowded = mergedFlows.find((flow) => flow.screens.length > maxStoredScreens);
+
+			if (crowded) {
+				return {
+					ok: false,
+					error: `Your flow "${crowded.name}" is full (${maxStoredScreens} screens). Leave out its new screens.`,
+				};
+			}
+
 			const list = checkFlowList(merged.list);
 
 			if (!list.ok) return list;
