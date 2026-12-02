@@ -6,7 +6,7 @@ import type { LinkDesignResult } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
 import { createCaptureManager } from './capture.ts';
 import { createCaptureStore } from './captures.ts';
-import { buildingPage, ensureBuilt } from './build-check.ts';
+import { buildingPage, ensureBuilt, forgetBuild } from './build-check.ts';
 import { parseDesignLink } from './design-link.ts';
 import { createDesignReviewManager, isLiveScreen } from './design-review.ts';
 import { createDesignStore } from './design-store.ts';
@@ -41,6 +41,7 @@ import { checkSetup, figmaItem } from './setup-check.ts';
 import { clipboardShare, copyResult, createShareManager } from './share.ts';
 import { maxShareBytes, shareMessages } from './share-format.ts';
 import { loadShellPath } from './shell-path.ts';
+import { claimSingleInstance } from './single-instance.ts';
 import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, createUpdater } from './updater.ts';
 
@@ -92,7 +93,22 @@ function createWindow(dev: string | null) {
 	});
 	// Dev: the Vite dev server (`pnpm dev`). Otherwise the built window, which the build check made sure is current.
 	if (dev) void window.loadURL(dev);
-	else void window.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'), { hash: snapshotHash(process.env) });
+	else {
+		window
+			.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'), { hash: snapshotHash(process.env) })
+			.catch(() => void showBrokenBuild(window));
+	}
+}
+
+/** The window's file would not load: forget the build, so the next start rebuilds, and say so in the build window. */
+async function showBrokenBuild(window: BrowserWindow) {
+	await forgetBuild(path.join(appRoot, 'dist')).catch(() => {});
+	windowsAllowed = false;
+	buildFailed = true;
+	showInBuildWindow(
+		buildingPage("The app's files are incomplete. Quit the app and open it again to rebuild them.", true)
+	);
+	if (!window.isDestroyed()) window.close();
 }
 
 /**
@@ -414,7 +430,10 @@ function showInBuildWindow(html: string) {
 		const window = createBuildWindow();
 
 		window.once('closed', () => {
-			if (buildWindow === window) buildWindow = null;
+			// A window that was replaced, or closed on purpose when the app window opened, doesn't end the app.
+			if (buildWindow !== window) return;
+
+			buildWindow = null;
 			if (buildFailed) app.quit();
 		});
 		buildWindow = window;
@@ -451,7 +470,10 @@ async function launch() {
 	windowsAllowed = true;
 	registerProjectHandlers();
 	createWindow(dev);
-	if (buildWindow && !buildWindow.isDestroyed()) buildWindow.close();
+	const finished = buildWindow;
+
+	buildWindow = null;
+	if (finished && !finished.isDestroyed()) finished.close();
 }
 
 async function start() {
@@ -465,6 +487,15 @@ async function start() {
 	}
 }
 
+/** Brings the running copy's window to the front when a second copy is opened. */
+function focusWindow() {
+	const window = BrowserWindow.getAllWindows()[0];
+
+	if (!window) return;
+	if (window.isMinimized()) window.restore();
+	window.focus();
+}
+
 // Not awaited: Electron fires `ready` only after this module has finished loading, so a
 // top-level `await app.whenReady()` would wait forever.
-void start();
+if (claimSingleInstance(app, focusWindow)) void start();

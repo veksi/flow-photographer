@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { RunResult } from './run.ts';
 
@@ -27,9 +27,14 @@ export function needsBuild(stamp: BuildStamp | null, head: string | null): boole
 	return stamp.commit !== head;
 }
 
-/** `dist/build.json`, or null when it is missing or unparsable. */
+/** `dist/build.json`, or null when it is missing, unparsable, or the window or the preload it stands for is gone. */
 export async function readStamp(distDir: string): Promise<BuildStamp | null> {
 	try {
+		await Promise.all([
+			access(path.join(distDir, 'renderer', 'index.html')),
+			access(path.join(distDir, 'preload.cjs')),
+		]);
+
 		const stamp: unknown = JSON.parse(await readFile(path.join(distDir, 'build.json'), 'utf8'));
 
 		if (typeof stamp !== 'object' || stamp === null || !('commit' in stamp)) return null;
@@ -39,6 +44,11 @@ export async function readStamp(distDir: string): Promise<BuildStamp | null> {
 	} catch {
 		return null;
 	}
+}
+
+/** Removes `dist/build.json`, so the next start builds again. Nothing else in `dist/` is touched. */
+export async function forgetBuild(distDir: string): Promise<void> {
+	await rm(path.join(distDir, 'build.json'), { force: true });
 }
 
 function escapeHtml(text: string): string {

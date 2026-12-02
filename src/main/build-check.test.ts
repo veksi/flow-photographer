@@ -3,16 +3,21 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildErrorLine, buildingPage, ensureBuilt, needsBuild, readStamp } from './build-check.ts';
+import { buildErrorLine, buildingPage, ensureBuilt, forgetBuild, needsBuild, readStamp } from './build-check.ts';
 import type { RunResult } from './run.ts';
 
-async function withTempRoot(stamp: string | null, check: (root: string) => Promise<void>) {
+/** A temp app root; a stamp also gets the window and the preload a real build leaves, unless `files` is false. */
+async function withTempRoot(stamp: string | null, check: (root: string) => Promise<void>, files = true) {
 	const root = await mkdtemp(path.join(tmpdir(), 'flow-build-check-'));
 
 	try {
 		if (stamp !== null) {
-			await mkdir(path.join(root, 'dist'));
+			await mkdir(path.join(root, 'dist', 'renderer'), { recursive: true });
 			await writeFile(path.join(root, 'dist', 'build.json'), stamp);
+			if (files) {
+				await writeFile(path.join(root, 'dist', 'renderer', 'index.html'), '<!doctype html>');
+				await writeFile(path.join(root, 'dist', 'preload.cjs'), '');
+			}
 		}
 		await check(root);
 	} finally {
@@ -41,6 +46,30 @@ test('readStamp is null when the stamp is missing or unparsable', async () => {
 	});
 	await withTempRoot('{"commit":null}', async (root) => {
 		assert.deepEqual(await readStamp(path.join(root, 'dist')), { commit: null });
+	});
+});
+
+test('readStamp is null when the window or the preload is missing, even with a good stamp', async () => {
+	await withTempRoot(
+		'{"commit":"abc"}',
+		async (root) => {
+			assert.equal(await readStamp(path.join(root, 'dist')), null);
+
+			await writeFile(path.join(root, 'dist', 'renderer', 'index.html'), '<!doctype html>');
+			assert.equal(await readStamp(path.join(root, 'dist')), null);
+
+			await writeFile(path.join(root, 'dist', 'preload.cjs'), '');
+			assert.deepEqual(await readStamp(path.join(root, 'dist')), { commit: 'abc' });
+		},
+		false
+	);
+});
+
+test('forgetBuild removes the stamp, and is fine when there is none', async () => {
+	await withTempRoot('{"commit":"abc"}', async (root) => {
+		await forgetBuild(path.join(root, 'dist'));
+		assert.equal(await readStamp(path.join(root, 'dist')), null);
+		await forgetBuild(path.join(root, 'dist'));
 	});
 });
 
