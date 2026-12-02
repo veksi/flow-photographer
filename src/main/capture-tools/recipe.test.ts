@@ -145,10 +145,11 @@ test('isRecipe caps the size of values and of the recipe', () => {
 
 	assert.equal(isRecipe(withSteps([fill('a'.repeat(2000))])), true);
 	assert.equal(isRecipe(withSteps([fill('a'.repeat(2001))])), false);
-	// Ruling F8: the cap fits a long flow (15 screens at 40 actions each), so 201 steps are fine.
+	// The cap fits a flow of 100 screens at 40 actions each, so 201 steps, and the old 1000 + 1, are fine.
 	const tabs = (length: number) => withSteps(Array.from({ length }, () => ({ do: 'press', value: 'Tab' })));
 
 	assert.equal(isRecipe(tabs(201)), true);
+	assert.equal(isRecipe(tabs(1001)), true);
 	assert.equal(isRecipe(tabs(maxSteps)), true);
 	assert.equal(isRecipe(tabs(maxSteps + 1)), false);
 	assert.equal(isRecipe({ ...offerRecipe, end: { ...offerRecipe.end, heading: 'h'.repeat(2001) } }), false);

@@ -25,6 +25,7 @@ import { isSameHost } from './address.ts';
 import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
 import { openFlowContext } from './capture-tools/context.ts';
 import { maskedScreenshot } from './capture-tools/mask.ts';
+import { stepsPerScreen } from './capture-tools/recipe.ts';
 import { replayRecipe, savedLoginGone } from './capture-tools/replay.ts';
 import { capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
 import type { LogLine } from './capture-tools/run-dir.ts';
@@ -97,7 +98,7 @@ export const expiredReason = guardSentences.expired;
 const reachedWithoutShot = 'Claude said it reached the screen but took no screenshot.';
 const unanswered = "Claude didn't say how this screen went.";
 const saveFailed = "Couldn't save the screenshot.";
-const stepBudget = 40;
+const stepBudget = stepsPerScreen;
 const progressEveryMs = 2000;
 
 type Wanted = FlowJob['screens'][number];

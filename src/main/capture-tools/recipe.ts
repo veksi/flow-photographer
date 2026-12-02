@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { EndCheck, Recipe, RecipeStep, Target } from '../../shared/types.ts';
 import { stepKinds } from '../../shared/types.ts';
+import { maxStoredScreens } from '../merge-scan.ts';
 
 /**
  * Recipes: the steps that reach a screen, and the check that a replay ended on the right one.
@@ -8,8 +9,10 @@ import { stepKinds } from '../../shared/types.ts';
  * know, and replay still asks every action's question again (`replay.ts`).
  */
 
-/** Most steps in a recipe: a flow of 15 screens at 40 actions each, with room to spare. */
-export const maxSteps = 1000;
+/** Most actions a run may spend to reach one screen. */
+export const stepsPerScreen = 40;
+/** Most steps in a recipe. Steps add up over a whole session: a full flow of screens, at most this many actions each. */
+export const maxSteps = maxStoredScreens * stepsPerScreen;
 const maxText = 2000;
 export const maxWaitMs = 5000;
 export const pressKeys = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] as const;
