@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import type {
 	ApplyShareResult,
 	ImportMode,
@@ -12,6 +12,7 @@ import { useBridge } from '../../lib/bridge.tsx';
 import { keys, projectQueryKeys } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
+import { Modal } from '../../ui/Modal.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { TextArea } from '../../ui/TextArea.tsx';
 import { SharePreview } from './SharePreview.tsx';
@@ -34,20 +35,11 @@ export function ImportModal({
 }) {
 	const bridge = useBridge();
 	const client = useQueryClient();
-	const dialog = useRef<HTMLDialogElement>(null);
 	const [typed, setTyped] = useState('');
 	const [shared, setShared] = useState<{ text: string; preview: Preview } | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [differences, setDifferences] = useState<ShareDifference[] | null>(null);
-
-	useEffect(() => {
-		const element = dialog.current;
-
-		if (element && !element.open) element.showModal();
-
-		return () => element?.close();
-	}, []);
 
 	/** Runs one step of the import, showing what went wrong in the modal. */
 	async function step(action: () => Promise<void>) {
@@ -116,23 +108,8 @@ export function ImportModal({
 		);
 	}
 
-	// A click on the backdrop has the dialog itself as its target; the padding is inside, so a click there does not.
-	function onBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) onClose();
-	}
-
 	return (
-		<dialog
-			ref={dialog}
-			aria-labelledby="import-title"
-			onCancel={(event) => {
-				// The component closes the dialog by going away.
-				event.preventDefault();
-				onClose();
-			}}
-			onClick={onBackdropClick}
-			className="m-auto max-h-[calc(100vh-48px)] w-[min(640px,calc(100vw-48px))] overflow-y-auto rounded-[18px] border border-line bg-panel p-0 text-text"
-		>
+		<Modal open onClose={onClose} labelledBy="import-title">
 			<div className="grid gap-5 p-7">
 				<div className="grid gap-1.5">
 					<h2 id="import-title" className="m-0 text-xl font-medium">
@@ -220,6 +197,6 @@ export function ImportModal({
 					</>
 				)}
 			</div>
-		</dialog>
+		</Modal>
 	);
 }
