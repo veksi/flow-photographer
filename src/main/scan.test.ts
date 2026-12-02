@@ -283,19 +283,34 @@ test('scanArgs adds a hint for each stack and nothing for the others', () => {
 	assert.doesNotMatch(prompt([]), /^This project uses/m);
 });
 
-test('accessFromProbe tells a login flow from one behind the login', () => {
-	const probe = (url: string, loginPage: boolean) => ({
-		ok: true as const,
-		loginPage,
-		url,
-		origin: new URL(url).origin,
-		state: { cookies: [], origins: [] },
-	});
+const probe = (url: string, loginPage: boolean) => ({
+	ok: true as const,
+	loginPage,
+	url,
+	origin: new URL(url).origin,
+	state: { cookies: [], origins: [] },
+});
 
+test('accessFromProbe tells a login flow from one behind the login', () => {
 	assert.equal(accessFromProbe('https://e.com/offers', probe('https://e.com/login?next=/offers', true)), 'logged-in');
 	assert.equal(accessFromProbe('https://e.com/login', probe('https://e.com/login', true)), 'logged-out');
 	assert.equal(accessFromProbe('https://e.com/about', probe('https://e.com/about', false)), 'logged-out');
 	assert.equal(accessFromProbe('https://e.com/x', { ok: false, message: 'down' }), 'unknown');
+});
+
+test('a login page reached from http://example.com/login at https://www.example.com/login/ is the login itself', () => {
+	assert.equal(
+		accessFromProbe('http://example.com/login', probe('https://www.example.com/login/', true)),
+		'logged-out'
+	);
+});
+
+test('a redirect from /offers to /login on www is behind the login', () => {
+	assert.equal(accessFromProbe('http://example.com/offers', probe('https://www.example.com/login', true)), 'logged-in');
+});
+
+test('a login page on another host is behind the login', () => {
+	assert.equal(accessFromProbe('https://example.com/offers', probe('https://other.example/offers', true)), 'logged-in');
 });
 
 async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]> = {}) {

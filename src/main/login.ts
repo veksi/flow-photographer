@@ -258,6 +258,13 @@ export function createLoginManager({
 			launch
 		);
 
+		// The address or the login may have changed while the page loaded: this answer is then for an old one.
+		const now = await store.get(projectId);
+
+		if (now?.testAddress !== project.testAddress || now.session?.savedAt !== project.session.savedAt) {
+			return runCheck(projectId);
+		}
+
 		if (!result.ok) return { state: 'unreachable', message: result.message };
 		if (result.loginPage) return { state: 'expired', savedAt: project.session.savedAt };
 

@@ -1,5 +1,6 @@
 import { accessValues, screenKinds } from '../shared/types.ts';
 import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/types.ts';
+import { isSameHost } from './address.ts';
 import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
@@ -7,7 +8,7 @@ import { isStartPath, maxFiles, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
 import type { ScanSummary } from './merge-scan.ts';
-import { maxStoredFlows, maxStoredScreens, parseKey } from './merge-scan.ts';
+import { maxStoredFlows, maxStoredScreens, normalizedPath, parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { detectStacks } from './stack.ts';
@@ -149,7 +150,9 @@ export function accessFromProbe(requestedUrl: string, result: ProbeResult): Acce
 
 	const requested = new URL(requestedUrl);
 	const landed = new URL(result.url);
-	const redirected = requested.origin !== landed.origin || requested.pathname !== landed.pathname;
+	// As everywhere else, the host decides, not the scheme or a leading `www.`; a trailing slash is no change.
+	const redirected =
+		!isSameHost(requestedUrl, result.url) || normalizedPath(requested.pathname) !== normalizedPath(landed.pathname);
 
 	return redirected ? 'logged-in' : 'logged-out';
 }

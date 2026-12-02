@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -362,4 +363,51 @@ test('a login finished after the project moved to another address is not saved',
 	assert.match(String((await waitFor(events, 'error')).message), /address changed/);
 	assert.equal((await store.get(project.id))?.session, null);
 	assert.equal(manager.activeProjectId(), null);
+});
+
+test('a check whose project moved to a new address during the probe answers for the new one', { skip }, async (t) => {
+	let arrived: () => void = () => undefined;
+	let release: () => void = () => undefined;
+	const requested = new Promise<void>((resolve) => {
+		arrived = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	// `/old` is a login page that answers once the test lets it; `/new` is a plain page.
+	const server = createServer((request, response) => {
+		response.setHeader('Content-Type', 'text/html');
+
+		if (request.url === '/old') {
+			arrived();
+			void gate.then(() => response.end('<!doctype html><title>Old</title><input type="password">'));
+		} else if (request.url === '/new') {
+			response.end('<!doctype html><title>New</title><h1>New</h1>');
+		} else {
+			response.statusCode = 404;
+			response.end('missing');
+		}
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => {
+		release();
+		server.closeAllConnections();
+		server.close();
+	});
+
+	const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+	const { store, project, manager } = await setup(t);
+
+	assert.ok((await store.save({ id: project.id, name: project.name, testAddress: `${base}/old` })).ok);
+	await store.writeSession(project.id, { cookies: [], origins: [] }, base);
+
+	const checking = manager.check(project.id);
+
+	await requested;
+	// The same host keeps the login; only the address changes while the old page is still loading.
+	assert.ok((await store.save({ id: project.id, name: project.name, testAddress: `${base}/new` })).ok);
+	release();
+
+	assert.equal((await checking).state, 'logged-in');
 });
