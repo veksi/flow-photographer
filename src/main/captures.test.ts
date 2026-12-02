@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -667,4 +667,25 @@ test('remove deletes the diff images too', async () => {
 	assert.ok(changed.diff && (await exists(changed.diff)));
 	await store.remove(projectId);
 	assert.equal(await exists(diffFolder(dataDir)), false);
+});
+
+test('a failed write of the new file leaves the previous slot and the record as they were', async (t) => {
+	const { store, meta, dataDir } = await setup();
+	const third = testPng(8, 8);
+
+	await store.saveImage(projectId, ref, 'default', png, meta('default'));
+	await store.saveImage(projectId, ref, 'default', otherPng, meta('default', '2026-12-01T10:00:00.000Z'));
+
+	const file = meta('default').file;
+	const recordBefore = await readFile(recordFile(dataDir), 'utf8');
+
+	// A read-only folder refuses the new file. It is made writable again so the test can clean up.
+	await chmod(path.dirname(file), 0o555);
+	t.after(() => chmod(path.dirname(file), 0o755));
+
+	await assert.rejects(store.saveImage(projectId, ref, 'default', third, meta('default', '2026-12-02T10:00:00.000Z')));
+
+	assert.equal(await readFile(recordFile(dataDir), 'utf8'), recordBefore);
+	assert.deepEqual(await readFile(file), otherPng);
+	assert.deepEqual(await store.image(projectId, ref, 'default', 'previous', meta('default').folder), png);
 });

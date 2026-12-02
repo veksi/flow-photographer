@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Browser } from 'playwright-core';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
+import { detectors } from '../shared/types.ts';
 import type {
 	BlockedWrite,
 	Flow,
@@ -19,6 +20,7 @@ import type {
 	TriedStep,
 	Variant,
 } from '../shared/types.ts';
+import { variantList } from '../shared/variants.ts';
 import { isSameHost } from './address.ts';
 import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
 import { openFlowContext } from './capture-tools/context.ts';
@@ -94,6 +96,7 @@ export interface FlowOutcome {
 export const expiredReason = guardSentences.expired;
 const reachedWithoutShot = 'Claude said it reached the screen but took no screenshot.';
 const unanswered = "Claude didn't say how this screen went.";
+const saveFailed = "Couldn't save the screenshot.";
 const stepBudget = 40;
 const progressEveryMs = 2000;
 
@@ -161,6 +164,17 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			counts[selector] = (counts[selector] ?? 0) + count;
 		hits.set(screen.id, counts);
 		for (const selector of masked.invalid) if (!outcome.invalid.includes(selector)) outcome.invalid.push(selector);
+	}
+
+	/** Saves one image; a failed save is that image's alone, so the rest of the run goes on. */
+	async function trySave(...args: Parameters<typeof saveImage>): Promise<boolean> {
+		try {
+			await saveImage(...args);
+
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	async function record(
@@ -277,21 +291,21 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	 * with the recipe that failed for each (null when there was none). Stops early on an expiry or
 	 * when the flow is stopped.
 	 */
-	async function replayAll(variant: Variant, screens: Wanted[], recipeOf: (screen: Screen) => Recipe | null) {
+	async function replayAll(variant: Variant, screens: Wanted[]) {
 		const left: { wanted: Wanted; failed: Recipe | null; blocked: boolean }[] = [];
 		const taken: Wanted[] = [];
 		/** Leaves this screen and the rest untried; a recipe already broken stays so. */
 		const stopAt = (index: number) =>
 			left.push(
 				...screens.slice(index).map((rest) => {
-					const recipe = recipeOf(rest.screen);
+					const recipe = recipeFor(rest.screen, variant);
 
 					return { wanted: rest, failed: recipe?.broken ? recipe : null, blocked: false };
 				})
 			);
 
 		for (const [index, wanted] of screens.entries()) {
-			const recipe = recipeOf(wanted.screen);
+			const recipe = recipeFor(wanted.screen, variant);
 
 			if (!recipe || recipe.broken !== null) {
 				left.push({ wanted, failed: recipe, blocked: false });
@@ -308,9 +322,12 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			const result = await replay(variant, recipe);
 
 			if (result.ok) {
-				await saveImage(wanted, variant, result.png, result.report, at);
-				taken.push(wanted);
-				if (variant === defaultVariant) await record(wanted.screen, 'taken', null, [], result.blocked.length > 0);
+				if (await trySave(wanted, variant, result.png, result.report, at)) {
+					taken.push(wanted);
+					if (variant === defaultVariant) await record(wanted.screen, 'taken', null, [], result.blocked.length > 0);
+				} else if (variant === defaultVariant) {
+					await record(wanted.screen, 'couldnt', saveFailed, [], result.blocked.length > 0);
+				}
 				continue;
 			}
 
@@ -344,15 +361,26 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 	let book: RecipeBook = await deps.recipes.get(project.id);
 	const recipesOf = (screen: Screen) => book.screens[screenStoreKey(flow.id, screen.id)];
+	// Only the project's first variant, not the run's first, reads and writes the shared recipe.
+	const sharedName = variantList(project.variants)[0]?.name;
+	const isShared = (variant: Variant) => variant.name === sharedName;
+	const ownRecipe = (screen: Screen, variant: Variant): Recipe | undefined => {
+		const own = recipesOf(screen)?.byVariant;
+
+		return own && Object.hasOwn(own, variant.name) ? own[variant.name] : undefined;
+	};
+	/** The recipe a variant replays: the shared one for the first variant, else its own or the shared one. */
+	const recipeFor = (screen: Screen, variant: Variant): Recipe | null =>
+		(isShared(variant) ? null : ownRecipe(screen, variant)) ?? recipesOf(screen)?.recipe ?? null;
 	/**
-	 * What the recipe a variant replays is kept under: null for the shared one in the default variant,
-	 * the variant's name for its own, undefined for the shared one replayed in another variant.
+	 * What the recipe a variant replays is kept under: null for the shared one in the first variant, the
+	 * variant's name for its own, undefined for the shared one replayed in another variant.
 	 */
 	const keptAs = (screen: Screen, variant: Variant): string | null | undefined =>
-		variant === defaultVariant ? null : recipesOf(screen)?.byVariant[variant.name] ? variant.name : undefined;
+		isShared(variant) ? null : ownRecipe(screen, variant) ? variant.name : undefined;
 
-	// 1. The default variant, by replay.
-	const first = await replayAll(defaultVariant, job.screens, (screen) => recipesOf(screen)?.recipe ?? null);
+	// 1. The run's first variant, by replay.
+	const first = await replayAll(defaultVariant, job.screens);
 	const taken = [...first.taken];
 
 	// 2. The default variant, by Claude.
@@ -362,7 +390,13 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		for (const { wanted, failed, blocked } of first.left) {
 			const { screen } = wanted;
 			const captured = run?.captured.get(screen.id);
+			const unsaved = run?.unsaved.get(screen.id);
 			const broke = failed !== null;
+
+			if (unsaved) {
+				await record(screen, 'couldnt', saveFailed, unsaved.tried, blocked || unsaved.blocked);
+				continue;
+			}
 
 			if (captured) {
 				await record(screen, broke ? 'recipe-fixed' : 'taken', null, captured.tried, blocked || captured.blocked);
@@ -387,11 +421,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 		book = await deps.recipes.get(project.id);
 
-		const { left } = await replayAll(variant, inOrder, (screen) => {
-			const recipes = recipesOf(screen);
-
-			return recipes?.byVariant[variant.name] ?? recipes?.recipe ?? null;
-		});
+		const { left } = await replayAll(variant, inOrder);
 
 		if (left.length && !outcome.expired && !signal.aborted && claudeTimeLeft() > 0) await claudeRun(variant, left);
 	}
@@ -470,6 +500,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				screens: screens.map(({ screen }) => screen),
 				hints,
 				variant,
+				masking: detectors.filter((detector) => project.masking.detectors[detector]),
 				allowFormSubmit: project.allowFormSubmit,
 				stepBudget,
 			});
@@ -519,6 +550,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			}
 
 			const captured = new Map<string, { tried: TriedStep[]; blocked: boolean }>();
+			/** The screens Claude reached whose screenshot could not be saved. */
+			const unsaved = new Map<string, { tried: TriedStep[]; blocked: boolean }>();
 			const order = [...output.captured].sort((a, b) => a.at.localeCompare(b.at));
 
 			for (const [index, shot] of order.entries()) {
@@ -526,21 +559,23 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 				if (!wanted) continue;
 
-				await saveImage(wanted, variant, await readFile(capturedPng(runDir, shot.index)), shot.report, shot.at);
-				await deps.recipes.save(
-					project.id,
-					refOf(wanted.screen),
-					variant === defaultVariant ? null : variant.name,
-					shot.recipe
-				);
-				captured.set(wanted.screen.id, {
+				const reached = {
 					tried: triedAfter(output.log, order[index - 1]?.screenId ?? null),
 					blocked: output.blocked.length > 0,
-				});
+				};
+
+				if (!(await trySave(wanted, variant, await readFile(capturedPng(runDir, shot.index)), shot.report, shot.at))) {
+					unsaved.set(wanted.screen.id, reached);
+					continue;
+				}
+
+				await deps.recipes.save(project.id, refOf(wanted.screen), isShared(variant) ? null : variant.name, shot.recipe);
+				captured.set(wanted.screen.id, reached);
 			}
 
 			return {
 				captured,
+				unsaved,
 				answers,
 				failure: parsed?.ok ? null : parsed ? parsed.message : claudeFailure(result, 'reach the screens'),
 				leftTried: triedAfter(output.log, order.at(-1)?.screenId ?? null),

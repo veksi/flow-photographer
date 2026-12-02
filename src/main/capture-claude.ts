@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Flow, RecipeStep, Screen, Variant } from '../shared/types.ts';
+import type { Detector, Flow, RecipeStep, Screen, Variant } from '../shared/types.ts';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { describeStep } from '../shared/recipe-text.ts';
+import { maskString } from './capture-tools/mask.ts';
 import { toolNames } from './capture-tools/tools.ts';
 import { readOnlyArgs } from './claude.ts';
 import { maxScreens } from './flows.ts';
@@ -66,16 +67,18 @@ export interface CapturePromptInput {
 	/** The steps an earlier run used to reach a screen, by screen id. */
 	hints: ReadonlyMap<string, RecipeStep[]>;
 	variant: Variant;
+	/** The project's enabled detectors; a hint's typed values are masked with them, like what the tools return. */
+	masking: Detector[];
 	allowFormSubmit: boolean;
 	stepBudget: number;
 }
 
-function screenLines({ screens, hints }: CapturePromptInput): string {
+function screenLines({ screens, hints, masking }: CapturePromptInput): string {
 	return screens
 		.map((screen) => {
 			const steps = hints.get(screen.id);
 			const hint = steps?.length
-				? `\n  An earlier run reached it with these steps. Try them first: ${steps.map(describeStep).join('; ')}.`
+				? `\n  An earlier run reached it with these steps. Try them first: ${steps.map((step) => maskString(describeStep(step), masking).text).join('; ')}.`
 				: '';
 
 			return `- ${screen.id}: "${screen.name}", a ${screen.kind}.${hint}`;

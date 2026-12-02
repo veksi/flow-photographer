@@ -313,16 +313,15 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 				let previous = old?.previous ?? null;
 				let compare: CaptureCompare = { result: 'new', changedShare: null, sizeChanged: false, explanation: null };
 				let diff: Buffer | null = null;
+				const oldBytes = old ? await readInside(meta.folder, old.file) : null;
 
 				if (old) {
-					const bytes = await readInside(meta.folder, old.file);
-
 					// A previous image that can't be read is never Same.
 					compare = { result: 'changed', changedShare: null, sizeChanged: false, explanation: null };
-					if (bytes && createHash('sha256').update(bytes).digest('hex') === sha256) {
+					if (oldBytes && createHash('sha256').update(oldBytes).digest('hex') === sha256) {
 						compare = { result: 'same', changedShare: 0, sizeChanged: false, explanation: null };
-					} else if (bytes) {
-						const found = compareImages(bytes, png);
+					} else if (oldBytes) {
+						const found = compareImages(oldBytes, png);
 
 						compare = {
 							result: found.result,
@@ -332,19 +331,20 @@ export function createCaptureStore({ dataDir }: { dataDir: string }) {
 						};
 						diff = found.diff;
 					}
-
-					if (bytes) {
-						const target = previousFile(projectId, ref, variant);
-						const { previous: _older, compare: _compare, diff: _diff, ...info } = old;
-
-						await mkdir(path.dirname(target), { recursive: true });
-						await writeAtomic(target, bytes);
-						previous = info;
-					}
 				}
 
+				// The new file goes first: when it can't be written, the previous slot and the record stay as they were.
 				await mkdir(path.dirname(meta.file), { recursive: true });
 				await writeAtomic(meta.file, png);
+
+				if (old && oldBytes) {
+					const target = previousFile(projectId, ref, variant);
+					const { previous: _older, compare: _compare, diff: _diff, ...info } = old;
+
+					await mkdir(path.dirname(target), { recursive: true });
+					await writeAtomic(target, oldBytes);
+					previous = info;
+				}
 				if (old && path.resolve(old.file) !== path.resolve(meta.file) && isPngInside(meta.folder, old.file)) {
 					await rm(old.file, { force: true });
 				}

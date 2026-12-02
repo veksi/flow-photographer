@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { Flow, Screen, Variant } from '../shared/types.ts';
+import type { Detector, Flow, Screen, Variant } from '../shared/types.ts';
 import {
 	captureArgs,
 	capturePrompt,
@@ -118,6 +118,7 @@ const input = {
 		],
 	]),
 	variant,
+	masking: [] as Detector[],
 	allowFormSubmit: false,
 	stepBudget: 40,
 };
@@ -233,4 +234,20 @@ test('parseCaptureResult drops unknown outcomes, cuts long reasons and fills a m
 			{ id: 'd', outcome: 'reached', reason: '' },
 		],
 	});
+});
+
+test('a hint step value is masked like tool output', () => {
+	const prompt = capturePrompt({
+		...input,
+		masking: ['email'],
+		hints: new Map([
+			[
+				'new-offer',
+				[{ do: 'fill' as const, target: { role: 'textbox' as const, name: 'Email' }, value: 'jane@example.com' }],
+			],
+		]),
+	});
+
+	assert.doesNotMatch(prompt, /jane@example\.com/);
+	assert.match(prompt, /Type "[•]+" into "Email"/);
 });

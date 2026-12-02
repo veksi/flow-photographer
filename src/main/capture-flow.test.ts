@@ -1091,3 +1091,136 @@ test('the progress line stops when the Claude run ends', { skip }, async (t) => 
 
 	assert.deepEqual(late, []);
 });
+
+const twoWidths: Variants = { widths: [1440, 390], themes: ['light'], languages: [] };
+const onlyNarrow = (s: Setup) => variantList(s.project.variants).filter((variant) => variant.name === '390');
+
+test('a run of only the 390 variant replays its own recipe and leaves the shared one alone', { skip }, async (t) => {
+	const s = await setup(t, { variants: twoWidths });
+	const flow = flowOf('offers', '/offers', [screenOf('offer-42', 'Offer 42')]);
+	const ref = refFor('offers', 'offer-42');
+	const shared: Recipe = { ...offer42Recipe, end: { ...offer42Recipe.end, heading: 'old' } };
+
+	await s.recipes.save(s.project.id, ref, null, shared);
+	await s.recipes.save(s.project.id, ref, '390', offer42Recipe);
+
+	const fake = fakeClaude(async () => {
+		throw new Error('Claude is not needed.');
+	});
+	const outcome = await takeFlow({ ...jobOf(s, flow), variants: onlyNarrow(s) }, depsOf(s, fake));
+	const recipes = await recipesOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 0);
+	assert.ok(await exists(captureFile(s.folder, 'offers', 1, 'offer-42', '390')));
+	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.outcome, 'taken');
+	assert.equal(outcome.images, 1);
+	assert.equal(recipes?.recipe?.broken, null);
+	assert.equal(recipes?.byVariant['390']?.broken, null);
+});
+
+test(
+	"a run of only the 390 variant saves Claude's path under 390, and the shared recipe stays",
+	{ skip },
+	async (t) => {
+		const s = await setup(t, { variants: twoWidths });
+		const flow = flowOf('offers', '/offers', [screenOf('new-offer', 'New offer')]);
+		const ref = refFor('offers', 'new-offer');
+		const shared: Recipe = { ...offerRecipe, end: { ...offerRecipe.end, heading: 'old heading' } };
+
+		await s.recipes.save(s.project.id, ref, null, shared);
+
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/offers' });
+			await ok(tools, 'click', { ref: await refOf(tools, 'link', 'New offer') });
+			await ok(tools, 'capture', { screenId: 'new-offer' });
+
+			return { screens: [{ id: 'new-offer', outcome: 'reached' }] };
+		});
+
+		await takeFlow({ ...jobOf(s, flow), variants: onlyNarrow(s) }, depsOf(s, fake));
+
+		const recipes = await recipesOf(s, 'offers', 'new-offer');
+
+		assert.equal(fake.calls.length, 1);
+		assert.equal(recipes?.byVariant['390']?.steps.length, 2);
+		assert.equal(recipes?.byVariant['390']?.broken, null);
+		// The shared recipe is what it was: not replaced, not marked broken.
+		assert.equal(recipes?.recipe?.end.heading, 'old heading');
+		assert.equal(recipes?.recipe?.broken, null);
+		assert.ok(await exists(captureFile(s.folder, 'offers', 1, 'new-offer', '390')));
+	}
+);
+
+test('one screenshot that fails to save does not drop the others of the Claude run', { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = flowOf('offers', '/offers', [
+		screenOf('first', 'First'),
+		screenOf('second', 'Second'),
+		screenOf('third', 'Third'),
+	]);
+	const captures: FlowDeps['captures'] = {
+		...s.captures,
+		saveImage: (projectId, ref, variant, png, meta) =>
+			ref.screenId === 'second'
+				? Promise.reject(new Error('disk full'))
+				: s.captures.saveImage(projectId, ref, variant, png, meta),
+	};
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/offers' });
+		for (const screenId of ['first', 'second', 'third']) await ok(tools, 'capture', { screenId });
+
+		return { screens: ['first', 'second', 'third'].map((id) => ({ id, outcome: 'reached' as const })) };
+	});
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { captures }));
+
+	assert.ok(await exists(captureFile(s.folder, 'offers', 1, 'first', 'default')));
+	assert.ok(!(await exists(captureFile(s.folder, 'offers', 2, 'second', 'default'))));
+	assert.ok(await exists(captureFile(s.folder, 'offers', 3, 'third', 'default')));
+	assert.equal((await attemptOf(s, 'offers', 'first'))?.outcome, 'taken');
+	assert.deepEqual(
+		await attemptOf(s, 'offers', 'second').then((attempt) => attempt && [attempt.outcome, attempt.reason]),
+		['couldnt', "Couldn't save the screenshot."]
+	);
+	assert.equal((await attemptOf(s, 'offers', 'third'))?.outcome, 'taken');
+	assert.deepEqual(
+		{ taken: outcome.taken, couldnt: outcome.couldnt, images: outcome.images },
+		{ taken: 2, couldnt: 1, images: 2 }
+	);
+});
+
+test('a replayed screenshot that fails to save is recorded, and the next screen still goes', { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = offersFlow();
+
+	await s.recipes.save(s.project.id, refFor('offers', 'new-offer'), null, offerRecipe);
+	await s.recipes.save(s.project.id, refFor('offers', 'offer-42'), null, offer42Recipe);
+
+	const captures: FlowDeps['captures'] = {
+		...s.captures,
+		saveImage: (projectId, ref, variant, png, meta) =>
+			ref.screenId === 'new-offer'
+				? Promise.reject(new Error('disk full'))
+				: s.captures.saveImage(projectId, ref, variant, png, meta),
+	};
+	const outcome = await takeFlow(
+		jobOf(s, flow),
+		depsOf(
+			s,
+			fakeClaude(async () => {
+				throw new Error('Claude is not needed.');
+			}),
+			{ captures }
+		)
+	);
+
+	assert.deepEqual(
+		await attemptOf(s, 'offers', 'new-offer').then((attempt) => attempt && [attempt.outcome, attempt.reason]),
+		['couldnt', "Couldn't save the screenshot."]
+	);
+	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.outcome, 'taken');
+	assert.equal((await recipesOf(s, 'offers', 'new-offer'))?.recipe?.broken, null);
+	assert.deepEqual(
+		{ taken: outcome.taken, couldnt: outcome.couldnt, images: outcome.images },
+		{ taken: 1, couldnt: 1, images: 1 }
+	);
+});
