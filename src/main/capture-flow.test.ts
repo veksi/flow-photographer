@@ -1029,6 +1029,31 @@ test('a page that goes to another host during the shot is dropped', { skip }, as
 	assert.notEqual((await attemptOf(s, 'shot', 'shot'))?.outcome, 'taken');
 });
 
+test('a pop-up opened during the shot is never photographed, and never asks the session', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const s = await setup(t, { site: sso });
+	const flow = flowOf('shot', '/start', [screenOf('shot', 'Shot')], 'logged-in');
+	let checks = 0;
+
+	// /shot-window opens a new window the moment the masking changes the page.
+	await s.recipes.save(s.project.id, refFor('shot', 'shot'), null, ssoRecipe('Shot window', '/shot-window'));
+
+	const fake = fakeClaude(async () => ({ screens: [{ id: 'shot', outcome: 'couldnt', reason: 'Not reached.' }] }));
+	const outcome = await takeFlow(
+		jobOf(s, flow, { usesSession: true }),
+		depsOf(s, fake, { checkSession: async () => (checks++, false) })
+	);
+
+	assert.equal(outcome.expired, false);
+	assert.equal(checks, 0);
+	assert.equal((await recipesOf(s, 'shot', 'shot'))?.recipe?.broken, guardSentences.popup);
+	assert.ok(!(await exists(captureFile(s.folder, 'shot', 1, 'shot', 'default'))));
+	assert.notEqual((await attemptOf(s, 'shot', 'shot'))?.outcome, 'taken');
+});
+
 test('a screenshot that fails after a good replay keeps the recipe', { skip }, async (t) => {
 	const s = await setup(t);
 	const flow = flowOf('no-shot', '/no-shot', [screenOf('no-shot', 'No shot')]);

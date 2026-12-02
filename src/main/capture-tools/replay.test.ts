@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserServer, Page } from 'playwright-core';
 import type { Recipe, RecipeStep, Variant } from '../../shared/types.ts';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
 import { loggedInState, startLoginSite } from '../testing/login-site.ts';
 import { offerRecipe } from '../testing/recipes.ts';
@@ -265,6 +266,27 @@ test('a redirect off host after the last step fails the replay', { skip }, async
 	});
 	assert.ok(sso.idpRequests.includes('GET /login'), 'the page did go to the login page');
 	assert.match(page.url(), /\/late$/);
+});
+
+test('a replay step that opens a pop-up fails with that, and never asks the session', { skip }, async (t) => {
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const recipe: Recipe = {
+		...offerRecipe,
+		steps: [
+			{ do: 'open', value: '/window' },
+			{ do: 'click', target: { role: 'button', name: 'New window' } },
+		],
+		end: { path: '/window', status: 200, heading: 'window' },
+	};
+	let checks = 0;
+	const { result } = await replay(t, recipe, { testAddress: sso.url, sessionGone: async () => (checks++, true) });
+
+	assert.deepEqual(result, { ok: false, reason: guardSentences.popup, expired: false });
+	assert.equal(checks, 0);
+	assert.deepEqual(sso.idpRequests, []);
 });
 
 test('heading is skipped in another language', { skip }, async (t) => {

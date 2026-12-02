@@ -7,9 +7,12 @@ import type { Server, ServerResponse } from 'node:http';
  * counts the requests it gets, as `"GET /login"`. Nothing here logs anyone in.
  *
  * The app:
- * - `/start` links to `/dash`, `/late`, `/later` and `/shot`.
+ * - `/start` links to `/dash`, `/late`, `/later`, `/shot` and `/shot-window`.
  * - `/dash` sends the browser to the identity provider's login page (302), as an app does once its
  *   session is gone.
+ * - `/loop` sends the browser to the identity provider's `/bounce` (302), whose page sends it straight
+ *   back to `/loop`: a page that keeps leaving the host on its own.
+ * - `/window` has a button that opens the identity provider's login page in a new window.
  * - `/hold` answers after 2 s: a request in flight that keeps a page's settle from ending.
  * - `/late` asks `/hold`, and opens `/dash` 300 ms after it loaded, once per tab: always during the
  *   settle that follows its load.
@@ -17,8 +20,10 @@ import type { Server, ServerResponse } from 'node:http';
  *   and opens `/dash` 7.5 s after it loaded, once per tab.
  * - `/shot` shows a made-up email, and opens `/dash` the moment anything changes the page, such as
  *   the masking before a screenshot, once per tab.
+ * - `/shot-window` does the same, but opens `/start` in a new window.
  *
- * The identity provider answers `/login` with a login form, and anything else with 404.
+ * The identity provider answers `/login` with a login form, `/bounce` as above, and anything else
+ * with 404.
  */
 
 const page = (title: string, body: string) =>
@@ -30,7 +35,8 @@ const startPage = page(
 	<a href="/dash">Dashboard</a>
 	<a href="/late">Late</a>
 	<a href="/later">Later</a>
-	<a href="/shot">Shot</a>`
+	<a href="/shot">Shot</a>
+	<a href="/shot-window">Shot window</a>`
 );
 
 /**
@@ -45,13 +51,13 @@ const awayOnce = (ms: number) =>
 		}
 	</script>`;
 
-/** Opens `/dash` once the page changes after it loaded. */
-const awayOnChange = `<script>
+/** Runs `code` once the page changes after it loaded, once per tab. */
+const onChange = (code: string) => `<script>
 	new MutationObserver((_, observer) => {
 		observer.disconnect();
 		if (!sessionStorage.getItem('went')) {
 			sessionStorage.setItem('went', '1');
-			location.assign('/dash');
+			${code};
 		}
 	}).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
 </script>`;
@@ -93,6 +99,7 @@ const closed = (server: Server) =>
 export async function startSsoSite(): Promise<SsoSite> {
 	const idpRequests: string[] = [];
 	let loginUrl = '';
+	let appUrl = '';
 
 	const html = (response: ServerResponse, body: string) => {
 		response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -106,7 +113,9 @@ export async function startSsoSite(): Promise<SsoSite> {
 		request.resume();
 
 		if (pathname === '/login' && request.method === 'GET') html(response, loginPage);
-		else {
+		else if (pathname === '/bounce') {
+			html(response, page('Bounce', `<script>location.replace('${appUrl}loop');</script>`));
+		} else {
 			response.writeHead(404);
 			response.end();
 		}
@@ -118,9 +127,11 @@ export async function startSsoSite(): Promise<SsoSite> {
 		request.resume();
 
 		if (pathname === '/start') html(response, startPage);
-		else if (pathname === '/dash') {
-			response.writeHead(302, { Location: loginUrl });
+		else if (pathname === '/dash' || pathname === '/loop') {
+			response.writeHead(302, { Location: pathname === '/dash' ? loginUrl : new URL('/bounce', loginUrl).href });
 			response.end();
+		} else if (pathname === '/window') {
+			html(response, page('Window', `<button type="button" onclick="window.open('${loginUrl}')">New window</button>`));
 		} else if (pathname === '/hold') {
 			setTimeout(() => {
 				response.writeHead(200, { 'Content-Type': 'application/json' });
@@ -129,7 +140,18 @@ export async function startSsoSite(): Promise<SsoSite> {
 		} else if (pathname === '/late') {
 			html(response, page('Late', `<h1>Late</h1><script>fetch('/hold');</script>${awayOnce(300)}`));
 		} else if (pathname === '/shot') {
-			html(response, page('Shot', `<h1>Shot</h1><p>Contact: jane.doe@example.com</p>${awayOnChange}`));
+			html(
+				response,
+				page('Shot', `<h1>Shot</h1><p>Contact: jane.doe@example.com</p>${onChange(`location.assign('/dash')`)}`)
+			);
+		} else if (pathname === '/shot-window') {
+			html(
+				response,
+				page(
+					'Shot window',
+					`<h1>Shot window</h1><p>Contact: jane.doe@example.com</p>${onChange(`window.open('/start')`)}`
+				)
+			);
 		} else if (pathname === '/later') {
 			html(
 				response,
@@ -158,9 +180,10 @@ export async function startSsoSite(): Promise<SsoSite> {
 	const appPort = await listen(app);
 
 	loginUrl = `http://localhost:${idpPort}/login`;
+	appUrl = `http://127.0.0.1:${appPort}/`;
 
 	return {
-		url: `http://127.0.0.1:${appPort}/`,
+		url: appUrl,
 		idpRequests,
 		close: async () => {
 			await Promise.all([closed(app), closed(idp)]);

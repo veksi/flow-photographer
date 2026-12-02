@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserServer, Page } from 'playwright-core';
+import { guardSentences } from '../../shared/guard-sentences.ts';
 import type { Variant } from '../../shared/types.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
 import { startLoginSite } from '../testing/login-site.ts';
+import { startSsoSite } from '../testing/sso-site.ts';
 import { openFlowContext } from './context.ts';
 import type { GuardOptions, WriteRules } from './guards.ts';
 import { writeDecision } from './guards.ts';
@@ -241,6 +243,85 @@ test('pop-ups close, dialogs are dismissed with their text kept, downloads fail'
 	]);
 
 	assert.notEqual(await download.failure(), null);
+});
+
+/** A flow context on the app of `startSsoSite`, whose test address is `address` on it. */
+async function openSso(t: TestContext, address = '') {
+	assert.ok(browser);
+
+	const sso = await startSsoSite();
+
+	t.after(() => sso.close());
+
+	const opened = await openFlowContext(browser, {
+		variant: defaultVariant,
+		storageStatePath: null,
+		guard: { ...off, base: `${sso.url}${address}` },
+	});
+
+	t.after(() => opened.context.close());
+
+	return { ...opened, sso };
+}
+
+const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+test('a page that keeps redirecting off host is recovered once, then left on about:blank', { skip }, async (t) => {
+	// The test address itself sends the page to the identity provider, as an app does once its session
+	// is gone, and the provider's page sends it straight back.
+	const { page, guard, sso } = await openSso(t, 'loop');
+
+	await page.goto(`${sso.url}loop`).catch(() => undefined);
+	await delay(3000);
+
+	assert.ok(sso.idpRequests.length <= 2, `the identity provider got ${sso.idpRequests.join(', ')}`);
+	assert.equal(page.url(), 'about:blank');
+	assert.equal(guard.takeRefusal(), guardSentences.offHost);
+});
+
+test('a second landing on another host before the refusal is taken is not brought back', { skip }, async (t) => {
+	const { page, guard, sso } = await openSso(t);
+
+	await page.goto(`${sso.url}start`);
+	await page.getByRole('link', { name: 'Dashboard' }).click();
+	await eventually(() => page.url() === `${sso.url}start`);
+	await page.getByRole('link', { name: 'Dashboard' }).click();
+	await eventually(() => page.url() === 'about:blank');
+	await delay(500);
+
+	assert.equal(page.url(), 'about:blank');
+	assert.deepEqual(sso.idpRequests, ['GET /login', 'GET /login']);
+	assert.equal(guard.takeRefusal(), guardSentences.offHost);
+
+	// Once taken, the next landing is brought back again.
+	await page.goto(`${sso.url}start`);
+	await page.getByRole('link', { name: 'Dashboard' }).click();
+	await eventually(() => page.url() === `${sso.url}start`);
+	assert.equal(guard.takeRefusal(), guardSentences.offHost);
+});
+
+test('a pop-up is closed and the click that opened it is refused', { skip }, async (t) => {
+	const { context, page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers`);
+	assert.equal(guard.takeRefusal(), null);
+	await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'Popup' }).click()]);
+	await eventually(() => context.pages().length === 1);
+
+	assert.equal(guard.takeRefusal(), guardSentences.popup);
+	assert.equal(context.pages()[0], page);
+});
+
+test("a pop-up's first request to another host never leaves the browser", { skip }, async (t) => {
+	const { context, page, guard, sso } = await openSso(t);
+
+	await page.goto(`${sso.url}window`);
+	await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'New window' }).click()]);
+	await eventually(() => context.pages().length === 1);
+	await delay(500);
+
+	assert.deepEqual(sso.idpRequests, []);
+	assert.equal(guard.takeRefusal(), guardSentences.popup);
 });
 
 test('the variant sets size, theme and language', { skip }, async (t) => {

@@ -205,23 +205,28 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		const askOnce = async () => (asked ? false : ((asked = true), sessionGone()));
 
 		/**
-		 * Null while the page stayed on the test host. Otherwise the replay fails: as expired when, in a
-		 * session flow, the session check says the saved session is gone (a single sign-on), else as off host.
+		 * Null while the page stayed on the test host and the guard stopped nothing. Otherwise the replay
+		 * fails: off host as expired when, in a session flow, the session check says the saved session is
+		 * gone (a single sign-on), else as off host; anything else the guard stopped (a pop-up) for what
+		 * it is, with no session check.
 		 */
-		const leftHost = async (): Promise<Replayed | null> => {
-			const refused = guard.takeRefusal() === guardSentences.offHost;
-
-			if (!refused && isSameHost(page.url(), project.testAddress)) return null;
-
-			const gone = usesSession && (await askOnce());
-
-			return {
+		const guardStopped = async (): Promise<Replayed | null> => {
+			const refusal = guard.takeRefusal();
+			const failed = (reason: string, expired: boolean): Replayed => ({
 				ok: false,
-				reason: gone ? savedLoginGone : guardSentences.offHost,
-				expired: gone,
+				reason,
+				expired,
 				shotFailed: false,
 				blocked: guard.blockedWrites(),
-			};
+			});
+
+			if (refusal === guardSentences.offHost || !isSameHost(page.url(), project.testAddress)) {
+				const gone = usesSession && (await askOnce());
+
+				return failed(gone ? savedLoginGone : guardSentences.offHost, gone);
+			}
+
+			return refusal ? failed(refusal, false) : null;
 		};
 
 		try {
@@ -239,15 +244,15 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			// Once more right before the masking, so nothing arrives between it and the shot.
 			await settle();
 
-			// A page that went to another host since the replay's end check is never photographed.
-			const before = await leftHost();
+			// A page that went to another host or opened a pop-up since the replay's end check is never photographed.
+			const before = await guardStopped();
 
 			if (before) return before;
 
 			const shot = await maskedScreenshot(page, project.masking).catch(() => null);
 
-			// Nor one that went during the shot: the picture may show the way there or back, so it is dropped.
-			const during = await leftHost();
+			// Nor one that did so during the shot: the picture may show the way there or back, so it is dropped.
+			const during = await guardStopped();
 
 			if (during) return during;
 

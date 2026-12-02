@@ -5,8 +5,9 @@ import { isSameHost } from '../address.ts';
 
 /**
  * What keeps a browser that Claude drives on the test host and read-only: a write request is
- * stopped before it leaves the browser, a page on another host is never kept, and pop-ups, dialogs
- * and downloads do nothing. Playwright only; the tool server imports nothing from `electron`.
+ * stopped before it leaves the browser, a page on another host is never kept, pop-ups are closed and
+ * refused, and dialogs and downloads do nothing. Playwright only; the tool server imports nothing
+ * from `electron`.
  */
 
 export interface WriteRules {
@@ -27,7 +28,10 @@ export interface Guard {
 	blockedWrites(): BlockedWrite[];
 	/** Texts of the dialogs dismissed since the last call. */
 	takeDialogs(): string[];
-	/** A navigation the guard stopped since the last call. */
+	/**
+	 * A navigation or pop-up the guard stopped since the last call. Taking it lets the guard bring a
+	 * page back from another host once more, and lets a page it left on about:blank move again.
+	 */
 	takeRefusal(): string | null;
 	/** The status of the last main-frame document that came from the test host; 0 before any. */
 	status(): number;
@@ -166,13 +170,22 @@ export function writeDecision(
 	return isGraphqlRead(request.postData) ? 'allow' : 'block';
 }
 
-/** `frame()` throws for a request made before its frame exists (a worker's, a pop-up's first); that is not a main-frame navigation. */
-function isMainFrameNavigation(request: Request): boolean {
+/** A pop-up's first request: a navigation made before its frame exists, so `frame()` throws. */
+function opensPopup(request: Request): boolean {
+	if (!request.isNavigationRequest()) return false;
+
 	try {
-		return request.isNavigationRequest() && request.frame().parentFrame() === null;
-	} catch {
+		request.frame();
+
 		return false;
+	} catch {
+		return true;
 	}
+}
+
+/** A navigation of a whole page: a pop-up's first, or one whose frame has no parent. */
+function isTopLevelNavigation(request: Request): boolean {
+	return opensPopup(request) || (request.isNavigationRequest() && request.frame().parentFrame() === null);
 }
 
 export async function installGuards(context: BrowserContext, options: GuardOptions): Promise<Guard> {
@@ -181,14 +194,30 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 	let refusal: string | null = null;
 	let status = 0;
 	let lastHostUrl: string | null = null;
+	/** Landings on another host since the refusal was last taken. */
+	let recoveries = 0;
+	/** Whether the guard is bringing a page back. */
+	let recovering = false;
+	/** The guard gave up on the page: it stays on about:blank until the refusal is taken. */
+	let held = false;
+
+	/** A pop-up says the most about what a step did, so another refusal never hides it. */
+	const refuse = (sentence: string) => {
+		if (refusal !== guardSentences.popup) refusal = sentence;
+	};
 
 	await context.route('**/*', async (route) => {
 		const request = route.request();
-		const mainFrameNavigation = isMainFrameNavigation(request);
+		const topLevelNavigation = isTopLevelNavigation(request);
+		const popup = opensPopup(request);
+		// A page's own navigation is aborted, so the page stays as it is rather than show an error page.
+		// Anything else is blocked: for a pop-up's first request only that lets the pop-up show up, so
+		// it can be closed (an aborted one stays open and unseen).
+		const stopCode = topLevelNavigation && !popup ? 'aborted' : 'blockedbyclient';
 
-		if (mainFrameNavigation && !isSameHost(request.url(), options.base)) {
-			refusal = guardSentences.offHost;
-			await route.abort('aborted');
+		if (topLevelNavigation && (held || !isSameHost(request.url(), options.base))) {
+			refuse(popup ? guardSentences.popup : guardSentences.offHost);
+			await route.abort(stopCode);
 
 			return;
 		}
@@ -202,8 +231,7 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 
 			entry.count++;
 			blocked.set(`${method} ${path}`, entry);
-			// A form post is a navigation: leave the page as it is rather than show an error page.
-			await route.abort(mainFrameNavigation ? 'aborted' : 'blockedbyclient');
+			await route.abort(stopCode);
 
 			return;
 		}
@@ -215,7 +243,10 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 
 	context.on('page', (page) => {
 		if (firstPage === undefined) firstPage = page;
-		else void page.close().catch(() => undefined);
+		else {
+			refusal = guardSentences.popup;
+			void page.close().catch(() => undefined);
+		}
 	});
 
 	return {
@@ -247,11 +278,27 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 				// Only a page that is really on another host (a redirect lands here); an error page or about:blank is left alone.
 				if (!/^https?:/i.test(url)) return;
 
-				refusal = guardSentences.offHost;
-				void page
-					.goBack({ timeout: 5000 })
-					.then((response) => (response ? undefined : page.goto(lastHostUrl ?? options.base)))
-					.catch(() => page.goto(lastHostUrl ?? options.base).catch(() => undefined));
+				refuse(guardSentences.offHost);
+				recoveries++;
+
+				// The page is brought back once per refusal. A page that leaves again (the way back may itself
+				// redirect off host, or the other host's page send it back) is left on about:blank and held
+				// there, so the guard never calls the other host in a loop.
+				if (recoveries > 1 || recovering) {
+					held = true;
+					void page.goto('about:blank').catch(() => undefined);
+
+					return;
+				}
+
+				recovering = true;
+				void (async () => {
+					const response = await page.goBack({ timeout: 5000 }).catch(() => null);
+
+					if (!response && !held) await page.goto(lastHostUrl ?? options.base).catch(() => undefined);
+				})().finally(() => {
+					recovering = false;
+				});
 			});
 		},
 		blockedWrites() {
@@ -270,6 +317,8 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 			const taken = refusal;
 
 			refusal = null;
+			recoveries = 0;
+			held = false;
 
 			return taken;
 		},

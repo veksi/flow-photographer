@@ -333,22 +333,25 @@ test('dialogs come back to Claude', { skip }, async (t) => {
 	assert.ok(text.includes('A dialog said: "Saved". It was dismissed.'), text);
 });
 
-test('pop-ups are closed', { skip }, async (t) => {
-	const { tools } = await session(t);
+test('a click that opens a pop-up is refused and not recorded, and the pop-up is closed', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
 
 	await ok(tools, 'open', { path: '/offers' });
-	await ok(tools, 'click', { ref: await refOf(tools, 'button', 'Popup') });
+	assert.equal(await refused(tools, 'click', { ref: await refOf(tools, 'button', 'Popup') }), guardSentences.popup);
 
 	const context = sessionPage().context();
 
-	// The pop-up opens and the guard closes it; the tool's own page stays.
-	await context.waitForEvent('page', { timeout: 1000 }).catch(() => undefined);
-
+	// The guard closes the pop-up; the tool's own page stays.
 	for (let tries = 0; context.pages().length > 1 && tries < 50; tries++)
 		await new Promise((done) => setTimeout(done, 100));
 
 	assert.equal(context.pages().length, 1);
 	assert.equal(await shownPath(tools), 'Page: /offers (200)');
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const [captured] = (await readRunOutput(runDir)).captured;
+
+	assert.deepEqual(captured?.recipe.steps, [{ do: 'open', value: '/offers' }]);
 });
 
 test('a file picker is refused from the outline, before the element is looked for', { skip }, async (t) => {
@@ -945,6 +948,23 @@ test('in a session flow, that capture ends as expired once the session is gone',
 		sso.idpRequests.filter((request) => !request.startsWith('GET ')),
 		[]
 	);
+});
+
+test('a capture whose page opens a pop-up while it settles is refused, with no session check', { skip }, async (t) => {
+	const sso = await ssoSite(t);
+	let checks = 0;
+	const { tools, runDir } = await session(t, ssoFlow, { checkSession: async () => (checks++, false), base: sso.url });
+
+	await ok(tools, 'open', { path: '/start' });
+	// A request of 2 s keeps the settle going while the pop-up opens.
+	await sessionPage().evaluate(() => {
+		void fetch('/hold');
+		setTimeout(() => window.open('/start'), 300);
+	});
+	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), guardSentences.popup);
+	assert.equal(checks, 0);
+	assert.deepEqual((await readRunOutput(runDir)).captured, []);
+	assert.equal((await readRunOutput(runDir)).expired, false);
 });
 
 test('a login page in a flow without the session is not an expiry', { skip }, async (t) => {
