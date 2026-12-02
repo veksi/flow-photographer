@@ -35,27 +35,84 @@ export const devCsp = serialize({
 
 const cspMeta = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi;
 
+const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+/** The attributes of one start tag as a browser reads them: lower-case names, quoted or unquoted values, the first of a repeated name. */
+export function tagAttributes(tag: string): Map<string, string> {
+	const attributes = new Map<string, string>();
+	const inner = tag.replace(/^<\/?[^\s>/]*/, '').replace(/\/?>$/, '');
+
+	for (const match of inner.matchAll(attributePattern)) {
+		const name = match[1].toLowerCase();
+		if (!attributes.has(name)) attributes.set(name, match[2] ?? match[3] ?? match[4] ?? '');
+	}
+
+	return attributes;
+}
+
+/** A start or end tag; quoted values may hold a `>`. */
+const tagPattern = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+
+/** The tags that can sit in a document's head. Any other tag opens the body. */
+const headTags = new Set(['html', 'head', 'meta', 'link', 'script', 'style', 'title', 'base', 'noscript', 'template']);
+
 /** Problems found in the built `index.html`. Empty when it is fine to load over `file://`. */
 export function checkBuiltHtml(html: string): string[] {
 	const problems: string[] = [];
+	const page = html.replace(/<!--[\s\S]*?-->/g, '');
 
-	const policies = [...html.matchAll(cspMeta)].map((match) => match[1]);
-	if (policies.length !== 1 || policies[0] !== strictCsp) {
-		problems.push(`The page must carry exactly one Content-Security-Policy meta tag with: ${strictCsp}`);
-	}
+	let policies = 0;
+	let wellPlaced = true;
+	let inHead = true;
+	let hiddenDepth = 0;
+	let assetSeen = false;
+	let inlineScript = false;
 
-	for (const tag of html.matchAll(/<(script|link)\b[^>]*>/gi)) {
-		const attribute = tag[1].toLowerCase() === 'script' ? 'src' : 'href';
-		const value = new RegExp(`\\s${attribute}="([^"]*)"`, 'i').exec(tag[0])?.[1];
-		if (value === undefined) continue;
-		if (value.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(value)) {
+	const tags = new RegExp(tagPattern);
+
+	for (let match = tags.exec(page); match !== null; match = tags.exec(page)) {
+		const closing = match[1] === '/';
+		const name = match[2].toLowerCase();
+		const attributes = tagAttributes(match[0]);
+
+		if (!closing && !headTags.has(name)) inHead = false;
+		if (closing && name === 'head') inHead = false;
+
+		if (name === 'template' || name === 'noscript') {
+			hiddenDepth = Math.max(0, hiddenDepth + (closing ? -1 : 1));
+			continue;
+		}
+		if (closing) continue;
+
+		if (name === 'script' || name === 'style') {
+			// What sits between the tags is text, not markup: a tag-like string inside is not a tag.
+			const end = page.slice(tags.lastIndex).search(new RegExp(`</${name}[\\s/>]`, 'i'));
+			if (end !== -1) tags.lastIndex += end;
+		}
+
+		if (name === 'meta' && attributes.get('http-equiv')?.toLowerCase() === 'content-security-policy') {
+			policies++;
+			if (attributes.get('content') !== strictCsp || !inHead || hiddenDepth > 0 || assetSeen) wellPlaced = false;
+			continue;
+		}
+
+		if (name !== 'script' && name !== 'link') continue;
+		assetSeen = true;
+
+		const value = attributes.get(name === 'script' ? 'src' : 'href');
+		if (value === undefined) {
+			if (name === 'script') inlineScript = true;
+		} else if (value.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(value)) {
 			problems.push(`Asset path "${value}" must be relative (./...) or the window is blank under file://`);
 		}
 	}
 
-	if (/<script\b(?![^>]*\ssrc=)[^>]*>/i.test(html)) {
-		problems.push('Inline scripts are not allowed: script-src is self only');
+	if (policies !== 1 || !wellPlaced) {
+		problems.unshift(
+			`The page must carry exactly one Content-Security-Policy meta tag with: ${strictCsp}, in the head before any script or link`
+		);
 	}
+	if (inlineScript) problems.push('Inline scripts are not allowed: script-src is self only');
 
 	return problems;
 }

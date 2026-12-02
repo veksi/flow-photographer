@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildingPage, ensureBuilt, needsBuild, readStamp } from './build-check.ts';
+import { buildErrorLine, buildingPage, ensureBuilt, needsBuild, readStamp } from './build-check.ts';
 import type { RunResult } from './run.ts';
 
 async function withTempRoot(stamp: string | null, check: (root: string) => Promise<void>) {
@@ -184,4 +184,19 @@ test('ensureBuilt skips the build and shows nothing when the stamp matches', asy
 		assert.equal(built, false);
 		assert.equal(shown, false);
 	});
+});
+
+test('buildErrorLine keeps the problems that follow the security-rules line', () => {
+	const output = [
+		'error during build:',
+		"Error: index.html breaks the window's security rules:",
+		"- The page must carry exactly one Content-Security-Policy meta tag with: default-src 'none'",
+		'- Inline scripts are not allowed: script-src is self only',
+		'    at transform (file:///app/vite/csp.ts:1:1)',
+	].join('\n');
+	const line = buildErrorLine(output);
+
+	assert.ok(line?.includes('The page must carry'));
+	assert.ok(line?.includes('Inline scripts are not allowed'));
+	assert.ok(line?.includes('security rules'));
 });

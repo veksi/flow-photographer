@@ -94,9 +94,18 @@ function readableLines(text: string): string[] {
 /**
  * The line that says what went wrong. A real Vite failure ends in a dumped error object, so the last line is useless:
  * prefer the first line after "error during build:", then the first line that looks like an error, then the last line.
+ * The one exception is the window's security check, whose message is a heading followed by "- " lines: they stay with it.
  */
 export function buildErrorLine(text: string): string | undefined {
 	const lines = readableLines(text);
+	const rules = lines.findIndex((line) => line.endsWith('security rules:'));
+
+	if (rules !== -1) {
+		const items = lines.slice(rules + 1).filter((line) => line.startsWith('- '));
+
+		return [lines[rules], ...items].join(' ');
+	}
+
 	const marker = lines.findIndex((line) => line.includes('error during build:'));
 	const afterMarker = marker === -1 ? undefined : lines[marker + 1];
 
