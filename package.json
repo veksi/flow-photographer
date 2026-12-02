@@ -9,12 +9,12 @@
 		"start": "electron .",
 		"dev": "node scripts/dev.ts",
 		"build": "node scripts/stamp-build.ts --clear && vite build && vite build -c vite.preload.config.ts && node scripts/stamp-build.ts",
-		"test": "node --test --test-timeout=120000 \"src/main/**/*.test.ts\" \"vite/**/*.test.ts\" && vitest run",
+		"test": "node --test --test-timeout=120000 \"src/main/**/*.test.ts\" \"vite/**/*.test.ts\" \"scripts/**/*.test.ts\" && vitest run",
 		"typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
 		"lint": "oxlint",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
-		"install-launcher": "sh scripts/install-launcher.sh"
+		"install-launcher": "node scripts/install-launcher.ts"
 	},
 	"packageManager": "pnpm@11.9.0",
 	"engines": {
