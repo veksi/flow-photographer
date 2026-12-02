@@ -147,6 +147,8 @@ FLOW_SNAPSHOT=/tmp/window.png FLOW_THEME=light FLOW_VIEW=flow pnpm start   # the
 node scripts/login-test-site.ts            # a local site with a login form, for trying the login window
 ```
 
+The app runs once at a time. When your own copy is already open, `pnpm start`, `pnpm dev` and a snapshot run quit at once; add `FLOW_USER_DATA=$(mktemp -d)` to start beside it with its own data folder, for example `FLOW_USER_DATA=$(mktemp -d) FLOW_SNAPSHOT=/tmp/window.png pnpm start`.
+
 The window has a dark, a light and a System theme. Pick one with the switch at the bottom of the sidebar. System follows the Mac's appearance. The choice is kept in the window's local storage.
 
 With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` (`project`, `flow` or `form`) opens the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok. Any other value is ignored. A normal run reads neither.
