@@ -32,4 +32,10 @@ describe('TextInput', () => {
 		expect(screen.getByRole('textbox', { name: 'Row' })).toHaveClass('focus-visible:outline-2');
 		expect(screen.getByRole('textbox', { name: 'Inner' })).toHaveClass('border-0', 'bg-transparent');
 	});
+
+	it('is 42px tall, as the design says', () => {
+		render(<TextInput aria-label="Name" />);
+
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveClass('h-[42px]');
+	});
 });

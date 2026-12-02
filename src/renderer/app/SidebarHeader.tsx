@@ -10,7 +10,7 @@ export function SidebarHeader() {
 		<div className="flex items-start gap-2.5 px-2 py-1">
 			<span
 				aria-hidden="true"
-				className="grid size-[30px] flex-none place-items-center rounded-lg bg-accent text-white"
+				className="grid size-[30px] flex-none place-items-center rounded-lg bg-accent text-on-accent"
 			>
 				<Icon name="camera" size={18} />
 			</span>

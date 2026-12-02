@@ -6,7 +6,7 @@ export function PageTitle({ icon, subtitle, children }: { icon?: IconName; subti
 	return (
 		<div className="flex items-center gap-3.5">
 			{icon && (
-				<span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+				<span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent">
 					<Icon name={icon} size={24} />
 				</span>
 			)}

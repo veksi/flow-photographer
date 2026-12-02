@@ -19,7 +19,7 @@ export function ShareAdded({ item, added, onToggle }: { item: ShareDifference; a
 					className={`relative h-5 w-9 rounded-full transition-colors ${added ? 'bg-accent' : 'bg-track'}`}
 				>
 					<span
-						className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] ${added ? 'left-[18px]' : 'left-0.5'}`}
+						className={`absolute top-0.5 size-4 rounded-full bg-knob transition-[left] ${added ? 'left-[18px]' : 'left-0.5'}`}
 					/>
 				</span>
 				Add

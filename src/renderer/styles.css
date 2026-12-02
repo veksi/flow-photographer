@@ -57,6 +57,8 @@
 	--c-out-dot: light-dark(#8a8778, #b1afa3);
 	--c-env-1: light-dark(#4f63b8, #8ea2ec);
 	--c-accent: light-dark(#d82828, #d82828);
+	--c-on-accent: light-dark(#ffffff, #ffffff);
+	--c-knob: light-dark(#ffffff, #ffffff);
 	--c-focus: light-dark(#4f63b8, #8ea2ec);
 }
 
@@ -120,10 +122,12 @@
 	--color-out-dot: var(--c-out-dot);
 	--color-env-1: var(--c-env-1);
 	--color-accent: var(--c-accent);
+	--color-on-accent: var(--c-on-accent);
+	--color-knob: var(--c-knob);
 	--color-focus: var(--c-focus);
 	--shadow-seg: var(--c-seg-shadow);
 
-	--font-sans: 'Inter Variable', Helvetica, Arial, sans-serif;
+	--font-sans: 'Inter Variable', system-ui, sans-serif;
 }
 
 @layer base {

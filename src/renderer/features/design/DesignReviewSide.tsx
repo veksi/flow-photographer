@@ -25,7 +25,7 @@ function Notes({
 						onClick={() => onFocus(index)}
 						className={`grid w-full cursor-pointer grid-cols-[22px_minmax(0,1fr)] gap-x-2.5 rounded-[10px] border bg-transparent p-2.5 text-left text-[13px] text-text hover:bg-card-on focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${index === focus ? 'border-accent' : 'border-line'}`}
 					>
-						<span className="grid size-[22px] place-items-center rounded-full bg-accent text-[11px] font-semibold text-white">
+						<span className="grid size-[22px] place-items-center rounded-full bg-accent text-[11px] font-semibold text-on-accent">
 							{index + 1}
 						</span>
 						<span className="grid min-w-0 gap-0.5">

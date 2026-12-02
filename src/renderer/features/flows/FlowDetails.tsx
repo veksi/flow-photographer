@@ -41,7 +41,7 @@ export function FlowDetails({
 						id="flow-start"
 						value={start}
 						placeholder="/offers/new"
-						className="font-mono text-sm"
+						className="text-sm"
 						onChange={(event) => onStart(event.target.value)}
 					/>
 				</Field>

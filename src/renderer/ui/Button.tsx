@@ -6,7 +6,7 @@ type Size = 'normal' | 'small';
 type Shape = 'pill' | 'box' | 'square';
 
 const variants: Record<Variant, string> = {
-	primary: 'border-accent bg-accent text-white hover:brightness-110',
+	primary: 'border-accent bg-accent text-on-accent hover:brightness-110',
 	secondary: 'border-btn-line bg-transparent text-text hover:bg-card-on',
 	ghost: 'border-transparent bg-transparent text-muted hover:text-text',
 	link: 'border-transparent bg-transparent text-red-ink underline',

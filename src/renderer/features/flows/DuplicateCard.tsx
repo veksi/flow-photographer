@@ -59,7 +59,7 @@ export function DuplicateCard({
 			</Pill>
 			<span className="grid min-w-0 max-w-full gap-0.5">
 				<span className="text-[15px] font-medium break-words">{name}</span>
-				{start && <span className="font-mono text-xs leading-4 break-all text-muted">{start}</span>}
+				{start && <span className="text-xs leading-4 break-all text-muted">{start}</span>}
 				{kind && <span className="text-xs text-muted">{kindLabels[kind]}</span>}
 			</span>
 			{summary && screens && (

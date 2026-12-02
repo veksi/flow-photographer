@@ -79,7 +79,7 @@ export function FlowItem({
 					) : (
 						<span className="truncate font-medium">{flow.name}</span>
 					)}
-					<span className="truncate font-mono text-xs leading-4 text-muted">{flow.start}</span>
+					<span className="truncate text-xs leading-4 text-muted">{flow.start}</span>
 				</div>
 			</div>
 			<div role="cell">
