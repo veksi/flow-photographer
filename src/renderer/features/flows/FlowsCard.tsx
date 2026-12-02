@@ -5,18 +5,16 @@ import { useBridge } from '../../lib/bridge.tsx';
 import { CaptureStatus } from '../capture/CaptureStatus.tsx';
 import { useCapture } from '../capture/useCapture.ts';
 import { keys } from '../../lib/queries.ts';
-import { Caption } from '../../ui/Caption.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Notice } from '../../ui/Notice.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
-import { FlowItem, flowColumns, liveScreens } from './FlowItem.tsx';
+import { liveScreens } from './FlowItem.tsx';
+import { FlowsTable } from './FlowsTable.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
 import { useFlowScan } from './useFlowScan.ts';
 import { useSetFlowState } from './useSetFlowState.ts';
-
-const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
 
 const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + liveScreens(flow).length, 0);
 
@@ -25,21 +23,6 @@ function Summary({ flows }: { flows: Flow[] }) {
 
 	return (
 		<span className="text-muted">{`${flows.length} active · ${screens} ${screens === 1 ? 'screen' : 'screens'}`}</span>
-	);
-}
-
-function Legend() {
-	return (
-		<div className="flex flex-wrap items-center gap-4 border-t border-row-line px-2.5 pt-2.5 pb-2 text-xs text-muted">
-			<span className="inline-flex items-center gap-1.5">
-				<span aria-hidden="true" className="h-1 w-2.5 rounded-[2px] bg-page-bar" />
-				Pages
-			</span>
-			<span className="inline-flex items-center gap-1.5">
-				<span aria-hidden="true" className="h-1 w-2.5 rounded-[2px] bg-state-bar" />
-				States (modals, errors, empty lists)
-			</span>
-		</div>
 	);
 }
 
@@ -121,37 +104,15 @@ export function FlowsCard({
 						: 'No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.'}
 				</p>
 			) : (
-				<>
-					<div className="overflow-x-auto">
-						<div role="table" aria-label="Flows" className="min-w-[800px]">
-							<div role="row" className={`${flowColumns} px-2.5 py-2`}>
-								{columnHeads.map((name) => (
-									<Caption key={name} as="span" role="columnheader">
-										{name}
-									</Caption>
-								))}
-								<span role="columnheader" className="sr-only">
-									Actions
-								</span>
-							</div>
-							{shown.map((flow) => (
-								<FlowItem
-									key={flow.id}
-									flow={flow}
-									max={largest}
-									scannedAt={list.scannedAt}
-									taking={running}
-									onTake={() => onTake({ kind: 'flows', flowIds: [flow.id] })}
-									onEdit={() => onEditFlow(flow.id)}
-									onIgnore={() => void setFlowState(flow, 'ignored')}
-									onDelete={() => void setFlowState(flow, 'deleted')}
-									onRestore={() => void setFlowState(flow, 'active')}
-								/>
-							))}
-						</div>
-					</div>
-					<Legend />
-				</>
+				<FlowsTable
+					flows={shown}
+					max={largest}
+					scannedAt={list.scannedAt}
+					taking={running}
+					onTake={(flow) => onTake({ kind: 'flows', flowIds: [flow.id] })}
+					onEdit={(flow) => onEditFlow(flow.id)}
+					onSetState={(flow, state) => void setFlowState(flow, state)}
+				/>
 			)}
 		</Card>
 	);
