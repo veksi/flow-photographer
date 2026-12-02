@@ -127,6 +127,8 @@ async function setup(
 		figma?: FigmaTools;
 		link?: boolean;
 		capture?: Array<'1440' | '390'>;
+		/** The allow rules of the designer's own Claude settings. */
+		allowRules?: string[];
 	} = {}
 ) {
 	const root = await mkdtemp(path.join(tmpdir(), 'design-review-test-'));
@@ -231,6 +233,7 @@ async function setup(
 		emit: (event) => events.push(event),
 		dataDir,
 		runClaude,
+		allowRules: async () => options.allowRules ?? [],
 		now: () => at,
 	});
 
@@ -380,6 +383,17 @@ test('the arguments and the prompt stay inside the temp folder', async (t) => {
 	}
 	assert.match(prompt, /AbCdEfGhIjKlMnOpQrStUv/);
 	assert.match(prompt, /1440 × 2100/);
+});
+
+test("an MCP tool the designer's settings allow is denied in the run", async (t) => {
+	const s = await setup(t, { answers: [() => goodAnswer()], allowRules: ['mcp__other__write'] });
+
+	await s.manager.start(s.projectId, ref);
+
+	const [call] = s.calls;
+
+	assert.ok(call);
+	assert.ok(JSON.parse(call.args[call.args.indexOf('--settings') + 1]).permissions.deny.includes('mcp__other'));
 });
 
 test("the frame's width picks the capture next time", async (t) => {

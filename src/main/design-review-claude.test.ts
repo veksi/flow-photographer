@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { differenceKinds } from '../shared/types.ts';
 import { denyRules } from './claude.ts';
@@ -10,13 +13,14 @@ import {
 	reviewPrompt,
 	reviewSchema,
 	screenshotName,
+	userAllowRules,
 } from './design-review-claude.ts';
 import { connectMessage, fallbackPrefix, figmaWriteTools } from './figma-tools.ts';
 
 const folder = '/private/var/tmp/flow-design-abc';
 const figmaTools = ['mcp__claude_ai_Figma__get_metadata', 'mcp__claude_ai_Figma__get_screenshot'];
 const argsFor = (options: Partial<Parameters<typeof reviewArgs>[0]> = {}) =>
-	reviewArgs({ prompt: 'Compare', folder, figmaTools, dataDir: '/tmp/data', ...options });
+	reviewArgs({ prompt: 'Compare', folder, figmaTools, allowRules: [], dataDir: '/tmp/data', ...options });
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 const denyOf = (args: string[]): string[] => JSON.parse(valueAfter(args, '--settings')).permissions.deny;
 
@@ -71,6 +75,61 @@ test('reviewArgs denies the Figma write tools of every allowed server, and none 
 	assert.ok(!deny.some((rule) => /get_screenshot|get_metadata/.test(rule)));
 	// Each prefix once, however many of its tools are allowed.
 	assert.equal(new Set(deny).size, deny.length);
+});
+
+test("reviewArgs denies the whole server of any other MCP tool the designer's settings allow", () => {
+	const deny = denyOf(argsFor({ allowRules: ['mcp__other__write', 'mcp__more__a', 'mcp__more__b', 'mcp__wide'] }));
+
+	// `mcp__other` covers `mcp__other__write` and every other tool of that server.
+	for (const server of ['mcp__other', 'mcp__more', 'mcp__wide']) assert.ok(deny.includes(server), server);
+	assert.equal(new Set(deny).size, deny.length);
+	// The connector itself is never cut off: under `--strict-mcp-config` claude.ai connectors don't load at all.
+	assert.ok(!argsFor({ allowRules: ['mcp__other__write'] }).includes('--strict-mcp-config'));
+});
+
+test("reviewArgs keeps the Figma read tools the designer's settings allow, and denies the rest of Figma", () => {
+	const deny = denyOf(
+		argsFor({
+			allowRules: [
+				'mcp__claude_ai_Figma__get_screenshot',
+				'mcp__claude_ai_Figma__whoami',
+				'mcp__figma-desktop',
+				'mcp__figma-team__*',
+				'Read(//Users/someone/**)',
+				'Bash(git status)',
+			],
+		})
+	);
+
+	assert.ok(!deny.some((rule) => /get_screenshot|get_metadata/.test(rule)));
+	assert.ok(deny.includes('mcp__claude_ai_Figma__whoami'));
+	// A whole Figma server can't be denied without its read tools: its write tools are.
+	for (const prefix of ['mcp__figma-desktop__', 'mcp__figma-team__']) {
+		for (const tool of figmaWriteTools) assert.ok(deny.includes(prefix + tool), prefix + tool);
+	}
+	assert.ok(!deny.includes('mcp__figma-desktop') && !deny.includes('mcp__figma-team__*'));
+	// Rules for tools the run doesn't have (`--tools Read`) need no deny.
+	assert.ok(!deny.some((rule) => rule.startsWith('Bash') || rule === 'Read(//Users/someone/**)'));
+});
+
+test("userAllowRules reads the allow rules of the designer's Claude settings, and none from a broken file", async () => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'flow-claude-settings-'));
+	const settings = path.join(dir, 'settings.json');
+
+	try {
+		assert.deepEqual(await userAllowRules(dir), []);
+
+		await writeFile(settings, JSON.stringify({ permissions: { allow: ['mcp__other__write', 3, 'Read'] } }));
+		assert.deepEqual(await userAllowRules(dir), ['mcp__other__write', 'Read']);
+
+		await writeFile(settings, JSON.stringify({ permissions: { allow: 'mcp__other' } }));
+		assert.deepEqual(await userAllowRules(dir), []);
+
+		await writeFile(settings, '{ not json');
+		assert.deepEqual(await userAllowRules(dir), []);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test('reviewArgs never allows a tool that is not a Figma read tool', () => {

@@ -17,7 +17,7 @@ import type { CaptureStore } from './captures.ts';
 import { pngSize } from './captures.ts';
 import { claudeFailure, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
-import { parseReviewResult, reviewArgs, reviewPrompt, screenshotName } from './design-review-claude.ts';
+import { parseReviewResult, reviewArgs, reviewPrompt, screenshotName, userAllowRules } from './design-review-claude.ts';
 import type { ReviewAnswer } from './design-review-claude.ts';
 import type { DesignStore } from './design-store.ts';
 import { prefixesFromDenials } from './figma-tools.ts';
@@ -71,6 +71,7 @@ export function createDesignReviewManager({
 	emit,
 	dataDir,
 	runClaude = defaultRunClaude,
+	allowRules = userAllowRules,
 	now = () => new Date().toISOString(),
 }: {
 	projects: ProjectStore;
@@ -82,6 +83,8 @@ export function createDesignReviewManager({
 	/** The app's own data folder, which Claude may not read. */
 	dataDir: string;
 	runClaude?: RunClaude;
+	/** The allow rules of the designer's own Claude settings. */
+	allowRules?: () => Promise<string[]>;
 	now?: () => string;
 }) {
 	let current: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
@@ -137,7 +140,7 @@ export function createDesignReviewManager({
 			const compare = async (): Promise<{ result: RunResult; answer: ReviewAnswer }> => {
 				offered = await figma.allowed();
 
-				const args = reviewArgs({ prompt, folder: cwd, figmaTools: offered, dataDir });
+				const args = reviewArgs({ prompt, folder: cwd, figmaTools: offered, allowRules: await allowRules(), dataDir });
 				const result = await runClaude(args, { cwd, signal, timeoutMs });
 
 				return { result, answer: parseReviewResult(result.stdout, size) };

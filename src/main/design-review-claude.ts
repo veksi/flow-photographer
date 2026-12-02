@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind } from '../shared/types.ts';
 import { denyRules } from './claude.ts';
@@ -102,6 +104,48 @@ Answer problem "none" when you could compare. Otherwise:
 
 const figmaReadTool = /^(mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__)(get_screenshot|get_metadata)$/i;
 const folderPattern = /^\/[A-Za-z0-9._/-]+$/;
+const mcpRule = /^mcp__(.+?)(?:__(.*))?$/;
+
+/**
+ * The allow rules in the designer's own Claude settings, which `--setting-sources user` loads into a comparison.
+ * A file that is missing or can't be read gives none: Claude can't load it either.
+ */
+export async function userAllowRules(
+	configDir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
+): Promise<string[]> {
+	try {
+		const allow = JSON.parse(await readFile(path.join(configDir, 'settings.json'), 'utf8'))?.permissions?.allow;
+
+		return Array.isArray(allow) ? allow.filter((rule): rule is string => typeof rule === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * What to deny of the MCP tools the designer's settings allow, other than the Figma read tools. `--strict-mcp-config`
+ * would drop the claude.ai Figma connector too, so the other servers are shut out with deny rules, which beat allow
+ * rules: a whole server for any other server, the tool itself for a Figma tool, and the write tools for a whole
+ * Figma server, which can't be denied without its read tools.
+ */
+function mcpDenies(allowRules: string[]): { rules: string[]; figmaPrefixes: string[] } {
+	const rules: string[] = [];
+	const figmaPrefixes: string[] = [];
+
+	for (const rule of allowRules) {
+		const match = mcpRule.exec(rule);
+
+		if (!match || figmaReadTool.test(rule)) continue;
+
+		const [, server, tool] = match;
+
+		if (!/figma/i.test(server)) rules.push(`mcp__${server}`);
+		else if (tool === undefined || tool === '*') figmaPrefixes.push(`mcp__${server}__`);
+		else rules.push(rule);
+	}
+
+	return { rules, figmaPrefixes };
+}
 
 /**
  * The `claude` arguments for a comparison. `--allowedTools` is split on commas and spaces, so the folder may
@@ -111,6 +155,7 @@ export function reviewArgs({
 	prompt,
 	folder,
 	figmaTools,
+	allowRules,
 	dataDir,
 	home = homedir(),
 }: {
@@ -119,6 +164,8 @@ export function reviewArgs({
 	folder: string;
 	/** The Figma connector's read tools to allow; any other name is left out. */
 	figmaTools: string[];
+	/** The allow rules of the designer's own Claude settings: any MCP tool they let in is denied again. */
+	allowRules: string[];
 	/** The app's data folder, which Claude may not read. */
 	dataDir: string;
 	/** The designer's home folder; the default is this Mac's. */
@@ -131,7 +178,8 @@ export function reviewArgs({
 	}
 
 	const tools = figmaTools.filter((tool) => figmaReadTool.test(tool));
-	const prefixes = new Set(tools.map((tool) => figmaReadTool.exec(tool)![1]));
+	const mcp = mcpDenies(allowRules);
+	const prefixes = new Set([...tools.map((tool) => figmaReadTool.exec(tool)![1]), ...mcp.figmaPrefixes]);
 	// `--setting-sources user` brings in the designer's own allow rules; a deny beats them.
 	const figmaDenies = [...prefixes].flatMap((prefix) => figmaWriteTools.map((tool) => prefix + tool));
 	// Nor may they let Claude read the home folder, unless the screenshot is in it: a deny would hide it too.
@@ -151,7 +199,9 @@ export function reviewArgs({
 		'--permission-mode',
 		'dontAsk',
 		'--settings',
-		JSON.stringify({ permissions: { deny: [...denyRules([dataDir]), ...homeDenies, ...figmaDenies] } }),
+		JSON.stringify({
+			permissions: { deny: [...new Set([...denyRules([dataDir]), ...homeDenies, ...figmaDenies, ...mcp.rules])] },
+		}),
 		// Only the designer's own settings, which hold the Figma connector; never a project's hooks.
 		'--setting-sources',
 		'user',
