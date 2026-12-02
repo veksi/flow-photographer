@@ -38,9 +38,6 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 export type FlowStore = ReturnType<typeof createFlowStore>;
 
-/** What one scan may return. */
-export const maxFlows = 40;
-export const maxScreens = 15;
 export const maxName = 120;
 /** The longest start path a flow may have, one limit for the scan, the editor and a share. */
 export const maxStart = 2000;
@@ -125,7 +122,7 @@ export function parseScanResult(
 
 	const parsed: ScannedFlow[] = [];
 
-	for (const flow of flows.slice(0, maxFlows)) {
+	for (const flow of flows.slice(0, maxStoredFlows)) {
 		const name = text(flow?.name);
 		// One past the limit, so a start that is too long is refused rather than cut.
 		const start = text(flow?.start, maxStart + 1);
@@ -136,7 +133,7 @@ export function parseScanResult(
 
 		const screens: ScannedScreen[] = [];
 
-		for (const screen of flow.screens.slice(0, maxScreens)) {
+		for (const screen of flow.screens.slice(0, maxStoredScreens)) {
 			const screenName = text(screen?.name);
 
 			if (!screenName || !screenKinds.includes(screen?.kind)) {

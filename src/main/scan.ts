@@ -3,11 +3,11 @@ import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/type
 import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
-import { isStartPath, maxFiles, maxFlows, maxScreens, parseScanResult } from './flows.ts';
+import { isStartPath, maxFiles, parseScanResult } from './flows.ts';
 import { createProber } from './probe.ts';
 import type { Prober, ProbeResult } from './probe.ts';
 import type { ScanSummary } from './merge-scan.ts';
-import { parseKey } from './merge-scan.ts';
+import { maxStoredFlows, maxStoredScreens, parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { detectStacks } from './stack.ts';
@@ -117,7 +117,7 @@ Read the code (routes, pages, navigation, route guards) and return the app's use
 
 Also return sharedFiles: up to ${maxFiles} paths of files a change to which changes every screen, such as global styles, the theme, translation files, the main layout and package.json.
 
-Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxFlows} flows and ${maxScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.${stacks.map((stack) => `\n\n${stackHints[stack]}`).join('')}
+Rules: only read files. Never open .env files, keys or credentials. Return at most ${maxStoredFlows} flows and ${maxStoredScreens} screens per flow. Leave out debug and error pages unless they belong to a flow.${stacks.map((stack) => `\n\n${stackHints[stack]}`).join('')}
 
 Existing list (JSON):
 ${JSON.stringify(existing)}

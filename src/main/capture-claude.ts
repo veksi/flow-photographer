@@ -6,7 +6,7 @@ import { describeStep } from '../shared/recipe-text.ts';
 import { maskString } from './capture-tools/mask.ts';
 import { toolNames } from './capture-tools/tools.ts';
 import { readOnlyArgs } from './claude.ts';
-import { maxScreens } from './flows.ts';
+import { maxStoredScreens } from './merge-scan.ts';
 import { writeAtomic } from './storage.ts';
 
 /**
@@ -158,7 +158,7 @@ export function parseCaptureResult(
 
 	const parsed: { id: string; outcome: 'reached' | 'couldnt'; reason: string }[] = [];
 
-	for (const screen of screens.slice(0, maxScreens)) {
+	for (const screen of screens.slice(0, maxStoredScreens)) {
 		const id = text(screen?.id, 200);
 		const outcome = screen?.outcome;
 

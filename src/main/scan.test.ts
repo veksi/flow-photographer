@@ -7,7 +7,8 @@ import type { FlowList, ScanEvent } from '../shared/types.ts';
 import { createProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { accessValues, screenKinds } from '../shared/types.ts';
-import { createFlowStore, maxFlows, maxScreens } from './flows.ts';
+import { createFlowStore } from './flows.ts';
+import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
@@ -71,7 +72,7 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 	// The schema and the prompt state the same values and limits the store checks.
 	assert.deepEqual(flow.access.enum, [...accessValues]);
 	assert.deepEqual(flow.screens.items.properties.kind.enum, [...screenKinds]);
-	assert.ok(String(args[1]).includes(`at most ${maxFlows} flows and ${maxScreens} screens per flow`));
+	assert.ok(String(args[1]).includes(`at most ${maxStoredFlows} flows and ${maxStoredScreens} screens per flow`));
 	assert.match(String(args[1]), /"log-in"/);
 	assert.match(String(args[1]), /"form"/);
 	assert.match(String(args[1]), /Never open \.env files/);

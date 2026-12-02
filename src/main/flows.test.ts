@@ -8,7 +8,7 @@ import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
 import { checkFlowList } from './flow-check.ts';
 import { createFlowStore, maxFiles, parseScanResult, repoPaths } from './flows.ts';
-import { flowKey, maxStoredFlows, mergeScan, screenKey } from './merge-scan.ts';
+import { flowKey, maxStoredFlows, maxStoredScreens, mergeScan, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 const now = '2026-11-27T10:00:00.000Z';
@@ -86,19 +86,67 @@ test('parseScanResult reads structured output and rejects anything else', () => 
 	assert.equal(bad.ok, false);
 });
 
-test('parseScanResult caps sizes and trims text', () => {
-	const many = Array.from({ length: 60 }, (_, i) => ({
+test('parseScanResult trims text', () => {
+	const many = Array.from({ length: 2 }, (_, i) => ({
 		name: ` Flow ${i} `,
 		start: '/x',
 		access: 'unknown',
-		screens: Array.from({ length: 30 }, (_, j) => ({ name: `S${j}`, kind: 'page' })),
+		screens: [{ name: ' S0 ', kind: 'page' }],
 	}));
 	const result = parseScanResult(JSON.stringify({ structured_output: { flows: many } }));
 
 	assert.ok(result.ok);
-	assert.equal(result.flows.length, 40);
-	assert.equal(result.flows[0]?.screens.length, 15);
 	assert.equal(result.flows[0]?.name, 'Flow 0');
+	assert.equal(result.flows[0]?.screens[0]?.name, 'S0');
+});
+
+test('parseScanResult keeps 41 flows and 16 screens, and stops at the stored-list caps', () => {
+	const flowsOf = (count: number, screenCount: number) =>
+		Array.from({ length: count }, (_, i) => ({
+			name: `Flow ${i}`,
+			start: '/x',
+			access: 'unknown',
+			screens: Array.from({ length: screenCount }, (_, j) => ({ name: `S${j}`, kind: 'page' })),
+		}));
+	const some = parseScanResult(JSON.stringify({ structured_output: { flows: flowsOf(41, 16) } }));
+
+	assert.ok(some.ok);
+	assert.equal(some.flows.length, 41);
+	assert.equal(some.flows[0]?.screens.length, 16);
+
+	const over = parseScanResult(
+		JSON.stringify({ structured_output: { flows: flowsOf(maxStoredFlows + 10, maxStoredScreens + 10) } })
+	);
+
+	assert.ok(over.ok);
+	assert.equal(over.flows.length, maxStoredFlows);
+	assert.equal(over.flows[0]?.screens.length, maxStoredScreens);
+});
+
+test('a Refresh after a scan of 41 flows marks none of them missing', async () => {
+	const store = await freshStore();
+	const flows: ScannedFlow[] = Array.from({ length: 41 }, (_, i) => ({
+		id: `flow-${i}`,
+		name: `Flow ${i}`,
+		start: '/x',
+		access: 'unknown',
+		screens: [{ id: 'main', name: 'Main', kind: 'page' }],
+	}));
+
+	await store.applyScan(projectId, flows, now);
+	assert.equal((await store.get(projectId)).flows.length, 41);
+
+	const again = parseScanResult(JSON.stringify({ structured_output: { flows } }));
+
+	assert.ok(again.ok);
+
+	const { list } = await store.applyScan(projectId, again.flows, now);
+
+	assert.equal(list.flows.length, 41);
+	assert.deepEqual(
+		list.flows.filter((flow) => flow.missing),
+		[]
+	);
 });
 
 test('parseScanResult refuses a flow whose start is //other.example/x', () => {
