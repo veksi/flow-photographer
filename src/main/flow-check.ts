@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type { Flow, Screen, SharedFlowList } from '../shared/types.ts';
-import { isStartPath, maxName, repoPaths } from './flows.ts';
+import { isStartPath, maxName, repoPaths } from './flow-limits.ts';
 import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 
 /**

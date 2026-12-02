@@ -15,8 +15,8 @@ import type {
 	SharedFlowList,
 	Similar,
 } from '../shared/types.ts';
-import { isLocalPath } from './capture-tools/recipe.ts';
 import { checkFlowList } from './flow-check.ts';
+import { maxFiles, maxName, maxStart, isStartPath, repoPaths } from './flow-limits.ts';
 import { slug, uniqueId } from './flow-ids.ts';
 import { maxStoredFlows, maxStoredScreens, mergeScan, newFlow, newScreen } from './merge-scan.ts';
 import { uuidPattern } from './projects.ts';
@@ -38,13 +38,7 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 export type FlowStore = ReturnType<typeof createFlowStore>;
 
-export const maxName = 120;
-/** The longest start path a flow may have, one limit for the scan, the editor and a share. */
-export const maxStart = 2000;
 const maxReason = 200;
-/** What one flow, or the shared list, may name: the longest file list and path the store keeps. */
-export const maxFiles = 30;
-const maxPath = 300;
 
 const emptyList = (): FlowList => ({
 	scannedAt: null,
@@ -55,39 +49,7 @@ const emptyList = (): FlowList => ({
 	sharedFiles: [],
 });
 
-/** A start is a path on the test address: one slash first, no host, backslash or control character. */
-export const isStartPath = (value: unknown): value is string => isLocalPath(value) && value.length <= maxStart;
-
 const text = (value: unknown, max = maxName): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-
-/**
- * The file paths in a scan answer, cleaned so they can be matched against `git diff` output: strings
- * only, trimmed, a leading `./` and trailing slashes dropped. Refused: an absolute path, one with a `.`
- * or `..` segment (a lone `.` would be the whole repo) or a backslash (git names files with `/`), an
- * empty one and one over 300 characters. Repeats are dropped and the first 30 kept. Anything that is
- * not a list gives `[]`.
- */
-export function repoPaths(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-
-	const paths = new Set<string>();
-
-	for (const entry of value) {
-		if (typeof entry !== 'string') continue;
-
-		const file = entry
-			.trim()
-			.replace(/^(\.\/)+/, '')
-			.replace(/\/+$/, '');
-
-		if (!file || file.length > maxPath || file.startsWith('/') || file.includes('\\')) continue;
-		if (file.split('/').some((part) => part === '.' || part === '..')) continue;
-		paths.add(file);
-		if (paths.size === maxFiles) break;
-	}
-
-	return [...paths];
-}
 
 /** The hidden item Claude says a scanned item duplicates: kept only with both an id and a reason. */
 function similar(value: any): { similarTo: Similar } | undefined {

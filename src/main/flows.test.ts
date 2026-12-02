@@ -7,7 +7,8 @@ import type { Access, Flow, FlowEdit, FlowList, ScannedFlow } from '../shared/ty
 import { slug } from './flow-ids.ts';
 import type { FlowStore } from './flows.ts';
 import { checkFlowList } from './flow-check.ts';
-import { createFlowStore, maxFiles, parseScanResult, repoPaths } from './flows.ts';
+import { maxFiles, repoPaths } from './flow-limits.ts';
+import { createFlowStore, parseScanResult } from './flows.ts';
 import { flowKey, maxStoredFlows, maxStoredScreens, mergeScan, screenKey } from './merge-scan.ts';
 
 const projectId = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
