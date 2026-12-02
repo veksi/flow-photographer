@@ -125,8 +125,22 @@ test('a folder that is not a git repo has no commit', async (t) => {
 	assert.deepEqual(await comparedCommit(path.join(folder, 'gone')), { commit: null, fetchFailed: false });
 });
 
-test('git never asks for a password', () => {
-	assert.equal(gitEnv.GIT_TERMINAL_PROMPT, '0');
-	assert.equal(gitEnv.GCM_INTERACTIVE, 'never');
-	assert.match(String(gitEnv.GIT_SSH_COMMAND), /BatchMode=yes/);
+test('git never asks for a password, and always speaks English', () => {
+	const env = gitEnv();
+
+	assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+	assert.equal(env.GCM_INTERACTIVE, 'never');
+	assert.match(String(env.GIT_SSH_COMMAND), /BatchMode=yes/);
+	assert.equal(env.LC_ALL, 'C');
+});
+
+test("git's environment is read when it is used, so a PATH set after the import counts", (t) => {
+	const before = process.env.PATH;
+
+	t.after(() => {
+		process.env.PATH = before;
+	});
+	process.env.PATH = '/after/the/import:/usr/bin';
+
+	assert.equal(gitEnv().PATH, '/after/the/import:/usr/bin');
 });

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { ApplyUpdateResult, UpdateStatus } from '../shared/types.ts';
-import { gitEnv } from './git.ts';
+import { git as runGit } from './git.ts';
 import { run } from './run.ts';
 import type { RunResult } from './run.ts';
 
@@ -21,7 +21,7 @@ export function createUpdater(
 	install: () => Promise<RunResult> = () =>
 		run('pnpm', ['install', '--frozen-lockfile'], { cwd: root, timeoutMs: 300_000 })
 ) {
-	const git = (...args: string[]) => run('git', args, { cwd: root, env: gitEnv, timeoutMs: 60_000 });
+	const git = (...args: string[]) => runGit(root, args);
 
 	/**
 	 * Fetches and says whether a newer version is on GitHub. Never changes the clone.

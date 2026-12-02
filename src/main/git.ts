@@ -2,22 +2,22 @@ import { run } from './run.ts';
 import type { RunResult } from './run.ts';
 
 /**
- * Git never waits for a password or a passphrase, and Git Credential Manager opens no login window: a fetch that
- * needs one fails instead.
+ * The environment git runs in, read when git is run so the PATH the login shell gave the app counts. Git never
+ * waits for a password or a passphrase, and Git Credential Manager opens no login window: a fetch that needs one
+ * fails instead. Git's messages are in English whatever the Mac's language, so a failure can be told apart by its
+ * message.
  */
-export const gitEnv: NodeJS.ProcessEnv = {
+export const gitEnv = (): NodeJS.ProcessEnv => ({
 	...process.env,
 	GIT_TERMINAL_PROMPT: '0',
 	GCM_INTERACTIVE: 'never',
 	GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
-};
+	LC_ALL: 'C',
+});
 
 export type Git = (cwd: string, args: string[]) => Promise<RunResult>;
 
-/** Git's messages in English whatever the Mac's language, so a failure can be told apart by its message. */
-const englishGitEnv: NodeJS.ProcessEnv = { ...gitEnv, LC_ALL: 'C' };
-
-export const git: Git = (cwd, args) => run('git', args, { cwd, env: englishGitEnv, timeoutMs: 60_000 });
+export const git: Git = (cwd, args) => run('git', args, { cwd, env: gitEnv(), timeoutMs: 60_000 });
 
 /**
  * The fetch runs none of the app repo's hooks (its `core.hooksPath` may point at tracked scripts), starts no

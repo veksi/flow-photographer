@@ -13,6 +13,7 @@ import { createDesignStore } from './design-store.ts';
 import { devUrl } from './dev-url.ts';
 import { createFigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
+import { git } from './git.ts';
 import {
 	captureScope,
 	conflictChoice,
@@ -398,7 +399,7 @@ function createBuildWindow() {
 }
 
 async function head() {
-	const result = await run('git', ['rev-parse', 'HEAD'], { cwd: appRoot });
+	const result = await git(appRoot, ['rev-parse', 'HEAD']);
 
 	return result.ok && result.stdout !== '' ? result.stdout : null;
 }

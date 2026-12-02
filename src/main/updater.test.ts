@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -210,4 +210,40 @@ test('currentCommit is the short commit of the clone', async () => {
 
 	assert.match(short, /^[0-9a-f]{7,}$/);
 	assert.ok((await head(app)).startsWith(short));
+});
+
+test("the error line is git's English message, whatever the Mac's language", async (t) => {
+	const { updater } = await setup();
+	// A stand-in `git` that answers in German unless it is told to speak English, as a translated git would.
+	const bin = await mkdtemp(path.join(tmpdir(), 'flow-fake-git-'));
+	const fake = path.join(bin, 'git');
+
+	await writeFile(
+		fake,
+		`#!/bin/sh
+case "$1" in
+	remote) exit 0 ;;
+esac
+if [ "$LC_ALL" = "C" ]; then echo "fatal: unable to access the remote" >&2; else echo "fatal: Zugriff auf das Remote nicht moeglich" >&2; fi
+exit 1
+`
+	);
+	await chmod(fake, 0o755);
+
+	const saved = { PATH: process.env.PATH, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL };
+
+	t.after(() => {
+		for (const [name, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+	});
+	process.env.PATH = `${bin}:${saved.PATH}`;
+	process.env.LANG = 'de_DE.UTF-8';
+	delete process.env.LC_ALL;
+
+	assert.deepEqual(await updater.checkForUpdate(), {
+		state: 'offline',
+		message: "Couldn't reach GitHub (fatal: unable to access the remote).",
+	});
 });

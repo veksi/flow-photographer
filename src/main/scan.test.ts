@@ -20,6 +20,9 @@ const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
 	stdout: JSON.stringify({ structured_output: { flows, sharedFiles } }),
 });
 
+/** The folders every scan denies in these tests. */
+const dataFolders = ['/tmp/data'];
+
 test('scanArgs runs Claude read-only, without env files, and passes the existing ids', () => {
 	const args = scanArgs(
 		{
@@ -48,7 +51,8 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 				},
 			],
 		},
-		[]
+		[],
+		dataFolders
 	);
 	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
@@ -98,7 +102,7 @@ const emptyList: FlowList = {
 };
 
 test('the scan asks for files per flow and for sharedFiles', () => {
-	const args = scanArgs(emptyList, []);
+	const args = scanArgs(emptyList, [], dataFolders);
 	const schema = JSON.parse(String(args[args.indexOf('--json-schema') + 1]));
 	const paths = { type: 'array', items: { type: 'string' }, maxItems: 30 };
 	const prompt = String(args[1]);
@@ -195,7 +199,8 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 					{ ...flow, id: 'gone', name: 'Gone', state: 'deleted', screens: [] },
 				],
 			},
-			[]
+			[],
+			dataFolders
 		)[1]
 	);
 	const existing = JSON.parse(prompt.split('Existing list (JSON):\n')[1]?.split('\n')[0] ?? 'null');
@@ -232,7 +237,7 @@ test('the prompt lists refused and pending items with their ids, and says to reu
 		conflicts: [pending],
 		resolved: [flowKey('sign-2', '/sign/new'), screenKey('checkout', 'no-items', ' Empty Cart ')],
 	};
-	const args = scanArgs(list, []);
+	const args = scanArgs(list, [], dataFolders);
 	const prompt = String(args[1]);
 	const remembered = JSON.parse(prompt.split('Remembered items (JSON):\n')[1]?.split('\n')[0] ?? 'null');
 
@@ -246,7 +251,7 @@ test('the prompt lists refused and pending items with their ids, and says to reu
 	assert.match(prompt, /return it with exactly the id listed below/);
 
 	// The arguments that keep the scan read-only are the same as for an empty list.
-	const plain = scanArgs(emptyList, []);
+	const plain = scanArgs(emptyList, [], dataFolders);
 
 	assert.deepEqual(
 		args.filter((_, i) => i !== 1),
@@ -272,7 +277,7 @@ test('doneMessage says what the scan added', () => {
 });
 
 test('scanArgs adds a hint for each stack and nothing for the others', () => {
-	const prompt = (stacks: Parameters<typeof scanArgs>[1]) => String(scanArgs(emptyList, stacks)[1]);
+	const prompt = (stacks: Parameters<typeof scanArgs>[1]) => String(scanArgs(emptyList, stacks, dataFolders)[1]);
 	const others = /middleware\.ts|vue-router|createBrowserRouter|definePageMeta/;
 
 	assert.match(prompt(['angular']), /This project uses Angular\./);
@@ -334,6 +339,7 @@ async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]>
 	const manager = createScanManager({
 		projects,
 		flows,
+		dataDir,
 		emit: (event) => events.push(event),
 		runClaude: async (args, options) => {
 			calls.push({ command: 'claude', args, cwd: options.cwd });
@@ -683,7 +689,7 @@ test('cancelling while the stack is checked stops before Claude runs', async () 
 });
 
 test("the scan also denies the app's data folder", () => {
-	const args = scanArgs(emptyList, [], ['/tmp/data']);
+	const args = scanArgs(emptyList, [], dataFolders);
 	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
 
 	assert.ok(deny.includes('Read(//tmp/data/**)'));
@@ -699,4 +705,16 @@ test("a scan run by the app denies Claude the app's data folder", async () => {
 	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
 
 	assert.ok(deny.includes('Read(//tmp/app-data/**)'));
+});
+
+test('a scan is never built without the folders it denies', () => {
+	// Checked by `pnpm typecheck`, which covers this file; never called, so nothing runs.
+	const compileOnly = () => {
+		// @ts-expect-error The deny folders are required: a scan that forgets them would let Claude read the app's data.
+		scanArgs(emptyList, []);
+		// @ts-expect-error The data folder is required too.
+		createScanManager({ projects: {} as never, flows: {} as never, emit: () => {} });
+	};
+
+	assert.equal(typeof compileOnly, 'function');
 });

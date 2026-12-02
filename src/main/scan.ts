@@ -135,7 +135,7 @@ Do not return these flow ids, which the designer deleted earlier: ${JSON.stringi
  *
  * `list` is the current list, so Claude can reuse its ids. `stacks` tell it where the routes live.
  */
-export function scanArgs(list: FlowList, stacks: Stack[], denyFolders: string[] = []): string[] {
+export function scanArgs(list: FlowList, stacks: Stack[], denyFolders: string[]): string[] {
 	return readOnlyArgs({ prompt: prompt(list, stacks), schema, denyFolders });
 }
 
@@ -205,7 +205,7 @@ export function createScanManager({
 	createProber?: () => Prober;
 	detect?: (appRepo: string) => Promise<Stack[]>;
 	/** The app's own data folder, which Claude may not read. */
-	dataDir?: string;
+	dataDir: string;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -279,7 +279,7 @@ export function createScanManager({
 
 			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			const result = await runClaude(scanArgs(before, stacks, dataDir ? [dataDir] : []), {
+			const result = await runClaude(scanArgs(before, stacks, [dataDir]), {
 				cwd: project.appRepo,
 				signal,
 			});
