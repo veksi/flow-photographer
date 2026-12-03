@@ -42,6 +42,8 @@ export interface FigmaNodeSubset {
 	readonly parent: FigmaParentSubset | null;
 }
 export interface FigmaParentSubset extends FigmaNodeSubset {
+	/** Of a frame: `'NONE'` unless it lays out its children itself. */
+	readonly layoutMode?: string;
 	readonly children: readonly FigmaNodeSubset[];
 	appendChild(child: FigmaNodeSubset): void;
 }
@@ -101,7 +103,18 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 	const designFrame = async (id: string) => {
 		if (!designs.has(id)) {
 			const node = await figma.getNodeByIdAsync(id);
-			designs.set(id, node && node.parent ? node : null);
+			const parent = node?.parent ?? null;
+			// Only beside a design that sits on a page, in a section or in a frame without auto layout: anywhere else a
+			// frame cannot be added, or adding it would move the designer's own nodes.
+			const usable =
+				node !== null &&
+				node.type !== 'PAGE' &&
+				node.type !== 'DOCUMENT' &&
+				parent !== null &&
+				(parent.type === 'PAGE' ||
+					parent.type === 'SECTION' ||
+					(parent.type === 'FRAME' && parent.layoutMode === 'NONE'));
+			designs.set(id, usable ? node : null);
 		}
 		return designs.get(id) ?? null;
 	};

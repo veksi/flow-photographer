@@ -12,6 +12,8 @@ export class FakeNode implements FigmaSectionSubset, FigmaFrameSubset {
 	readonly type: string;
 	parent: FakeNode | null = null;
 	readonly children: FakeNode[] = [];
+	/** As Figma's frames; a test sets it to make one lay out its children. */
+	layoutMode = 'NONE';
 	#world: World;
 	#name: string;
 	#x = 0;
@@ -89,6 +91,7 @@ export class FakeNode implements FigmaSectionSubset, FigmaFrameSubset {
 	}
 
 	appendChild(child: FakeNode) {
+		if (this.type === 'DOCUMENT' || this.type === 'TEXT') throw new Error(`A ${this.type} node cannot hold children.`);
 		child.#log('parent');
 		child.#detach();
 		child.parent = this;

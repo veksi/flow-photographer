@@ -201,6 +201,68 @@ test('script: a design link that is not in this file leaves the frame in the sec
 	assert.equal(fake.node(result.frames[0].nodeId)?.x, 80);
 });
 
+test('script: a design id that is a page, or sits in a text node, leaves the frame in the section', async () => {
+	for (const kind of ['PAGE', 'TEXT']) {
+		const fake = fakeFigma();
+		const page = fake.page('Shots');
+		const design =
+			kind === 'PAGE' ? page : fake.add(fake.add(page, 'TEXT', { name: 'Notes' }), 'FRAME', { name: 'Home' });
+		fake.changes.length = 0;
+
+		const result = await runScript(fake, dataOf([flowOf([screenOf('s1', 1, 'Home', { designId: design.id })])]));
+
+		const section = result.sections[0].nodeId;
+		assert.deepEqual(
+			result.frames.map((frame) => [fake.node(frame.nodeId)?.parent?.id, fake.node(frame.nodeId)?.x]),
+			[
+				[section, 80],
+				[section, 1600],
+			],
+			kind
+		);
+		assert.ok(!fake.changes.some((change) => change.startsWith(`${design.id} `)), kind);
+	}
+});
+
+test('script: a design inside an auto-layout frame leaves the frame in the section and the parent alone', async () => {
+	const fake = fakeFigma();
+	const stack = fake.add(fake.page('Shots'), 'FRAME', { name: 'Stack', width: 3000, height: 1000 });
+	stack.layoutMode = 'VERTICAL';
+	const design = fake.add(stack, 'FRAME', { name: 'Home', width: 1440, height: 800 });
+	fake.changes.length = 0;
+
+	const result = await runScript(fake, dataOf([flowOf([screenOf('s1', 1, 'Home', { designId: design.id })])]));
+
+	assert.ok(result.frames.every((frame) => fake.node(frame.nodeId)?.parent?.id === result.sections[0].nodeId));
+	assert.deepEqual(
+		stack.children.map((node) => node.id),
+		[design.id]
+	);
+	assert.ok(!fake.changes.some((change) => change.startsWith(`${stack.id} `) || change.startsWith(`${design.id} `)));
+});
+
+test('script: a design inside a frame without auto layout still gets the screenshot beside it', async () => {
+	const fake = fakeFigma();
+	const board = fake.add(fake.page('Shots'), 'FRAME', { name: 'Board', width: 9000, height: 3000 });
+	const design = fake.add(board, 'FRAME', { name: 'Home', x: 10, y: 20, width: 1440, height: 800 });
+
+	const result = await runScript(fake, dataOf([flowOf([screenOf('s1', 1, 'Home', { designId: design.id })])]));
+
+	const first = fake.node(result.frames[0].nodeId);
+	assert.deepEqual([first?.parent?.id, first?.x, first?.y], [board.id, 1530, 20]);
+});
+
+test('fake: appending into a text node or the document throws', () => {
+	const fake = fakeFigma();
+	const text = fake.add(fake.page('Shots'), 'TEXT');
+	const frame = fake.figma.createFrame();
+	assert.throws(() => text.appendChild(frame as never), /cannot hold/);
+	assert.throws(
+		() => (fake.page('Shots').parent as NonNullable<typeof text.parent>).appendChild(frame as never),
+		/cannot hold/
+	);
+});
+
 test('script: other nodes on the page are never touched', async () => {
 	const fake = fakeFigma();
 	const page = fake.page('Shots');
