@@ -35,6 +35,10 @@ import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
 import { testPng } from './testing/png.ts';
+import { planLine, resultLine } from './testing/streams.ts';
+import { memoryHub } from './testing/usage.ts';
+import type { UsageHub } from './usage.ts';
+import { stopText } from './usage.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
 const oneVariant: Variants = { widths: [1440], themes: ['light'], languages: [] };
@@ -129,6 +133,7 @@ async function setup(
 		runClaude?: RunClaude;
 		/** The app's settings; by default the manager's own defaults. */
 		settings?: () => Promise<AppSettings>;
+		usage?: UsageHub;
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
@@ -213,6 +218,7 @@ async function setup(
 		},
 		now: () => '2026-11-30T12:00:00.000Z',
 		...(options.settings ? { settings: options.settings } : {}),
+		...(options.usage ? { usage: options.usage } : {}),
 	});
 
 	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
@@ -778,49 +784,51 @@ function saveDefault(
 	});
 }
 
+const changeHandlers: Record<'a' | 'c', Handler> = {
+	a: async (job, deps) => {
+		await saveDefault(
+			deps.captures,
+			job.project.id,
+			job.project.screenshotFolder,
+			{ flowId: 'a', screenId: 'x' },
+			1,
+			changedPng,
+			deps.now()
+		);
+		await saveDefault(
+			deps.captures,
+			job.project.id,
+			job.project.screenshotFolder,
+			{ flowId: 'a', screenId: 'y' },
+			2,
+			testPng(100, 100),
+			deps.now()
+		);
+
+		return { taken: 2, images: 2 };
+	},
+	c: async (job, deps) => {
+		await saveDefault(
+			deps.captures,
+			job.project.id,
+			job.project.screenshotFolder,
+			{ flowId: 'c', screenId: 'z' },
+			1,
+			testPng(100, 100),
+			deps.now()
+		);
+
+		return { taken: 1, images: 1 };
+	},
+};
+
 /**
  * Before the run, `a/x` and `a/y` have a capture from the day before; `c/z` has none. The run takes `a/x` changed,
  * `a/y` the same and `c/z` for the first time.
  */
 async function changeSetup(t: TestContext, options: Parameters<typeof setup>[2] = {}): Promise<Setup> {
 	const s = await setup(t, changeFlows(), {
-		handlers: {
-			a: async (job, deps) => {
-				await saveDefault(
-					deps.captures,
-					job.project.id,
-					job.project.screenshotFolder,
-					{ flowId: 'a', screenId: 'x' },
-					1,
-					changedPng,
-					deps.now()
-				);
-				await saveDefault(
-					deps.captures,
-					job.project.id,
-					job.project.screenshotFolder,
-					{ flowId: 'a', screenId: 'y' },
-					2,
-					testPng(100, 100),
-					deps.now()
-				);
-
-				return { taken: 2, images: 2 };
-			},
-			c: async (job, deps) => {
-				await saveDefault(
-					deps.captures,
-					job.project.id,
-					job.project.screenshotFolder,
-					{ flowId: 'c', screenId: 'z' },
-					1,
-					testPng(100, 100),
-					deps.now()
-				);
-
-				return { taken: 1, images: 1 };
-			},
-		},
+		handlers: changeHandlers,
 		...options,
 	});
 	const folder = path.join(s.root, 'shots');
@@ -1127,4 +1135,151 @@ test('a capture runs on the default models without settings', async (t) => {
 	assert.equal(s.deps[0]?.model, 'sonnet');
 	assert.ok(args.includes('--model'));
 	assert.equal(args[args.indexOf('--model') + 1], 'haiku');
+});
+
+/** A flow handler that starts Claude once, on the flow's model, before it does its own part. */
+const withClaude =
+	(handler: Handler): Handler =>
+	async (job, deps) => {
+		await deps.runClaude(['-p', 'Reach the screens', '--model', deps.model], {
+			cwd: job.project.appRepo ?? '',
+			signal: job.signal,
+		});
+
+		return handler(job, deps);
+	};
+
+/** A `claude` that reports its usage and the plan, and explains when it is the explain run. */
+const streaming = (five: (call: number) => number[]): RunClaude & { calls: number } => {
+	const run = Object.assign(
+		(async (args, options) => {
+			run.calls += 1;
+
+			const model = args[args.indexOf('--model') + 1] ?? '';
+			const structured = options.cwd.includes('flow-explain-') ? { screens: [{ n: 1, line: 'A square is new.' }] } : {};
+			const result = resultLine({ model, input: 1000, output: 100, costUsd: 0.25, turns: 3, structured });
+
+			for (const used of five(run.calls)) options.onLine?.(planLine({ five: used }));
+			if (options.signal.aborted) return { ok: false, code: null, stdout: '', stderr: '' };
+			options.onLine?.(result);
+
+			return { ok: true, code: 0, stderr: '', stdout: result };
+		}) as RunClaude,
+		{ calls: 0 }
+	);
+
+	return run;
+};
+
+/** The change run, with each flow starting Claude once and the explanation after them. */
+function usageSetup(t: TestContext, hub: UsageHub, five: (call: number) => number[]) {
+	return changeSetup(t, {
+		usage: hub,
+		runClaude: streaming(five),
+		handlers: { a: withClaude(changeHandlers.a), c: withClaude(changeHandlers.c) },
+	});
+}
+
+test('a capture run counts its flows and explain in one usage line', async (t) => {
+	const { hub, lines, live } = memoryHub();
+	const s = await usageSetup(t, hub, (call) => [[0.11], [0.12], [0.13]][call - 1] ?? []);
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(s.claude.length, 3, 'two flows and the explanation');
+	assert.equal(lines.length, 1);
+	assert.deepEqual(
+		lines.map((line) => [line.job, line.projectId, line.outcome, line.turns]),
+		[['capture', s.projectId, 'done', 9]]
+	);
+	assert.deepEqual(lines[0]?.models, {
+		sonnet: { input: 2000, output: 200, cacheCreate: 0, cacheRead: 0, costUsd: 0.5 },
+		haiku: { input: 1000, output: 100, cacheCreate: 0, cacheRead: 0, costUsd: 0.25 },
+	});
+	assert.equal(lines[0]?.planStart?.fiveHour?.utilization, 0.11);
+	assert.equal(lines[0]?.planEnd?.fiveHour?.utilization, 0.13);
+	assert.equal(new Set(live.map((event) => event.runId)).size, 1, 'one run');
+	assert.equal(live.at(-1)?.done, true);
+});
+
+test("the run summary carries the run's usage", async (t) => {
+	const { hub } = memoryHub();
+	const s = await usageSetup(t, hub, (call) => [[0.11], [0.12], [0.13]][call - 1] ?? []);
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	const usage = last(s)?.summary?.usage;
+
+	assert.deepEqual(usage && [usage.tokens, usage.turns, usage.costUsd, usage.share, usage.stopped], [
+		3300,
+		9,
+		0.75,
+		2,
+		null,
+	]);
+	assert.deepEqual(Object.keys(usage?.models ?? {}), ['sonnet', 'haiku']);
+	assert.deepEqual((await s.captures.get(s.projectId)).lastRun, last(s)?.summary);
+});
+
+test('a run that needed no Claude has no usage in its summary, and no usage line', async (t) => {
+	const { hub, lines } = memoryHub();
+	const s = await setup(t, some, { usage: hub, handlers: { a: () => ({ taken: 1 }) } });
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.ok(last(s)?.summary && !('usage' in last(s)!.summary!));
+	assert.deepEqual(lines, []);
+});
+
+test('a stopped capture skips the explain and records stopped', async (t) => {
+	const { hub, lines, warnings } = memoryHub();
+	const s = await usageSetup(t, hub, () => [0, 0.5]);
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	const summary = last(s)?.summary;
+
+	assert.equal(s.claude.length, 1, 'neither the next flow nor the explanation started Claude');
+	assert.equal(s.jobs.length, 1);
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.ok(last(s)?.message?.startsWith(stopText(50)), last(s)?.message);
+	assert.deepEqual(summary && [summary.cancelled, summary.explain, summary.usage?.stopped, summary.usage?.share], [
+		true,
+		'off',
+		'share',
+		50,
+	]);
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['stopped']
+	);
+	assert.deepEqual(
+		warnings.map((warning) => warning.kind),
+		['stopped']
+	);
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('a capture the designer cancels is logged as cancelled', async (t) => {
+	const { hub, lines } = memoryHub();
+	const s = await changeSetup(t, {
+		usage: hub,
+		runClaude: async (_args, options) => {
+			options.onLine?.(planLine({ five: 0.2 }));
+			s.manager.cancel();
+
+			return { ok: false, code: null, stdout: '', stderr: '' };
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.ok(last(s)?.message?.startsWith('Cancelled.'));
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['cancelled']
+	);
 });

@@ -360,6 +360,8 @@ export interface RunSummary {
 	newScreens: number;
 	/** Whether Claude explained the changes: `off` when not asked, cancelled, or nothing changed. */
 	explain: ExplainState;
+	/** What the run used of Claude, over all its flows and the explanation. Left out when it needed no Claude, and in runs from before the app measured it. */
+	usage?: RunUsage;
 }
 
 export const explainStates = ['off', 'done', 'failed'] as const;

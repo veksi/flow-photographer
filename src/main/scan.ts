@@ -14,6 +14,8 @@ import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { defaultSettings, effortFor } from './settings.ts';
 import { detectStacks } from './stack.ts';
+import { noUsage, stoppedMessage } from './usage.ts';
+import type { HubRun, UsageHub } from './usage.ts';
 
 /**
  * "Scan project": Claude reads the app repo once and suggests its flows and screens, then the app
@@ -200,6 +202,7 @@ export function createScanManager({
 	detect = detectStacks,
 	dataDir,
 	settings = async () => defaultSettings,
+	usage = noUsage,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -211,6 +214,8 @@ export function createScanManager({
 	dataDir: string;
 	/** The app's settings, read once when a scan starts. */
 	settings?: () => Promise<AppSettings>;
+	/** Follows what the scan uses of the designer's Claude plan, and can stop it. */
+	usage?: UsageHub;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -258,44 +263,64 @@ export function createScanManager({
 
 		const controller = new AbortController();
 		const { signal } = controller;
+		let run: HubRun | null = null;
+		/** How the scan ended, for the usage log: the state of its last event. */
+		let outcome: 'done' | 'failed' | 'cancelled' = 'failed';
+		const send = (event: ScanEvent) => {
+			if (event.state === 'done' || event.state === 'failed' || event.state === 'cancelled') outcome = event.state;
+			emit(event);
+		};
+		/** The scan's signal fired: the designer cancelled, or the app stopped the run for what it used. */
+		const stopped = (): ScanEvent => {
+			const message = run && stoppedMessage(run);
+
+			return message ? { projectId, state: 'failed', message } : { projectId, state: 'cancelled' };
+		};
 
 		running = { projectId, controller };
 
 		try {
 			const project = await projects.get(projectId);
 
-			if (!project) return emit({ projectId, state: 'failed', message: 'This project no longer exists.' });
+			if (!project) return send({ projectId, state: 'failed', message: 'This project no longer exists.' });
 			if (!project.appRepo) {
-				return emit({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
+				return send({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
 			}
 
-			emit({ projectId, state: 'detecting', message: 'Checking the stack…' });
+			send({ projectId, state: 'detecting', message: 'Checking the stack…' });
 
 			// A failed check means no stack: the scan still works without the hints.
 			const stacks = await detect(project.appRepo).catch((): Stack[] => []);
 
 			await projects.setStacks(projectId, stacks);
-			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+			if (signal.aborted) return send({ projectId, state: 'cancelled' });
 
 			const before = await flows.get(projectId);
 			const { models } = await settings();
 
 			// Cancelled while the project was being read.
-			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+			if (signal.aborted) return send({ projectId, state: 'cancelled' });
 
-			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
+			send({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			const result = await runClaude(scanArgs(before, stacks, [dataDir], models.scan), {
+			run = await usage.start({
+				job: 'scan',
+				projectId,
+				projectName: project.name,
+				cancel: () => controller.abort(),
+			});
+
+			const result = await run.wrap(runClaude)(scanArgs(before, stacks, [dataDir], models.scan), {
 				cwd: project.appRepo,
 				signal,
 			});
 
-			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
+			if (signal.aborted) return send(stopped());
 
 			const parsed = result.ok ? parseScanResult(result.stdout) : null;
 
 			if (!parsed?.ok) {
-				return emit({ projectId, state: 'failed', message: parsed?.message ?? failure(result) });
+				return send({ projectId, state: 'failed', message: parsed?.message ?? failure(result) });
 			}
 
 			const { list, summary } = await flows.applyScan(
@@ -305,14 +330,15 @@ export function createScanManager({
 				parsed.sharedFiles
 			);
 
-			emit({ projectId, state: 'checking', message: 'Checking which flows need a login…' });
+			send({ projectId, state: 'checking', message: 'Checking which flows need a login…' });
 			await flows.setCheckedAccess(projectId, await checkAccess(project, list, signal));
-			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
-			emit({ projectId, state: 'done', message: doneMessage(summary, before.scannedAt === null) });
+			if (signal.aborted) return send({ projectId, state: 'cancelled' });
+			send({ projectId, state: 'done', message: doneMessage(summary, before.scannedAt === null) });
 		} catch (error) {
-			emit({ projectId, state: 'failed', message: error instanceof Error ? error.message : String(error) });
+			send({ projectId, state: 'failed', message: error instanceof Error ? error.message : String(error) });
 		} finally {
 			running = null;
+			await run?.finish(outcome);
 		}
 	}
 

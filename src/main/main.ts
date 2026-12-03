@@ -185,6 +185,7 @@ function registerProjectHandlers() {
 		emit: (event) => sendToWindows(channels.onDesignReviewState, event),
 		dataDir,
 		settings: () => settings.get(),
+		usage,
 	});
 	const scan = createScanManager({
 		projects: store,
@@ -192,6 +193,7 @@ function registerProjectHandlers() {
 		dataDir,
 		emit: (event) => sendToWindows(channels.onScanState, event),
 		settings: () => settings.get(),
+		usage,
 	});
 	const capture = createCaptureManager({
 		projects: store,
@@ -208,6 +210,7 @@ function registerProjectHandlers() {
 					: null,
 		checkSession: (id) => login.check(id),
 		settings: () => settings.get(),
+		usage,
 	});
 
 	const share = createShareManager({

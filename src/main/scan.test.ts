@@ -13,6 +13,9 @@ import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
 import { defaultSettings } from './settings.ts';
+import { assistantLine, planLine, resultLine } from './testing/streams.ts';
+import { memoryHub } from './testing/usage.ts';
+import { stopText } from './usage.ts';
 
 const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
 	ok: true,
@@ -749,4 +752,112 @@ test('a scan runs on the scan model from settings', async () => {
 	assert.ok(calls[0]?.args.includes('--model'));
 	assert.deepEqual(modelOf(calls[0]?.args ?? []), ['opus', 'medium']);
 	assert.equal(reads, 1, 'the settings are read once per run');
+});
+
+test('a scan feeds its usage to one run, and logs it when done', async () => {
+	const { hub, lines, live } = memoryHub();
+	const { project, events, manager } = await setup({
+		usage: hub,
+		runClaude: async (_args, options) => {
+			const result = resultLine({
+				model: 'sonnet',
+				input: 4000,
+				output: 600,
+				costUsd: 0.3,
+				turns: 14,
+				structured: { flows: [], sharedFiles: [] },
+			});
+
+			options.onLine?.(planLine({ five: 0.2 }));
+			options.onLine?.(assistantLine({ input: 4000, output: 600 }));
+			options.onLine?.(planLine({ five: 0.23 }));
+			options.onLine?.(result);
+
+			return { ok: true, code: 0, stderr: '', stdout: result };
+		},
+	});
+
+	await manager.start(project.id);
+
+	assert.equal(events.at(-1)?.state, 'done');
+	assert.equal(lines.length, 1);
+	assert.deepEqual(
+		lines.map((line) => [line.job, line.projectId, line.outcome, line.turns, Object.keys(line.models)]),
+		[['scan', project.id, 'done', 14, ['sonnet']]]
+	);
+	assert.deepEqual([live.at(-1)?.done, live.at(-1)?.share, live.at(-1)?.tokens], [true, 3, 4600]);
+});
+
+test('a scan that passes the stop percent is stopped with the stop message', async () => {
+	const { hub, lines, warnings } = memoryHub();
+	let seenSignal: AbortSignal | undefined;
+	const { project, flows, events, manager } = await setup({
+		usage: hub,
+		runClaude: async (_args, options) => {
+			seenSignal = options.signal;
+			options.onLine?.(planLine({ five: 0 }));
+			options.onLine?.(planLine({ five: 0.41 }));
+
+			// The run was stopped: the process was killed and left no answer.
+			return { ok: false, code: null, stdout: '', stderr: '' };
+		},
+	});
+
+	await manager.start(project.id);
+
+	assert.equal(seenSignal?.aborted, true);
+	assert.deepEqual(events.at(-1), { projectId: project.id, state: 'failed', message: stopText(41) });
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['stopped']
+	);
+	assert.deepEqual(
+		warnings.map((warning) => warning.kind),
+		['stopped']
+	);
+	assert.equal((await flows.get(project.id)).scannedAt, null);
+	assert.equal(manager.runningProjectId(), null);
+});
+
+test('a scan that fails or is cancelled is logged as such, and one refused before Claude is not logged', async () => {
+	const failing = memoryHub();
+	const failed = await setup({
+		usage: failing.hub,
+		runClaude: async (_args, options) => {
+			options.onLine?.(assistantLine({ input: 10, output: 1 }));
+
+			return { ok: false, code: 1, stdout: '', stderr: 'Error: not logged in' };
+		},
+	});
+
+	await failed.manager.start(failed.project.id);
+	assert.deepEqual(
+		failing.lines.map((line) => line.outcome),
+		['failed']
+	);
+
+	const cancelling = memoryHub();
+	const cancelled = await setup({
+		usage: cancelling.hub,
+		runClaude: async (_args, options) => {
+			options.onLine?.(assistantLine({ input: 10, output: 1 }));
+			cancelled.manager.cancel();
+
+			return { ok: false, code: null, stdout: '', stderr: '' };
+		},
+	});
+
+	await cancelled.manager.start(cancelled.project.id);
+	assert.equal(cancelled.events.at(-1)?.state, 'cancelled');
+	assert.deepEqual(
+		cancelling.lines.map((line) => line.outcome),
+		['cancelled']
+	);
+
+	const refusing = memoryHub();
+	const refused = await setup({ usage: refusing.hub });
+
+	await refused.manager.start('6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c');
+	assert.equal(refused.events.at(-1)?.state, 'failed');
+	assert.deepEqual(refusing.lines, []);
 });

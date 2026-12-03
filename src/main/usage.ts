@@ -437,3 +437,31 @@ export function createUsageHub({
 		},
 	};
 }
+
+/** What the designer reads when the app itself stopped a run; null when it did not. */
+export function stoppedMessage(run: RunTracker): string | null {
+	const reason = run.stopped();
+
+	if (reason === 'share') return stopText(run.usage().share ?? 0);
+
+	return reason === 'limit' ? limitText(run.limitResetsAt()) : null;
+}
+
+/** A hub that follows nothing: what a manager uses when it is given none, as in most tests. */
+export const noUsage: UsageHub = {
+	async start() {
+		const usage = (): RunUsage => ({ models: {}, turns: 0, tokens: 0, costUsd: 0, share: null, stopped: null });
+
+		return {
+			line: () => {},
+			wrap: (run) => run,
+			usage,
+			stopped: () => null,
+			plan: () => ({ start: null, end: null }),
+			limitResetsAt: () => null,
+			finish: async () => usage(),
+		};
+	},
+
+	latestPlan: async () => null,
+};

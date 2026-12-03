@@ -208,3 +208,22 @@ test('a recipe field the format does not name does not travel', () => {
 	assert.deepEqual(Object.keys(bundle.recipes[key].byVariant), ['1440']);
 	assert.deepEqual(checkBundle(JSON.parse(JSON.stringify(bundle))), { ok: true, bundle });
 });
+
+test('a share holds no model or usage field', () => {
+	// The bundle is built from the project, its flows, recipes and design links: never from the captures
+	// (which name the model that reached a screen), the settings or the usage log.
+	const text = JSON.stringify(bundleOf());
+
+	for (const field of ['"usage"', '"costUsd"', '"model"', '"models"', '"opusRetry"', '"tokens"']) {
+		assert.ok(!text.includes(field), field);
+	}
+	assert.deepEqual(Object.keys(bundleOf()).sort(), [
+		'designLinks',
+		'exportedAt',
+		'flows',
+		'format',
+		'project',
+		'recipes',
+		'version',
+	]);
+});

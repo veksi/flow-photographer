@@ -27,6 +27,8 @@ import type { FlowStore } from './flows.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { defaultSettings } from './settings.ts';
+import { noUsage, stoppedMessage } from './usage.ts';
+import type { HubRun, UsageHub } from './usage.ts';
 
 /**
  * "Compare with design": Claude looks at a screen's latest screenshot and its Figma frame, and lists where they
@@ -76,6 +78,7 @@ export function createDesignReviewManager({
 	allowRules = userAllowRules,
 	now = () => new Date().toISOString(),
 	settings = async () => defaultSettings,
+	usage = noUsage,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -91,12 +94,25 @@ export function createDesignReviewManager({
 	now?: () => string;
 	/** The app's settings, read once when a comparison starts. */
 	settings?: () => Promise<AppSettings>;
+	/** Follows what the comparison uses of the designer's Claude plan, and can stop it. */
+	usage?: UsageHub;
 }) {
 	let current: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
 
 	async function start(projectId: string, ref: ScreenRef): Promise<void> {
-		const send = (state: DesignReviewEvent['state'], message?: string) =>
+		let run: HubRun | null = null;
+		/** How the comparison ended, for the usage log: the state of its last event. */
+		let outcome: 'done' | 'failed' | 'cancelled' = 'failed';
+		const send = (state: DesignReviewEvent['state'], message?: string) => {
+			if (state !== 'running') outcome = state;
 			emit({ projectId, flowId: ref.flowId, screenId: ref.screenId, state, ...(message ? { message } : {}) });
+		};
+		/** The run's signal fired: someone cancelled, or the app stopped the run for what it used. */
+		const stopped = () => {
+			const message = run && stoppedMessage(run);
+
+			return message ? send('failed', message) : send('cancelled');
+		};
 
 		if (current) return send('failed', 'A comparison is already running. Wait for it or cancel it.');
 
@@ -143,6 +159,14 @@ export function createDesignReviewManager({
 			const { models } = await settings();
 			let offered: string[] = [];
 
+			// Both tries of a comparison are one run.
+			const tracked = (run = await usage.start({
+				job: 'review',
+				projectId,
+				projectName: project.name,
+				cancel: () => controller.abort(),
+			})).wrap(runClaude);
+
 			const compare = async (): Promise<{ result: RunResult; answer: ReviewAnswer }> => {
 				offered = await figma.allowed();
 
@@ -154,19 +178,19 @@ export function createDesignReviewManager({
 					denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
 					model: models.review,
 				});
-				const result = await runClaude(args, { cwd, signal, timeoutMs });
+				const result = await tracked(args, { cwd, signal, timeoutMs });
 
 				return { result, answer: parseReviewResult(result.stdout, size) };
 			};
 
 			let { result, answer } = await compare();
 
-			if (signal.aborted) return send('cancelled');
+			if (signal.aborted) return stopped();
 			// A denied Figma tool under a name not tried yet: learn it and try once more.
 			if (!answer.ok && (await figma.learn(prefixesFromDenials(result.stdout), offered))) {
-				if (signal.aborted) return send('cancelled');
+				if (signal.aborted) return stopped();
 				({ result, answer } = await compare());
-				if (signal.aborted) return send('cancelled');
+				if (signal.aborted) return stopped();
 			}
 			if (!answer.ok) {
 				return send('failed', answer.unreadable ? claudeFailure(result, 'compare with the design') : answer.message);
@@ -195,6 +219,7 @@ export function createDesignReviewManager({
 			// First: a folder that can't be removed must not block every later comparison.
 			current = null;
 			if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+			await run?.finish(outcome);
 		}
 	}
 

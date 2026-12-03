@@ -32,6 +32,8 @@ import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
 import { defaultSettings } from './settings.ts';
+import { noUsage, stoppedMessage } from './usage.ts';
+import type { HubRun, UsageHub } from './usage.ts';
 
 export { doneMessage };
 
@@ -82,6 +84,8 @@ interface RunContext {
 	explain: boolean;
 	/** The app's settings as they were when the run started. */
 	settings: AppSettings;
+	/** What the run uses of the designer's Claude plan: every `claude` of the run feeds it. */
+	usage: HubRun;
 	signal: AbortSignal;
 	/** An error's message without the way into the browser. */
 	plain: (error: unknown) => string;
@@ -105,6 +109,7 @@ export function createCaptureManager({
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
 	settings: readSettings = async () => defaultSettings,
+	usage: usageHub = noUsage,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -127,6 +132,8 @@ export function createCaptureManager({
 	now?: () => string;
 	/** The app's settings, read once when a run starts. */
 	settings?: () => Promise<AppSettings>;
+	/** Follows what a run uses of the designer's Claude plan, and can stop it. */
+	usage?: UsageHub;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -178,6 +185,7 @@ export function createCaptureManager({
 		jobs: Job[],
 		startedAt: string,
 		settings: AppSettings,
+		claude: RunClaude,
 		signal: AbortSignal
 	): Promise<ExplainState> {
 		const items = await changedScreens(project, jobs, startedAt);
@@ -196,7 +204,7 @@ export function createCaptureManager({
 			items,
 			denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
 			model: settings.models.explain,
-			runClaude,
+			runClaude: claude,
 			signal,
 		});
 
@@ -220,10 +228,13 @@ export function createCaptureManager({
 		endpoint,
 		explain,
 		settings,
+		usage,
 		signal,
 		plain,
 	}: RunContext): Promise<RunSummary> {
 		const projectId = project.id;
+		// The flows, their retries and the explanation are one run to the usage hub.
+		const claude = usage.wrap(runClaude);
 		const startedAt = now();
 		const total: RunSummary = {
 			finishedAt: now(),
@@ -324,7 +335,7 @@ export function createCaptureManager({
 						commit,
 						recipes,
 						captures: flowCaptures,
-						runClaude,
+						runClaude: claude,
 						model: settings.models.capture,
 						// A check that can't tell says nothing about the login.
 						checkSession: async () => {
@@ -351,7 +362,9 @@ export function createCaptureManager({
 		for (const [selector, screens] of unmatched) total.unmatched.push({ selector, screens });
 		// A cancelled run explains nothing; an explanation that fails leaves the screens as they were.
 		if (explain && !signal.aborted) {
-			total.explain = await explainRun(project, jobs, startedAt, settings, signal).catch((): ExplainState => 'failed');
+			total.explain = await explainRun(project, jobs, startedAt, settings, claude, signal).catch(
+				(): ExplainState => 'failed'
+			);
 		}
 
 		const counts = countChanges(await captures.get(projectId), startedAt);
@@ -360,6 +373,11 @@ export function createCaptureManager({
 		total.newScreens = counts.newScreens;
 		total.cancelled = signal.aborted;
 		total.finishedAt = now();
+
+		const used = await usage.finish(signal.aborted ? 'cancelled' : 'done');
+
+		// A run taken by replay alone used nothing of Claude: its summary says nothing about usage.
+		if (Object.keys(used.models).length || used.stopped) total.usage = used;
 		await captures.setLastRun(projectId, total);
 
 		return total;
@@ -382,6 +400,7 @@ export function createCaptureManager({
 
 			return endpoint ? message.replaceAll(endpoint, '…') : message;
 		};
+		let usage: HubRun | null = null;
 
 		running = { projectId, controller };
 
@@ -434,6 +453,14 @@ export function createCaptureManager({
 			emit({ projectId, state: 'starting', message: 'Starting the browser…' });
 
 			const settings = await readSettings();
+
+			usage = await usageHub.start({
+				job: 'capture',
+				projectId,
+				projectName: project.name,
+				cancel: () => controller.abort(),
+			});
+
 			const commit = await commitOf(project.appRepo).catch(() => null);
 
 			// Reading the commit fetches the app repo, which can take a while: a cancel meanwhile starts no browser.
@@ -457,13 +484,16 @@ export function createCaptureManager({
 						endpoint,
 						explain,
 						settings,
+						usage,
 						signal,
 						plain,
 					});
+					// Stopped by the app for what it used, not by the designer: the message says so.
+					const why = stoppedMessage(usage) ?? 'Cancelled.';
 
 					emit(
 						signal.aborted
-							? { projectId, state: 'cancelled', message: `Cancelled. ${doneMessage(summary)}`, summary }
+							? { projectId, state: 'cancelled', message: `${why} ${doneMessage(summary)}`, summary }
 							: { projectId, state: 'done', message: doneMessage(summary), summary }
 					);
 				} finally {
@@ -477,6 +507,8 @@ export function createCaptureManager({
 			emit({ projectId, state: 'failed', message: firstLine(plain(error)) });
 		} finally {
 			running = null;
+			// A run that ended before its summary: `finish` does nothing when the summary already ended it.
+			await usage?.finish(signal.aborted ? 'cancelled' : 'failed');
 		}
 	}
 

@@ -30,6 +30,10 @@ import { createProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { defaultSettings } from './settings.ts';
 import { testPng } from './testing/png.ts';
+import { fiveHourReset, planLine, resultLine } from './testing/streams.ts';
+import { memoryHub } from './testing/usage.ts';
+import type { UsageHub } from './usage.ts';
+import { limitText } from './usage.ts';
 
 const png1440 = testPng(1440, 2100);
 const png390 = testPng(390, 1800);
@@ -115,6 +119,8 @@ interface Call {
 	screenshot: Buffer;
 	signal: AbortSignal;
 	timeoutMs: number | undefined;
+	/** Where the run's lines go. */
+	onLine: ((line: string) => void) | undefined;
 }
 
 type Answer = (call: Call, index: number) => RunResult | Promise<RunResult>;
@@ -133,6 +139,7 @@ async function setup(
 		allowRules?: string[];
 		/** The app's settings; by default the manager's own defaults. */
 		settings?: () => Promise<AppSettings>;
+		usage?: UsageHub;
 	} = {}
 ) {
 	const root = await mkdtemp(path.join(tmpdir(), 'design-review-test-'));
@@ -211,7 +218,7 @@ async function setup(
 	const calls: Call[] = [];
 	const answers = [...(options.answers ?? [])];
 	const events: DesignReviewEvent[] = [];
-	const runClaude: RunClaude = async (args, { cwd, signal, timeoutMs }) => {
+	const runClaude: RunClaude = async (args, { cwd, signal, timeoutMs, onLine }) => {
 		const call: Call = {
 			args,
 			cwd,
@@ -220,6 +227,7 @@ async function setup(
 			screenshot: await readFile(path.join(cwd, screenshotName)),
 			signal,
 			timeoutMs,
+			onLine,
 		};
 
 		calls.push(call);
@@ -240,6 +248,7 @@ async function setup(
 		allowRules: async () => options.allowRules ?? [],
 		now: () => at,
 		...(options.settings ? { settings: options.settings } : {}),
+		...(options.usage ? { usage: options.usage } : {}),
 	});
 
 	return { root, dataDir, shots, projectId, projects, captures, design, capture, figmaCalls, calls, events, manager };
@@ -776,4 +785,61 @@ test('a comparison runs on the default model without settings', async (t) => {
 
 	assert.ok(args.includes('--model'));
 	assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
+});
+
+test('a comparison feeds its usage to one run, both tries of it, and logs it when done', async (t) => {
+	const { hub, lines } = memoryHub();
+	const used =
+		(structured: RunResult): Answer =>
+		(call) => {
+			const result = resultLine({ model: 'sonnet', input: 900, output: 100, costUsd: 0.1, turns: 4 });
+
+			call.onLine?.(planLine({ five: 0.5 }));
+			call.onLine?.(result);
+
+			return structured;
+		};
+	const s = await setup(t, {
+		usage: hub,
+		learn: true,
+		answers: [used(answer({ problem: 'no-figma' }, deniedTeamFigma)), used(goodAnswer())],
+	});
+
+	await s.manager.start(s.projectId, ref);
+
+	assert.equal(s.events.at(-1)?.state, 'done');
+	assert.equal(s.calls.length, 2);
+	assert.deepEqual(
+		lines.map((line) => [line.job, line.projectId, line.outcome, line.turns, line.models.sonnet?.input]),
+		[['review', s.projectId, 'done', 8, 1800]]
+	);
+});
+
+test('a comparison over the limit fails with the reset time', async (t) => {
+	const { hub, lines, warnings } = memoryHub();
+	const s = await setup(t, {
+		usage: hub,
+		answers: [
+			(call) => {
+				call.onLine?.(planLine({ five: 1, status: 'rejected' }));
+
+				// Claude was stopped: no answer.
+				return { ok: false, code: null, stdout: '', stderr: '' };
+			},
+		],
+	});
+	const message = limitText(new Date(fiveHourReset * 1000).toISOString());
+
+	await s.manager.start(s.projectId, ref);
+
+	assert.equal(s.calls[0]?.signal.aborted, true);
+	assert.deepEqual(s.events.at(-1), failedWith(s.projectId, message));
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['limit']
+	);
+	assert.ok(warnings.some((warning) => warning.kind === 'limit' && warning.text === message));
+	assert.deepEqual((await s.design.get(s.projectId)).reviews, {});
+	assert.equal(s.figmaCalls.learned.length, 0, 'a stopped run is not tried again');
+	assert.ok(await gone(String(s.calls[0]?.cwd)));
 });
