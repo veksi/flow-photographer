@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { FlowEditorPage } from '../features/flows/FlowEditorPage.tsx';
 import { ProjectForm } from '../features/projects/ProjectForm.tsx';
 import { ProjectPage } from '../features/projects/ProjectPage.tsx';
+import { SettingsPage } from '../features/settings/SettingsPage.tsx';
 import { SetupCheck } from '../features/setup/SetupCheck.tsx';
 import { ImportModal } from '../features/share/ImportModal.tsx';
 import { keys } from '../lib/queries.ts';
@@ -36,6 +37,8 @@ export function App() {
 				onAddProject={() => open({ kind: 'form', id: null })}
 				onImport={() => setImporting(true)}
 				onOpenSetup={() => open({ kind: 'setup' })}
+				onOpenUsage={() => open({ kind: 'usage' })}
+				onOpenSettings={() => open({ kind: 'settings' })}
 			/>
 			{importing && (
 				<ImportModal
@@ -52,6 +55,7 @@ export function App() {
 				{notice && <Notice>{notice}</Notice>}
 				<div className="grid content-start gap-6" aria-live="polite">
 					{view.kind === 'setup' && <SetupCheck />}
+					{view.kind === 'settings' && <SettingsPage />}
 					{currentProject && (
 						<ProjectPage
 							key={currentProject.id}

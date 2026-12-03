@@ -9,6 +9,8 @@ describe('parseSnapshotHint', () => {
 	it('reads one of them alone', () => {
 		expect(parseSnapshotHint('#view=form')).toEqual({ view: 'form' });
 		expect(parseSnapshotHint('#theme=dark')).toEqual({ theme: 'dark' });
+		expect(parseSnapshotHint('#view=settings')).toEqual({ view: 'settings' });
+		expect(parseSnapshotHint('#view=usage')).toEqual({ view: 'usage' });
 	});
 
 	it('ignores values and keys it does not know', () => {

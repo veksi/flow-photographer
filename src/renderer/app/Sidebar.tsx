@@ -14,6 +14,8 @@ export function Sidebar({
 	onAddProject,
 	onImport,
 	onOpenSetup,
+	onOpenUsage,
+	onOpenSettings,
 }: {
 	projects: Project[];
 	view: View;
@@ -22,6 +24,8 @@ export function Sidebar({
 	/** Open the import modal. */
 	onImport: () => void;
 	onOpenSetup: () => void;
+	onOpenUsage: () => void;
+	onOpenSettings: () => void;
 }) {
 	// The search only narrows the list: the page being shown, and its highlight, don't depend on it.
 	const [search, setSearch] = useState('');
@@ -52,7 +56,7 @@ export function Sidebar({
 						<ProjectNavItem
 							key={project.id}
 							project={project}
-							current={view.kind !== 'setup' && view.id === project.id}
+							current={'id' in view && view.id === project.id}
 							onOpen={() => onOpenProject(project.id)}
 						/>
 					))}
@@ -75,7 +79,12 @@ export function Sidebar({
 			>
 				Import project
 			</button>
-			<SidebarFooter setupCurrent={view.kind === 'setup'} onOpenSetup={onOpenSetup} />
+			<SidebarFooter
+				current={view.kind}
+				onOpenSetup={onOpenSetup}
+				onOpenUsage={onOpenUsage}
+				onOpenSettings={onOpenSettings}
+			/>
 		</aside>
 	);
 }

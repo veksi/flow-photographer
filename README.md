@@ -151,7 +151,7 @@ The app runs once at a time. When your own copy is already open, `pnpm start`, `
 
 The window has a dark, a light and a System theme. Pick one with the switch at the bottom of the sidebar. System follows the Mac's appearance. The choice is kept in the window's local storage.
 
-With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` (`project`, `flow` or `form`) opens the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok. Any other value is ignored. A normal run reads neither.
+With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` opens a page: `project`, `flow` or `form` open the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok, and `settings` or `usage` open the Settings or the Usage page. Any other value is ignored. A normal run reads neither.
 
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.

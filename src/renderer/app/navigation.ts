@@ -1,14 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { SnapshotHint } from '../../shared/snapshot.ts';
 import type { Project, ProjectList } from '../../shared/types.ts';
 import { useBridge } from '../lib/bridge.tsx';
 import { keys, useProjects, useSetupCheck } from '../lib/queries.ts';
 import { readSnapshotHint } from '../lib/snapshotHint.ts';
 
-/** What the window shows: setup, a project, the project form (new when `id` is null), or the flow editor (a new flow when `flowId` is null). */
+/**
+ * What the window shows: setup, the app's settings, the Claude usage, a project, the project form (new when `id` is
+ * null), or the flow editor (a new flow when `flowId` is null).
+ */
 export type View =
 	| { kind: 'setup' }
+	| { kind: 'settings' }
+	| { kind: 'usage' }
 	| { kind: 'project'; id: string }
 	| { kind: 'form'; id: string | null }
 	| { kind: 'flow'; id: string; flowId: string | null };
@@ -26,7 +30,7 @@ export function useNavigation() {
 	const [view, setView] = useState<View>({ kind: 'setup' });
 	const [started, setStarted] = useState(false);
 	const list: Project[] = projects.data?.projects ?? [];
-	const gone = view.kind !== 'setup' && !!view.id && !!projects.data && !list.some((p) => p.id === view.id);
+	const gone = 'id' in view && !!view.id && !!projects.data && !list.some((p) => p.id === view.id);
 	const current: View = gone ? { kind: 'setup' } : view;
 
 	if (!started && setup.data && projects.data) {
@@ -35,7 +39,9 @@ export function useNavigation() {
 		const asked = readSnapshotHint().view;
 
 		setStarted(true);
-		if (newest && asked) {
+		if (asked === 'settings' || asked === 'usage') {
+			setView({ kind: asked });
+		} else if (newest && asked) {
 			void openAsked(newest.id, asked);
 		} else if (newest && view.kind === 'setup' && setup.data.every((item) => item.ok)) {
 			setView({ kind: 'project', id: newest.id });
@@ -43,7 +49,7 @@ export function useNavigation() {
 	}
 
 	/** Only for `FLOW_SNAPSHOT` runs: opens the page they ask for on the newest project, whatever Setup says. */
-	async function openAsked(id: string, asked: NonNullable<SnapshotHint['view']>) {
+	async function openAsked(id: string, asked: 'project' | 'form' | 'flow') {
 		if (asked === 'project') return setView({ kind: 'project', id });
 		if (asked === 'form') return setView({ kind: 'form', id });
 

@@ -12,6 +12,8 @@ describe('snapshotHash', () => {
 			snapshotHash({ FLOW_SNAPSHOT: '/tmp/a.png', FLOW_THEME: 'light', FLOW_VIEW: 'flow' }),
 			'theme=light&view=flow'
 		);
+		assert.equal(snapshotHash({ FLOW_SNAPSHOT: '/tmp/a.png', FLOW_VIEW: 'settings' }), 'view=settings');
+		assert.equal(snapshotHash({ FLOW_SNAPSHOT: '/tmp/a.png', FLOW_VIEW: 'usage' }), 'view=usage');
 	});
 
 	it('drops values it does not know', () => {

@@ -15,7 +15,14 @@ const setupItems: SetupItem[] = [
 ];
 
 function renderSidebar(view: View = { kind: 'project', id: 'alpha' }, projects = [alpha, beta]) {
-	const handlers = { onOpenProject: vi.fn(), onAddProject: vi.fn(), onImport: vi.fn(), onOpenSetup: vi.fn() };
+	const handlers = {
+		onOpenProject: vi.fn(),
+		onAddProject: vi.fn(),
+		onImport: vi.fn(),
+		onOpenSetup: vi.fn(),
+		onOpenUsage: vi.fn(),
+		onOpenSettings: vi.fn(),
+	};
 	const bridge = fakeBridge({ checkSetup: vi.fn(async () => setupItems) });
 
 	return { ...renderWithApp(<Sidebar projects={projects} view={view} {...handlers} />, { bridge }), ...handlers };
@@ -70,6 +77,28 @@ describe('Sidebar', () => {
 		expect(onOpenProject).toHaveBeenCalledWith('beta');
 		expect(onAddProject).toHaveBeenCalledTimes(1);
 		expect(onOpenSetup).toHaveBeenCalledTimes(1);
+	});
+
+	test('Usage and Settings open their pages', async () => {
+		const { user, onOpenUsage, onOpenSettings } = renderSidebar({ kind: 'usage' });
+		const usage = screen.getByRole('button', { name: 'Usage' });
+		const settings = screen.getByRole('button', { name: 'Settings' });
+		const setup = screen.getByRole('button', { name: 'Setup' });
+		const before = (one: HTMLElement, other: HTMLElement) =>
+			Boolean(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+		expect(before(usage, settings)).toBe(true);
+		expect(before(settings, setup)).toBe(true);
+		expect(usage).toHaveAttribute('aria-current', 'page');
+		expect(settings).not.toHaveAttribute('aria-current');
+		expect(setup).not.toHaveAttribute('aria-current');
+		expect(screen.getByRole('button', { name: 'Alpha' })).not.toHaveAttribute('aria-current');
+
+		await user.click(usage);
+		await user.click(settings);
+
+		expect(onOpenUsage).toHaveBeenCalledOnce();
+		expect(onOpenSettings).toHaveBeenCalledOnce();
 	});
 
 	test('filters the projects by name, ignoring case', async () => {

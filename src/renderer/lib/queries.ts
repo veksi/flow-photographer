@@ -14,6 +14,7 @@ export const keys = {
 	setupFigma: ['setupFigma'],
 	update: ['update'],
 	projects: ['projects'],
+	settings: ['settings'],
 	session: (id: string) => ['session', id],
 	flows: (id: string) => ['flows', id],
 	scan: (id: string) => ['scan', id],
@@ -103,6 +104,13 @@ export function useProjects() {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.projects, queryFn: () => bridge.listProjects() });
+}
+
+/** The app's settings. Only the settings page changes them, and it writes what a save returns. */
+export function useSettings() {
+	const bridge = useBridge();
+
+	return useQuery({ queryKey: keys.settings, queryFn: () => bridge.getSettings() });
 }
 
 /** Checks a project's saved login. It never fails: an error becomes a status the page can show. */
