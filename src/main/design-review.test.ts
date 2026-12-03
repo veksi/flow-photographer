@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
+	AppSettings,
 	DesignLink,
 	DesignReviewEvent,
 	Flow,
@@ -27,6 +28,7 @@ import type { FigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
+import { defaultSettings } from './settings.ts';
 import { testPng } from './testing/png.ts';
 
 const png1440 = testPng(1440, 2100);
@@ -129,6 +131,8 @@ async function setup(
 		capture?: Array<'1440' | '390'>;
 		/** The allow rules of the designer's own Claude settings. */
 		allowRules?: string[];
+		/** The app's settings; by default the manager's own defaults. */
+		settings?: () => Promise<AppSettings>;
 	} = {}
 ) {
 	const root = await mkdtemp(path.join(tmpdir(), 'design-review-test-'));
@@ -235,6 +239,7 @@ async function setup(
 		runClaude,
 		allowRules: async () => options.allowRules ?? [],
 		now: () => at,
+		...(options.settings ? { settings: options.settings } : {}),
 	});
 
 	return { root, dataDir, shots, projectId, projects, captures, design, capture, figmaCalls, calls, events, manager };
@@ -744,4 +749,31 @@ test('running names the screen being compared for its project, and nothing after
 		await run;
 		assert.equal(s.manager.running(s.projectId), null, `after it ${finish}`);
 	}
+});
+
+test('a comparison runs on the review model from settings', async (t) => {
+	const s = await setup(t, {
+		answers: [() => goodAnswer()],
+		settings: async () => ({ ...defaultSettings, models: { ...defaultSettings.models, review: 'opus' } }),
+	});
+
+	await s.manager.start(s.projectId, ref);
+
+	const args = s.calls[0]?.args ?? [];
+
+	assert.equal(s.events.at(-1)?.state, 'done');
+	assert.ok(args.includes('--model'));
+	assert.equal(args[args.indexOf('--model') + 1], 'opus');
+	assert.equal(args[args.indexOf('--effort') + 1], 'medium');
+});
+
+test('a comparison runs on the default model without settings', async (t) => {
+	const s = await setup(t, { answers: [() => goodAnswer()] });
+
+	await s.manager.start(s.projectId, ref);
+
+	const args = s.calls[0]?.args ?? [];
+
+	assert.ok(args.includes('--model'));
+	assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
 });

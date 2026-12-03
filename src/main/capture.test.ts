@@ -9,6 +9,7 @@ import type { Browser, BrowserServer } from 'playwright-core';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
 	Access,
+	AppSettings,
 	CaptureEvent,
 	CaptureScope,
 	Flow,
@@ -28,6 +29,7 @@ import type { RunClaude } from './claude.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
+import { defaultSettings } from './settings.ts';
 import { fakeClaude } from './testing/fake-claude.ts';
 import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
@@ -125,6 +127,8 @@ async function setup(
 		connect?: (endpoint: string) => Promise<Browser>;
 		/** How `claude` answers; by default it fails. Tests never start the real one. */
 		runClaude?: RunClaude;
+		/** The app's settings; by default the manager's own defaults. */
+		settings?: () => Promise<AppSettings>;
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
@@ -208,6 +212,7 @@ async function setup(
 			return { ...zero(), ...(await options.handlers?.[job.flow.id]?.(job, jobDeps)) };
 		},
 		now: () => '2026-11-30T12:00:00.000Z',
+		...(options.settings ? { settings: options.settings } : {}),
 	});
 
 	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
@@ -1086,4 +1091,40 @@ test('a run end to end: two flows, then recipes replay without Claude', { skip }
 	await manager.start(projectId, project, oneVariant);
 	assert.equal(last({ events })?.message, '2 screens taken: nothing changed.');
 	assert.equal(fake.calls.length, 2, 'recipes replay, so Claude is not called again');
+});
+
+test('a capture runs on the capture model and explains on the explain model', async (t) => {
+	const s = await changeSetup(t, {
+		runClaude: explainedBy('A square is new.'),
+		settings: async () => ({
+			...defaultSettings,
+			models: { ...defaultSettings.models, capture: 'haiku', explain: 'sonnet' },
+		}),
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.deepEqual(
+		s.deps.map((deps) => deps.model),
+		['haiku', 'haiku']
+	);
+	assert.equal(s.claude.length, 1);
+
+	const [args] = s.claude[0] as Parameters<RunClaude>;
+
+	assert.ok(args.includes('--model'));
+	assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
+	assert.equal(args[args.indexOf('--effort') + 1], 'low');
+});
+
+test('a capture runs on the default models without settings', async (t) => {
+	const s = await changeSetup(t, { runClaude: explainedBy('A square is new.') });
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	const [args] = s.claude[0] as Parameters<RunClaude>;
+
+	assert.equal(s.deps[0]?.model, 'sonnet');
+	assert.ok(args.includes('--model'));
+	assert.equal(args[args.indexOf('--model') + 1], 'haiku');
 });

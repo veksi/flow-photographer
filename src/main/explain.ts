@@ -2,9 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { explainFailed } from '../shared/run-summary.ts';
-import type { ScreenRef } from '../shared/types.ts';
+import type { ModelChoice, ScreenRef } from '../shared/types.ts';
 import { readOnlyArgs } from './claude.ts';
 import type { RunClaude } from './claude.ts';
+import { effortFor } from './settings.ts';
 
 /**
  * "Explain changes": one headless Claude run looks at the before and after images of the screens a run
@@ -74,8 +75,8 @@ ${JSON.stringify(list)}`;
 }
 
 /** The `claude` arguments for an explain run: read-only, answering in JSON that fits the schema. */
-export function explainArgs(prompt: string, denyFolders: string[]): string[] {
-	return readOnlyArgs({ prompt, schema, denyFolders });
+export function explainArgs(prompt: string, denyFolders: string[], model: ModelChoice): string[] {
+	return readOnlyArgs({ prompt, schema, denyFolders, model, effort: effortFor('explain') });
 }
 
 /** Claude's line for each screen number from 1 to `count`, on one line and cut to 200 characters; null when unreadable. */
@@ -118,12 +119,14 @@ const weight = ({ changedShare, sizeChanged }: ExplainItem) =>
 export async function explainChanges({
 	items,
 	denyFolders,
+	model,
 	runClaude,
 	signal,
 	tmpRoot = tmpdir(),
 }: {
 	items: ExplainItem[];
 	denyFolders: string[];
+	model: ModelChoice;
 	runClaude: RunClaude;
 	signal: AbortSignal;
 	tmpRoot?: string;
@@ -158,7 +161,7 @@ export async function explainChanges({
 			const prompt = explainPrompt(
 				asked.map(({ flowName, screenName }, index) => ({ n: index + 1, flowName, screenName }))
 			);
-			const result = await runClaude(explainArgs(prompt, denyFolders), { cwd: folder, signal, timeoutMs });
+			const result = await runClaude(explainArgs(prompt, denyFolders, model), { cwd: folder, signal, timeoutMs });
 
 			return result.ok ? parseExplainResult(result.stdout, asked.length) : null;
 		} finally {

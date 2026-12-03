@@ -22,11 +22,17 @@ test('denyRules takes a folder with a trailing slash the same way', () => {
 });
 
 test('readOnlyArgs keeps Claude read-only, on the designer settings only', () => {
-	const args = readOnlyArgs({ prompt: 'Hello', schema: { type: 'object' }, denyFolders: ['/tmp/data'] });
+	const args = readOnlyArgs({
+		prompt: 'Hello',
+		schema: { type: 'object' },
+		denyFolders: ['/tmp/data'],
+		model: 'sonnet',
+		effort: 'medium',
+	});
 	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
 	assert.deepEqual(args.slice(0, 2), ['-p', 'Hello']);
-	assert.equal(after('--output-format'), 'json');
+	assert.equal(after('--output-format'), 'stream-json');
 	assert.equal(after('--json-schema'), '{"type":"object"}');
 	assert.equal(after('--tools'), 'Read,Grep,Glob');
 	assert.equal(after('--permission-mode'), 'dontAsk');
@@ -102,4 +108,27 @@ test('isResultLine knows the result line from the others', () => {
 	assert.equal(isResultLine('"result"'), false);
 	assert.equal(isResultLine('null'), false);
 	assert.equal(isResultLine('{"type":"result"'), false);
+});
+
+/** True when `values` appear in `args` in this order, one right after the other. */
+const hasSequence = (args: string[], ...values: string[]) =>
+	args.some((_, index) => values.every((value, offset) => args[index + offset] === value));
+
+test('readOnlyArgs streams and names the model and effort', () => {
+	const args = readOnlyArgs({
+		prompt: 'Hello',
+		schema: { type: 'object' },
+		denyFolders: ['/tmp/data'],
+		model: 'haiku',
+		effort: 'low',
+	});
+
+	assert.ok(hasSequence(args, '--output-format', 'stream-json'));
+	assert.ok(args.includes('--verbose'));
+	assert.ok(hasSequence(args, '--model', 'haiku'));
+	assert.ok(hasSequence(args, '--effort', 'low'));
+	assert.ok(!hasSequence(args, '--output-format', 'json'));
+	// Nothing of the read-only run is lost.
+	assert.equal(args[args.indexOf('--setting-sources') + 1], 'user');
+	assert.deepEqual(JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny, denyRules(['/tmp/data']));
 });

@@ -86,6 +86,7 @@ test('Claude gets only a temp folder with the before and after images', async (t
 		const explained = await explainChanges({
 			items: [second, first],
 			denyFolders,
+			model: 'haiku',
 			runClaude: fake.run,
 			signal: new AbortController().signal,
 			tmpRoot,
@@ -112,6 +113,7 @@ test('the arguments stay read-only and name no folder in the prompt', async (t) 
 	await explainChanges({
 		items: [item(1), item(2)],
 		denyFolders,
+		model: 'haiku',
 		runClaude: fake.run,
 		signal: new AbortController().signal,
 		tmpRoot,
@@ -148,6 +150,7 @@ test('at most 20, the most changed first', async (t) => {
 	const explained = await explainChanges({
 		items: [...shares, resized],
 		denyFolders,
+		model: 'haiku',
 		runClaude: fake.run,
 		signal: new AbortController().signal,
 		tmpRoot,
@@ -194,6 +197,7 @@ test('images are read only for the screens Claude is asked about', async (t) => 
 	const explained = await explainChanges({
 		items,
 		denyFolders,
+		model: 'haiku',
 		runClaude: fake.run,
 		signal: new AbortController().signal,
 		tmpRoot,
@@ -219,6 +223,7 @@ test('an unknown share counts as most changed', async (t) => {
 	await explainChanges({
 		items: [item(2, { changedShare: 0.9 }), unknown],
 		denyFolders,
+		model: 'haiku',
 		runClaude: fake.run,
 		signal: new AbortController().signal,
 		tmpRoot,
@@ -244,6 +249,7 @@ test('the answer becomes one line per screen', async (t) => {
 	const explained = await explainChanges({
 		items: [first, second, third],
 		denyFolders,
+		model: 'haiku',
 		runClaude: fake.run,
 		signal: new AbortController().signal,
 		tmpRoot,
@@ -276,6 +282,7 @@ test('a failure says so and sets nothing', async (t) => {
 		const explained = await explainChanges({
 			items: [item(1)],
 			denyFolders,
+			model: 'haiku',
 			runClaude: fake.run,
 			signal: new AbortController().signal,
 			tmpRoot,
@@ -294,6 +301,7 @@ test('Claude gets the timeout and the signal', async (t) => {
 	await explainChanges({
 		items: [item(1)],
 		denyFolders,
+		model: 'haiku',
 		runClaude: async (_args, options) => {
 			seen.push(options);
 
@@ -304,4 +312,26 @@ test('Claude gets the timeout and the signal', async (t) => {
 	});
 	assert.equal(seen[0]?.signal, signal);
 	assert.equal(seen[0]?.timeoutMs, 5 * 60_000);
+});
+
+test('the explain run streams and names its model, with low effort', async (t) => {
+	const tmpRoot = await tmpRootOf(t);
+	const fake = fakeRun(answer({ screens: [] }));
+
+	await explainChanges({
+		items: [item(1)],
+		denyFolders,
+		model: 'sonnet',
+		runClaude: fake.run,
+		signal: new AbortController().signal,
+		tmpRoot,
+	});
+
+	const { args } = fake.calls[0] as Call;
+
+	assert.equal(after(args, '--output-format'), 'stream-json');
+	assert.ok(args.includes('--verbose'));
+	assert.ok(args.includes('--model'));
+	assert.equal(after(args, '--model'), 'sonnet');
+	assert.equal(after(args, '--effort'), 'low');
 });

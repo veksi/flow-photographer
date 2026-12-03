@@ -160,6 +160,7 @@ function depsOf(s: Setup, runClaude: RunClaude, overrides: Partial<FlowDeps> = {
 		recipes: s.recipes,
 		captures: s.captures,
 		runClaude,
+		model: 'sonnet',
 		checkSession: async () => true,
 		onScreen: () => undefined,
 		flowTimeoutMs: 10 * 60_000,
@@ -1249,3 +1250,18 @@ test(
 		assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.outcome, 'recipe-broke');
 	}
 );
+
+test("a flow's Claude run names the model it was given", { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(async () => ({ screens: [] }));
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { model: 'haiku' }));
+
+	const args = fake.calls[0]?.args ?? [];
+
+	assert.equal(fake.calls.length, 1);
+	assert.ok(args.includes('--model'));
+	assert.equal(args[args.indexOf('--model') + 1], 'haiku');
+	assert.equal(args[args.indexOf('--effort') + 1], 'medium');
+	assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+});

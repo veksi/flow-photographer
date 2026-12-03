@@ -9,6 +9,7 @@ import type {
 	BlockedWrite,
 	Flow,
 	MaskReport,
+	ModelChoice,
 	Project,
 	Recipe,
 	RecipeBook,
@@ -68,6 +69,8 @@ export interface FlowDeps {
 	recipes: RecipeStore;
 	captures: CaptureStore;
 	runClaude: RunClaude;
+	/** The model Claude reaches the screens on. */
+	model: ModelChoice;
 	/** The run's own `login.check` wrapper; true when logged in. */
 	checkSession: () => Promise<boolean>;
 	/** For the progress line. */
@@ -521,7 +524,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			const startedAt = Date.now();
 			const timeout = AbortSignal.timeout(Math.max(claudeTimeLeft(), 0));
 			const result = await deps
-				.runClaude(captureArgs({ prompt, mcpConfig, dataDir: deps.dataDir }), {
+				.runClaude(captureArgs({ prompt, mcpConfig, dataDir: deps.dataDir, model: deps.model }), {
 					cwd,
 					signal: AbortSignal.any([signal, timeout]),
 				})

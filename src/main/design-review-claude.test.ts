@@ -25,7 +25,15 @@ const figmaTools = [
 ];
 const compareTool = /create_session|get_screenshot|get_metadata/;
 const argsFor = (options: Partial<Parameters<typeof reviewArgs>[0]> = {}) =>
-	reviewArgs({ prompt: 'Compare', folder, figmaTools, allowRules: [], denyFolders: ['/tmp/data'], ...options });
+	reviewArgs({
+		prompt: 'Compare',
+		folder,
+		figmaTools,
+		allowRules: [],
+		denyFolders: ['/tmp/data'],
+		model: 'sonnet',
+		...options,
+	});
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 const denyOf = (args: string[]): string[] => JSON.parse(valueAfter(args, '--settings')).permissions.deny;
 
@@ -42,7 +50,7 @@ test('reviewArgs keeps Claude to one folder and Figma read tools', () => {
 	assert.equal(after('--permission-mode'), 'dontAsk');
 	assert.equal(after('--setting-sources'), 'user');
 	assert.ok(args.includes('--no-session-persistence'));
-	assert.equal(after('--output-format'), 'json');
+	assert.equal(after('--output-format'), 'stream-json');
 	assert.deepEqual(JSON.parse(after('--json-schema')), reviewSchema);
 
 	const deny = denyOf(args);
@@ -384,4 +392,19 @@ test('parseReviewResult accepts a review with no differences, and no frame', () 
 		assert.ok(result.ok);
 		assert.equal(result.review.frame, null);
 	}
+});
+
+test('reviewArgs streams and names the model and effort', () => {
+	const args = argsFor({ model: 'sonnet' });
+	const after = (flag: string) => valueAfter(args, flag);
+
+	assert.equal(after('--output-format'), 'stream-json');
+	assert.ok(args.includes('--verbose'));
+	assert.equal(after('--model'), 'sonnet');
+	assert.equal(after('--effort'), 'medium');
+	assert.equal(valueAfter(argsFor({ model: 'opus' }), '--model'), 'opus');
+	// Nothing of the comparison's limits is lost.
+	assert.equal(after('--tools'), 'Read');
+	assert.equal(after('--setting-sources'), 'user');
+	for (const rule of denyRules(['/tmp/data'])) assert.ok(denyOf(args).includes(rule), rule);
 });

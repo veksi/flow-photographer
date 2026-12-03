@@ -5,6 +5,7 @@ import path from 'node:path';
 import { compareVariant, reviewIsStale } from '../shared/design.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
+	AppSettings,
 	DesignLink,
 	DesignReviewEvent,
 	DesignReviewView,
@@ -25,6 +26,7 @@ import type { FigmaTools } from './figma-tools.ts';
 import type { FlowStore } from './flows.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
+import { defaultSettings } from './settings.ts';
 
 /**
  * "Compare with design": Claude looks at a screen's latest screenshot and its Figma frame, and lists where they
@@ -73,6 +75,7 @@ export function createDesignReviewManager({
 	runClaude = defaultRunClaude,
 	allowRules = userAllowRules,
 	now = () => new Date().toISOString(),
+	settings = async () => defaultSettings,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -86,6 +89,8 @@ export function createDesignReviewManager({
 	/** The allow rules of the designer's own Claude settings. */
 	allowRules?: () => Promise<string[]>;
 	now?: () => string;
+	/** The app's settings, read once when a comparison starts. */
+	settings?: () => Promise<AppSettings>;
 }) {
 	let current: { projectId: string; ref: ScreenRef; controller: AbortController } | null = null;
 
@@ -135,6 +140,7 @@ export function createDesignReviewManager({
 			const sha256 = createHash('sha256').update(png).digest('hex');
 			const size = pngSize(png);
 			const prompt = reviewPrompt({ fileKey: link.fileKey, nodeId: link.nodeId, ...size });
+			const { models } = await settings();
 			let offered: string[] = [];
 
 			const compare = async (): Promise<{ result: RunResult; answer: ReviewAnswer }> => {
@@ -146,6 +152,7 @@ export function createDesignReviewManager({
 					figmaTools: offered,
 					allowRules: await allowRules(),
 					denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
+					model: models.review,
 				});
 				const result = await runClaude(args, { cwd, signal, timeoutMs });
 

@@ -37,7 +37,7 @@ test('captureArgs keeps Claude read-only and gives it only the tool server', asy
 	t.after(() => rm(dir, { recursive: true, force: true }));
 
 	const file = await writeMcpConfig(dir, env);
-	const args = captureArgs({ prompt: 'Go', mcpConfig: file, dataDir: '/tmp/data' });
+	const args = captureArgs({ prompt: 'Go', mcpConfig: file, dataDir: '/tmp/data', model: 'sonnet' });
 	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
 	assert.equal(args[0], '-p');
@@ -250,4 +250,14 @@ test('a hint step value is masked like tool output', () => {
 
 	assert.doesNotMatch(prompt, /jane@example\.com/);
 	assert.match(prompt, /Type "[•]+" into "Email"/);
+});
+
+test('captureArgs streams and names the model and effort', () => {
+	const args = captureArgs({ prompt: 'Go', mcpConfig: '/tmp/run/mcp.json', dataDir: '/tmp/data', model: 'opus' });
+	const after = (flag: string) => args[args.indexOf(flag) + 1];
+
+	assert.equal(after('--output-format'), 'stream-json');
+	assert.ok(args.includes('--verbose'));
+	assert.equal(after('--model'), 'opus');
+	assert.equal(after('--effort'), 'medium');
 });

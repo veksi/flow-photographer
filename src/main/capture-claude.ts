@@ -1,12 +1,14 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Detector, Flow, RecipeStep, Screen, Variant } from '../shared/types.ts';
+import type { Detector, Flow, ModelChoice, RecipeStep, Screen, Variant } from '../shared/types.ts';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { describeStep } from '../shared/recipe-text.ts';
 import { maskString } from './capture-tools/mask.ts';
 import { toolNames } from './capture-tools/tools.ts';
 import { readOnlyArgs } from './claude.ts';
+import type { Effort } from './claude.ts';
 import { maxStoredScreens } from './merge-scan.ts';
+import { effortFor } from './settings.ts';
 import { writeAtomic } from './storage.ts';
 
 /**
@@ -117,15 +119,19 @@ export function captureArgs({
 	prompt,
 	mcpConfig: configFile,
 	dataDir,
+	model,
+	effort = effortFor('capture'),
 }: {
 	prompt: string;
 	/** The path of the config file `writeMcpConfig` made. */
 	mcpConfig: string;
 	/** The app's data folder, which Claude may not read. */
 	dataDir: string;
+	model: ModelChoice;
+	effort?: Effort;
 }): string[] {
 	return [
-		...readOnlyArgs({ prompt, schema, denyFolders: [dataDir] }),
+		...readOnlyArgs({ prompt, schema, denyFolders: [dataDir], model, effort }),
 		'--mcp-config',
 		configFile,
 		'--allowedTools',

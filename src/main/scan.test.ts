@@ -12,6 +12,7 @@ import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
+import { defaultSettings } from './settings.ts';
 
 const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
 	ok: true,
@@ -52,14 +53,15 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 			],
 		},
 		[],
-		dataFolders
+		dataFolders,
+		'sonnet'
 	);
 	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
 	assert.equal(args[0], '-p');
 	assert.equal(after('--tools'), 'Read,Grep,Glob');
 	assert.equal(after('--permission-mode'), 'dontAsk');
-	assert.equal(after('--output-format'), 'json');
+	assert.equal(after('--output-format'), 'stream-json');
 	// Only the designer's own settings: hooks and settings in the scanned repo must not run.
 	assert.equal(after('--setting-sources'), 'user');
 	assert.ok(args.includes('--strict-mcp-config'));
@@ -102,7 +104,7 @@ const emptyList: FlowList = {
 };
 
 test('the scan asks for files per flow and for sharedFiles', () => {
-	const args = scanArgs(emptyList, [], dataFolders);
+	const args = scanArgs(emptyList, [], dataFolders, 'sonnet');
 	const schema = JSON.parse(String(args[args.indexOf('--json-schema') + 1]));
 	const paths = { type: 'array', items: { type: 'string' }, maxItems: 30 };
 	const prompt = String(args[1]);
@@ -200,7 +202,8 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 				],
 			},
 			[],
-			dataFolders
+			dataFolders,
+			'sonnet'
 		)[1]
 	);
 	const existing = JSON.parse(prompt.split('Existing list (JSON):\n')[1]?.split('\n')[0] ?? 'null');
@@ -237,7 +240,7 @@ test('the prompt lists refused and pending items with their ids, and says to reu
 		conflicts: [pending],
 		resolved: [flowKey('sign-2', '/sign/new'), screenKey('checkout', 'no-items', ' Empty Cart ')],
 	};
-	const args = scanArgs(list, [], dataFolders);
+	const args = scanArgs(list, [], dataFolders, 'sonnet');
 	const prompt = String(args[1]);
 	const remembered = JSON.parse(prompt.split('Remembered items (JSON):\n')[1]?.split('\n')[0] ?? 'null');
 
@@ -251,7 +254,7 @@ test('the prompt lists refused and pending items with their ids, and says to reu
 	assert.match(prompt, /return it with exactly the id listed below/);
 
 	// The arguments that keep the scan read-only are the same as for an empty list.
-	const plain = scanArgs(emptyList, [], dataFolders);
+	const plain = scanArgs(emptyList, [], dataFolders, 'sonnet');
 
 	assert.deepEqual(
 		args.filter((_, i) => i !== 1),
@@ -277,7 +280,8 @@ test('doneMessage says what the scan added', () => {
 });
 
 test('scanArgs adds a hint for each stack and nothing for the others', () => {
-	const prompt = (stacks: Parameters<typeof scanArgs>[1]) => String(scanArgs(emptyList, stacks, dataFolders)[1]);
+	const prompt = (stacks: Parameters<typeof scanArgs>[1]) =>
+		String(scanArgs(emptyList, stacks, dataFolders, 'sonnet')[1]);
 	const others = /middleware\.ts|vue-router|createBrowserRouter|definePageMeta/;
 
 	assert.match(prompt(['angular']), /This project uses Angular\./);
@@ -689,7 +693,7 @@ test('cancelling while the stack is checked stops before Claude runs', async () 
 });
 
 test("the scan also denies the app's data folder", () => {
-	const args = scanArgs(emptyList, [], dataFolders);
+	const args = scanArgs(emptyList, [], dataFolders, 'sonnet');
 	const deny: string[] = JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny;
 
 	assert.ok(deny.includes('Read(//tmp/data/**)'));
@@ -717,4 +721,32 @@ test('a scan is never built without the folders it denies', () => {
 	};
 
 	assert.equal(typeof compileOnly, 'function');
+});
+
+const modelOf = (args: string[]) => [args[args.indexOf('--model') + 1], args[args.indexOf('--effort') + 1]];
+
+test('a scan runs on the default model without settings', async () => {
+	const { project, calls, manager } = await setup();
+
+	await manager.start(project.id);
+
+	assert.ok(calls[0]?.args.includes('--model'));
+	assert.deepEqual(modelOf(calls[0]?.args ?? []), ['sonnet', 'medium']);
+});
+
+test('a scan runs on the scan model from settings', async () => {
+	let reads = 0;
+	const { project, calls, manager } = await setup({
+		settings: async () => {
+			reads += 1;
+
+			return { ...defaultSettings, models: { ...defaultSettings.models, scan: 'opus' } };
+		},
+	});
+
+	await manager.start(project.id);
+
+	assert.ok(calls[0]?.args.includes('--model'));
+	assert.deepEqual(modelOf(calls[0]?.args ?? []), ['opus', 'medium']);
+	assert.equal(reads, 1, 'the settings are read once per run');
 });

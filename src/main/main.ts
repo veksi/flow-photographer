@@ -167,12 +167,14 @@ function registerProjectHandlers() {
 		figma,
 		emit: (event) => sendToWindows(channels.onDesignReviewState, event),
 		dataDir,
+		settings: () => settings.get(),
 	});
 	const scan = createScanManager({
 		projects: store,
 		flows,
 		dataDir,
 		emit: (event) => sendToWindows(channels.onScanState, event),
+		settings: () => settings.get(),
 	});
 	const capture = createCaptureManager({
 		projects: store,
@@ -188,6 +190,7 @@ function registerProjectHandlers() {
 					? 'Finish or cancel the login first.'
 					: null,
 		checkSession: (id) => login.check(id),
+		settings: () => settings.get(),
 	});
 
 	const share = createShareManager({

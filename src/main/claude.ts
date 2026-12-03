@@ -1,3 +1,4 @@
+import type { ModelChoice } from '../shared/types.ts';
 import type { RunResult } from './run.ts';
 import { runStreaming } from './run.ts';
 
@@ -6,7 +7,21 @@ import { runStreaming } from './run.ts';
  * the same read-only tools and deny rules, and only the designer's own Claude settings. The one
  * exception is the design review, which builds its own arguments from `denyRules` in
  * `design-review-claude.ts`: it needs `Read` alone and the designer's Figma connector.
+ *
+ * Every run names its model and effort (`streamArgs`), so none falls back to the designer's own
+ * default model, and streams its output, so its usage can be read while it runs.
  */
+
+/** How hard Claude thinks about a job. */
+export type Effort = 'low' | 'medium';
+
+/**
+ * The arguments every run shares: output as one JSON object per line (which `--verbose` is needed
+ * for), on the given model and effort.
+ */
+export function streamArgs(model: ModelChoice, effort: Effort): string[] {
+	return ['--output-format', 'stream-json', '--verbose', '--model', model, '--effort', effort];
+}
 
 export type RunClaude = (
 	args: string[],
@@ -65,16 +80,19 @@ export function readOnlyArgs({
 	prompt,
 	schema,
 	denyFolders,
+	model,
+	effort,
 }: {
 	prompt: string;
 	schema: object;
 	denyFolders: string[];
+	model: ModelChoice;
+	effort: Effort;
 }): string[] {
 	return [
 		'-p',
 		prompt,
-		'--output-format',
-		'json',
+		...streamArgs(model, effort),
 		'--json-schema',
 		JSON.stringify(schema),
 		'--tools',

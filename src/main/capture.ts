@@ -3,6 +3,7 @@ import { countChanges } from '../shared/changes.ts';
 import { doneMessage } from '../shared/run-summary.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import type {
+	AppSettings,
 	BlockedWrite,
 	CaptureEvent,
 	CaptureScope,
@@ -30,6 +31,7 @@ import { comparedCommit } from './git.ts';
 import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
+import { defaultSettings } from './settings.ts';
 
 export { doneMessage };
 
@@ -78,6 +80,8 @@ interface RunContext {
 	endpoint: string;
 	/** Whether the designer asked Claude to explain the changes. */
 	explain: boolean;
+	/** The app's settings as they were when the run started. */
+	settings: AppSettings;
 	signal: AbortSignal;
 	/** An error's message without the way into the browser. */
 	plain: (error: unknown) => string;
@@ -100,6 +104,7 @@ export function createCaptureManager({
 	commitOf = async (appRepo) => (await comparedCommit(appRepo)).commit,
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
+	settings: readSettings = async () => defaultSettings,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -120,6 +125,8 @@ export function createCaptureManager({
 	commitOf?: (appRepo: string) => Promise<string | null>;
 	flowTimeoutMs?: number;
 	now?: () => string;
+	/** The app's settings, read once when a run starts. */
+	settings?: () => Promise<AppSettings>;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -170,6 +177,7 @@ export function createCaptureManager({
 		project: Project,
 		jobs: Job[],
 		startedAt: string,
+		settings: AppSettings,
 		signal: AbortSignal
 	): Promise<ExplainState> {
 		const items = await changedScreens(project, jobs, startedAt);
@@ -187,6 +195,7 @@ export function createCaptureManager({
 		const result = await explainChanges({
 			items,
 			denyFolders: [dataDir, ...(project.appRepo ? [project.appRepo] : []), project.screenshotFolder],
+			model: settings.models.explain,
 			runClaude,
 			signal,
 		});
@@ -210,6 +219,7 @@ export function createCaptureManager({
 		browser,
 		endpoint,
 		explain,
+		settings,
 		signal,
 		plain,
 	}: RunContext): Promise<RunSummary> {
@@ -315,6 +325,7 @@ export function createCaptureManager({
 						recipes,
 						captures: flowCaptures,
 						runClaude,
+						model: settings.models.capture,
 						// A check that can't tell says nothing about the login.
 						checkSession: async () => {
 							const { state } = await checkSession(projectId);
@@ -340,7 +351,7 @@ export function createCaptureManager({
 		for (const [selector, screens] of unmatched) total.unmatched.push({ selector, screens });
 		// A cancelled run explains nothing; an explanation that fails leaves the screens as they were.
 		if (explain && !signal.aborted) {
-			total.explain = await explainRun(project, jobs, startedAt, signal).catch((): ExplainState => 'failed');
+			total.explain = await explainRun(project, jobs, startedAt, settings, signal).catch((): ExplainState => 'failed');
 		}
 
 		const counts = countChanges(await captures.get(projectId), startedAt);
@@ -422,6 +433,7 @@ export function createCaptureManager({
 
 			emit({ projectId, state: 'starting', message: 'Starting the browser…' });
 
+			const settings = await readSettings();
 			const commit = await commitOf(project.appRepo).catch(() => null);
 
 			// Reading the commit fetches the app repo, which can take a while: a cancel meanwhile starts no browser.
@@ -444,6 +456,7 @@ export function createCaptureManager({
 						browser,
 						endpoint,
 						explain,
+						settings,
 						signal,
 						plain,
 					});

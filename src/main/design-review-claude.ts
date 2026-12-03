@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { differenceKinds } from '../shared/types.ts';
-import type { Area, DesignDifference, DesignReview, DifferenceKind } from '../shared/types.ts';
-import { denyRules } from './claude.ts';
+import type { Area, DesignDifference, DesignReview, DifferenceKind, ModelChoice } from '../shared/types.ts';
+import { denyRules, streamArgs } from './claude.ts';
 import { linkMessages } from './design-link.ts';
 import { connectMessage, figmaCompareTools, figmaDeniedTools } from './figma-tools.ts';
+import { effortFor } from './settings.ts';
 
 /**
  * Claude's part of a design comparison: the arguments for `claude -p`, the prompt, and the reading of its
@@ -156,6 +157,7 @@ export function reviewArgs({
 	figmaTools,
 	allowRules,
 	denyFolders,
+	model,
 	home = homedir(),
 }: {
 	prompt: string;
@@ -167,6 +169,7 @@ export function reviewArgs({
 	allowRules: string[];
 	/** The folders Claude may not read: the app's data folder, the project's app repo and its screenshot folder. */
 	denyFolders: string[];
+	model: ModelChoice;
 	/** The designer's home folder; the default is this Mac's. */
 	home?: string;
 }): string[] {
@@ -192,8 +195,7 @@ export function reviewArgs({
 	return [
 		'-p',
 		prompt,
-		'--output-format',
-		'json',
+		...streamArgs(model, effortFor('review')),
 		'--json-schema',
 		JSON.stringify(reviewSchema),
 		'--tools',

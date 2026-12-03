@@ -1,5 +1,5 @@
 import { accessValues, screenKinds } from '../shared/types.ts';
-import type { Access, FlowList, Project, ScanEvent, Stack } from '../shared/types.ts';
+import type { Access, AppSettings, FlowList, ModelChoice, Project, ScanEvent, Stack } from '../shared/types.ts';
 import { isSameHost } from './address.ts';
 import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
@@ -12,6 +12,7 @@ import type { ScanSummary } from './merge-scan.ts';
 import { maxStoredFlows, maxStoredScreens, normalizedPath, parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
+import { defaultSettings, effortFor } from './settings.ts';
 import { detectStacks } from './stack.ts';
 
 /**
@@ -136,8 +137,8 @@ Do not return these flow ids, which the designer deleted earlier: ${JSON.stringi
  *
  * `list` is the current list, so Claude can reuse its ids. `stacks` tell it where the routes live.
  */
-export function scanArgs(list: FlowList, stacks: Stack[], denyFolders: string[]): string[] {
-	return readOnlyArgs({ prompt: prompt(list, stacks), schema, denyFolders });
+export function scanArgs(list: FlowList, stacks: Stack[], denyFolders: string[], model: ModelChoice): string[] {
+	return readOnlyArgs({ prompt: prompt(list, stacks), schema, denyFolders, model, effort: effortFor('scan') });
 }
 
 /**
@@ -198,6 +199,7 @@ export function createScanManager({
 	createProber: openProber = createProber,
 	detect = detectStacks,
 	dataDir,
+	settings = async () => defaultSettings,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -207,6 +209,8 @@ export function createScanManager({
 	detect?: (appRepo: string) => Promise<Stack[]>;
 	/** The app's own data folder, which Claude may not read. */
 	dataDir: string;
+	/** The app's settings, read once when a scan starts. */
+	settings?: () => Promise<AppSettings>;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -274,13 +278,14 @@ export function createScanManager({
 			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
 
 			const before = await flows.get(projectId);
+			const { models } = await settings();
 
 			// Cancelled while the project was being read.
 			if (signal.aborted) return emit({ projectId, state: 'cancelled' });
 
 			emit({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			const result = await runClaude(scanArgs(before, stacks, [dataDir]), {
+			const result = await runClaude(scanArgs(before, stacks, [dataDir], models.scan), {
 				cwd: project.appRepo,
 				signal,
 			});
