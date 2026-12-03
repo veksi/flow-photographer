@@ -57,33 +57,6 @@ describe('App', () => {
 		expect(screen.getByRole('button', { name: 'Setup' })).toHaveAttribute('aria-current', 'page');
 	});
 
-	test('Settings opens the settings page and leaves the project', async () => {
-		const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
-
-		await screen.findByRole('heading', { level: 1, name: 'Alpha' });
-		await user.click(screen.getByRole('button', { name: 'Settings' }));
-
-		expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
-		expect(screen.getByRole('button', { name: 'Alpha' })).not.toHaveAttribute('aria-current');
-		expect(screen.queryByRole('heading', { level: 1, name: 'Alpha' })).not.toBeInTheDocument();
-	});
-
-	test('a snapshot run that asks for the settings opens them, with or without a project', async () => {
-		window.location.hash = '#view=settings';
-
-		try {
-			const { unmount } = renderWithApp(<App />, { bridge: bridgeWith([ok, missing], []) });
-
-			expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
-			unmount();
-			renderWithApp(<App />, { bridge: bridgeWith([ok]) });
-			expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
-		} finally {
-			window.location.hash = '';
-		}
-	});
-
 	test('checks the Mac again each time Setup is opened', async () => {
 		const { bridge, user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
 
@@ -341,4 +314,31 @@ describe('App', () => {
 			expect(await screen.findByRole('button', { name: 'Cart' })).toBeInTheDocument();
 		});
 	});
+});
+
+test('Settings opens the settings page and leaves the project', async () => {
+	const { user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+	await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+	await user.click(screen.getByRole('button', { name: 'Settings' }));
+
+	expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+	expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+	expect(screen.getByRole('button', { name: 'Alpha' })).not.toHaveAttribute('aria-current');
+	expect(screen.queryByRole('heading', { level: 1, name: 'Alpha' })).not.toBeInTheDocument();
+});
+
+test('a snapshot run that asks for the settings opens them, with or without a project', async () => {
+	window.location.hash = '#view=settings';
+
+	try {
+		const { unmount } = renderWithApp(<App />, { bridge: bridgeWith([ok, missing], []) });
+
+		expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+		unmount();
+		renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+		expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+	} finally {
+		window.location.hash = '';
+	}
 });

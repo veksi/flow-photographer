@@ -79,28 +79,6 @@ describe('Sidebar', () => {
 		expect(onOpenSetup).toHaveBeenCalledTimes(1);
 	});
 
-	test('Usage and Settings open their pages', async () => {
-		const { user, onOpenUsage, onOpenSettings } = renderSidebar({ kind: 'usage' });
-		const usage = screen.getByRole('button', { name: 'Usage' });
-		const settings = screen.getByRole('button', { name: 'Settings' });
-		const setup = screen.getByRole('button', { name: 'Setup' });
-		const before = (one: HTMLElement, other: HTMLElement) =>
-			Boolean(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
-
-		expect(before(usage, settings)).toBe(true);
-		expect(before(settings, setup)).toBe(true);
-		expect(usage).toHaveAttribute('aria-current', 'page');
-		expect(settings).not.toHaveAttribute('aria-current');
-		expect(setup).not.toHaveAttribute('aria-current');
-		expect(screen.getByRole('button', { name: 'Alpha' })).not.toHaveAttribute('aria-current');
-
-		await user.click(usage);
-		await user.click(settings);
-
-		expect(onOpenUsage).toHaveBeenCalledOnce();
-		expect(onOpenSettings).toHaveBeenCalledOnce();
-	});
-
 	test('filters the projects by name, ignoring case', async () => {
 		const { user } = renderSidebar();
 
@@ -158,4 +136,26 @@ describe('Sidebar', () => {
 		expect(document.documentElement.dataset.theme).toBe('light');
 		expect(within(group).getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true');
 	});
+});
+
+test('Usage and Settings open their pages', async () => {
+	const { user, onOpenUsage, onOpenSettings } = renderSidebar({ kind: 'usage' });
+	const usage = screen.getByRole('button', { name: 'Usage' });
+	const settings = screen.getByRole('button', { name: 'Settings' });
+	const setup = screen.getByRole('button', { name: 'Setup' });
+	const before = (one: HTMLElement, other: HTMLElement) =>
+		Boolean(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+	expect(before(usage, settings)).toBe(true);
+	expect(before(settings, setup)).toBe(true);
+	expect(usage).toHaveAttribute('aria-current', 'page');
+	expect(settings).not.toHaveAttribute('aria-current');
+	expect(setup).not.toHaveAttribute('aria-current');
+	expect(screen.getByRole('button', { name: 'Alpha' })).not.toHaveAttribute('aria-current');
+
+	await user.click(usage);
+	await user.click(settings);
+
+	expect(onOpenUsage).toHaveBeenCalledOnce();
+	expect(onOpenSettings).toHaveBeenCalledOnce();
 });
