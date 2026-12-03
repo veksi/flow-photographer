@@ -98,3 +98,9 @@ test('Reset to defaults fills the defaults without saving', async () => {
 	expect(screen.getByRole('switch', { name: "Try screens it couldn't reach again with Opus" })).toBeChecked();
 	expect(bridge.saveSettings).not.toHaveBeenCalled();
 });
+
+test('Settings lists Place in Figma with Haiku chosen', async () => {
+	renderWithApp(<SettingsPage />, { bridge: withSettings(defaultSettings) });
+
+	expect((await models('Place in Figma')).getByRole('radio', { name: 'Haiku (default)' })).toBeChecked();
+});

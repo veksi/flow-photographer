@@ -15,9 +15,9 @@ import { runStreaming } from './run.ts';
 /** How hard Claude thinks about a job. */
 export type Effort = 'low' | 'medium';
 
-/** How hard Claude thinks, per job. A fixed rule, not a setting: explaining changes is a small job, the rest are not. */
+/** How hard Claude thinks, per job. A fixed rule, not a setting: explaining changes and placing screenshots in Figma are small jobs, the rest are not. */
 export function effortFor(job: ClaudeJob): Effort {
-	return job === 'explain' ? 'low' : 'medium';
+	return job === 'explain' || job === 'figma' ? 'low' : 'medium';
 }
 
 /**

@@ -146,3 +146,7 @@ test('effortFor gives low for explain and medium for the rest', () => {
 
 	for (const job of ['scan', 'capture', 'review'] as const) assert.equal(effortFor(job), 'medium');
 });
+
+test('effortFor: placing in Figma runs at low effort', () => {
+	assert.equal(effortFor('figma'), 'low');
+});

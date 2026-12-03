@@ -11,7 +11,7 @@ const tempDir = () => mkdtemp(path.join(tmpdir(), 'flow-settings-'));
 
 const changed: AppSettings = {
 	version: 1,
-	models: { scan: 'opus', capture: 'haiku', explain: 'sonnet', review: 'opus' },
+	models: { scan: 'opus', capture: 'haiku', explain: 'sonnet', review: 'opus', figma: 'opus' },
 	opusRetry: false,
 	warnRunPercent: 5,
 	warnPlanPercent: 70,
@@ -22,7 +22,7 @@ const changed: AppSettings = {
 test('the default settings', () => {
 	assert.deepEqual(defaultSettings, {
 		version: 1,
-		models: { scan: 'sonnet', capture: 'sonnet', explain: 'haiku', review: 'sonnet' },
+		models: { scan: 'sonnet', capture: 'sonnet', explain: 'haiku', review: 'sonnet', figma: 'haiku' },
 		opusRetry: true,
 		warnRunPercent: 10,
 		warnPlanPercent: 80,
@@ -121,4 +121,15 @@ test('save writes and get reads back', async () => {
 	assert.deepEqual(await store.get(), changed);
 	assert.deepEqual(await createSettingsStore({ dataDir }).get(), changed);
 	assert.deepEqual(JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')), changed);
+});
+
+test('a settings file without the figma job reads Haiku for it', async () => {
+	const dataDir = await tempDir();
+	const models = { scan: 'opus', capture: 'opus', explain: 'opus', review: 'opus' };
+	await writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({ ...changed, models }));
+
+	const read = await createSettingsStore({ dataDir }).get();
+
+	assert.equal(read.models.figma, 'haiku');
+	assert.equal(read.models.scan, 'opus');
 });

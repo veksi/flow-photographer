@@ -670,7 +670,7 @@ export const modelChoices = ['haiku', 'sonnet', 'opus'] as const;
 export type ModelChoice = (typeof modelChoices)[number];
 
 /** What the app asks Claude to do; each has its own model. */
-export const claudeJobs = ['scan', 'capture', 'explain', 'review'] as const;
+export const claudeJobs = ['scan', 'capture', 'explain', 'review', 'figma'] as const;
 export type ClaudeJob = (typeof claudeJobs)[number];
 
 /** The app's settings (`<userData>/settings.json`): per Mac, for every project, never shared. */

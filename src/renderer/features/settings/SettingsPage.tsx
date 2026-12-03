@@ -21,6 +21,7 @@ const jobLabels: Record<ClaudeJob, string> = {
 	capture: 'Screenshots',
 	explain: 'Explain changes',
 	review: 'Compare with design',
+	figma: 'Place in Figma',
 };
 
 const modelLabels: Record<ModelChoice, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };

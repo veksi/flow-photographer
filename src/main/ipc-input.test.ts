@@ -418,3 +418,10 @@ test('usageDays accepts 7 and 30 only', () => {
 		assert.throws(() => usageDays(bad), /Not a number of days/, String(bad));
 	}
 });
+
+test('settings input: models must name the figma job too', () => {
+	const { figma: _figma, ...withoutFigma } = defaultSettings.models;
+
+	assert.throws(() => appSettingsInput({ ...defaultSettings, models: withoutFigma }), /Not settings/);
+	assert.doesNotThrow(() => appSettingsInput({ ...defaultSettings, models: { ...withoutFigma, figma: 'haiku' } }));
+});
