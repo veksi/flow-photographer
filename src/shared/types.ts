@@ -563,6 +563,27 @@ export interface DesignFile {
 	reviews: Record<string, StoredDesignReview>;
 }
 
+/** A frame the app placed or found for one screen and variant. */
+export interface PlacedFrame {
+	fileKey: string;
+	nodeId: string; // '123:456'
+	/** Of the bytes last posted into it; null while the frame is known but its picture isn't placed. */
+	sha256: string | null;
+	/** ISO time of the last change. */
+	at: string;
+}
+
+export interface FigmaPlacements {
+	version: 1;
+	/** By `screenStoreKey`, then variant name. */
+	frames: Record<string, Record<string, PlacedFrame>>;
+	/** By flow id. */
+	sections: Record<string, { fileKey: string; nodeId: string }>;
+}
+
+/** What the window may know: which variants of which screens have a frame in the current file. By `screenStoreKey`. */
+export type FigmaFrames = Record<string, string[]>;
+
 /** A screen's design link and its last comparison, as the window shows them. */
 export interface DesignReviewView {
 	link: DesignLink | null;
