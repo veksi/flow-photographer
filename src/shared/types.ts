@@ -686,3 +686,74 @@ export interface AppSettings {
 
 /** `errors` holds a message per field name that was refused. */
 export type SaveSettingsResult = { ok: true; settings: AppSettings } | { ok: false; errors: Record<string, string> };
+
+/** One of the plan's usage windows, as Claude last reported it. */
+export interface PlanWindow {
+	/** How much of the window is used, from 0 to 1. */
+	utilization: number;
+	/** When the window resets, as an ISO time. */
+	resetsAt: string;
+}
+
+/** The designer's plan usage, as a Claude run reported it at `at`. Any part Claude left out is null. */
+export interface PlanUsage {
+	fiveHour: PlanWindow | null;
+	sevenDay: PlanWindow | null;
+	/** Claude's own word for the plan's state, such as `allowed` or `rejected`. */
+	status: string | null;
+	at: string;
+}
+
+/** What a run used of one model. Cache reads are apart: they cost far less. */
+export interface ModelTokens {
+	input: number;
+	output: number;
+	cacheCreate: number;
+	cacheRead: number;
+	/** The price at API list rates: a comparison only, since the designer pays for a plan. */
+	costUsd: number;
+}
+
+/** What the designer starts that runs Claude. Explaining changes runs inside a capture. */
+export const runJobs = ['scan', 'capture', 'review'] as const;
+export type RunJob = (typeof runJobs)[number];
+
+/** How a run ended: `stopped` by the app at the stop percent, `limit` when the plan's limit was reached. */
+export const runOutcomes = ['done', 'failed', 'cancelled', 'stopped', 'limit'] as const;
+export type RunOutcome = (typeof runOutcomes)[number];
+
+/** A running job's usage so far, pushed to the window about once a second. */
+export interface UsageLive {
+	runId: string;
+	job: RunJob;
+	projectId: string;
+	/** Input, output and cache-creation tokens. */
+	tokens: number;
+	/** How much of the 5-hour limit the plan's use rose by during the run, in percentage points; null when Claude reports no plan numbers. */
+	share: number | null;
+	plan: PlanUsage | null;
+	/** True on the run's last event. */
+	done: boolean;
+}
+
+/** A notice about Claude use. `run`: one run uses a lot; `plan`: a limit is nearly used; `claude`: Claude's own warning. */
+export interface UsageWarning {
+	id: string;
+	kind: 'run' | 'plan' | 'claude' | 'stopped' | 'limit';
+	/** The run it is about; null for a notice about the plan. */
+	job: RunJob | null;
+	projectId: string | null;
+	text: string;
+}
+
+/** What one run used, over all its Claude processes. */
+export interface RunUsage {
+	/** By model family: `haiku`, `sonnet`, `opus`, or `other`. */
+	models: Record<string, ModelTokens>;
+	turns: number;
+	tokens: number;
+	costUsd: number;
+	share: number | null;
+	/** Why the app stopped the run, if it did. */
+	stopped: 'share' | 'limit' | null;
+}
