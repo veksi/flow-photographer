@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -259,4 +259,16 @@ test('the log holds no prompt text', async () => {
 		'projectId',
 		'turns',
 	]);
+});
+
+test("a log that can't be read is never written over, and the report says so", async () => {
+	const { file, store } = await setup();
+
+	// A folder where the file should be: reading it fails with something other than "no such file".
+	await mkdir(file);
+
+	await assert.rejects(store.append(line()));
+	await assert.rejects(store.report(7));
+	await assert.rejects(store.latestPlan());
+	assert.equal((await stat(file)).isDirectory(), true);
 });

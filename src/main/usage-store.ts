@@ -138,9 +138,16 @@ export function createUsageStore({ dataDir, now }: { dataDir: string; now: () =>
 	const file = path.join(dataDir, 'usage.jsonl');
 	const queued = createQueue();
 
-	/** Every readable line, in file order. A file that is missing or can't be read is an empty log. */
+	/**
+	 * Every readable line, in file order. A missing file is an empty log. One that can't be read at all
+	 * (no permission, a folder) throws, so no append ever writes a short log over it.
+	 */
 	async function lines(): Promise<UsageLine[]> {
-		const text = await readFile(file, 'utf8').catch(() => '');
+		const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+			if (error.code === 'ENOENT') return '';
+
+			throw error;
+		});
 
 		return text.split('\n').flatMap((line) => (line.trim() ? (readLine(line) ?? []) : []));
 	}

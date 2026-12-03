@@ -31,6 +31,7 @@ import { replayRecipe, savedLoginGone } from './capture-tools/replay.ts';
 import { capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
 import type { LogLine } from './capture-tools/run-dir.ts';
 import { toolServerEnv } from './capture-tools/server.ts';
+import { guardRefusals } from './capture-tools/tools.ts';
 import { captureFile } from './captures.ts';
 import type { CaptureStore } from './captures.ts';
 import { claudeFailure } from './claude.ts';
@@ -111,6 +112,11 @@ const stepBudget = stepsPerScreen;
 const progressEveryMs = 2000;
 
 type Wanted = FlowJob['screens'][number];
+
+/** Whether a guardrail refused the step, rather than the step just not working (no such element, too many steps). */
+const refusedByGuard = (step: TriedStep): boolean =>
+	step.refused !== null && guardRefusals.some((sentence) => step.refused?.startsWith(sentence));
+
 /** A screen a replay left for Claude: with the recipe that failed (null when there was none), and whether the replay blocked a write. */
 type Left = { wanted: Wanted; failed: Recipe | null; blocked: boolean };
 
@@ -447,10 +453,11 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	return outcome;
 
 	/**
-	 * Whether the screens a first try left get a try on Opus. Never after anything that would stop a
-	 * designer from trying again: an expired login, a cancel, the app stopping the run for what it used
-	 * (a plan limit included), or a last step the tools refused. A stronger model never gets to push
-	 * past a refusal.
+	 * Whether the screens a first try left get a try on Opus. Never after an expired login, a cancel or
+	 * the app stopping the run for what it used (a plan limit included), and never when a guardrail
+	 * refused one of the steps left: the log doesn't say which screen that step was for, so none of them
+	 * is tried again. A stronger model never gets to push past a guard. Any other refusal (a missing
+	 * element, the step budget) is what the retry is for.
 	 */
 	function canRetry(run: ClaudeRun | null): boolean {
 		return (
@@ -460,7 +467,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			!outcome.expired &&
 			!signal.aborted &&
 			!deps.stopped() &&
-			(run.leftTried.at(-1)?.refused ?? null) === null
+			!run.leftTried.some(refusedByGuard)
 		);
 	}
 

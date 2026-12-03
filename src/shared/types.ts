@@ -760,6 +760,11 @@ export interface RunUsage {
 	share: number | null;
 	/** Why the app stopped the run, if it did. */
 	stopped: 'share' | 'limit' | null;
+	/**
+	 * Set when a Claude process ended without its result (killed by a cancel, a stop or a timeout). Its tokens are
+	 * counted from its replies, but its turns and its price were never reported, so `turns` and `costUsd` are too low.
+	 */
+	partial?: true;
 }
 
 /** One finished run in the usage log (`<userData>/usage.jsonl`): numbers, names of models, and times. Never a prompt, an answer or a path. */

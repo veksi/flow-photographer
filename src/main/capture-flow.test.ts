@@ -1542,3 +1542,65 @@ test('a screen the retry takes gets its other variants by replay', { skip }, asy
 	);
 	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.model, 'opus');
 });
+
+test(
+	'a screen left after a step the tools refused for another reason is still retried on Opus',
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const fake = fakeClaude(async (tools) => {
+			if (modelOf(fake.calls.at(-1)?.args) === 'opus') return reachOffer42(tools);
+
+			await ok(tools, 'open', { path: '/offers' });
+			await ok(tools, 'click', { ref: await refOf(tools, 'link', 'New offer') });
+			await ok(tools, 'capture', { screenId: 'new-offer' });
+
+			// Not a guard: the element is not there. A stronger model may well find the right one.
+			const missing = await tools.call('click', { ref: 'e999' });
+
+			assert.equal(missing.isError, true);
+
+			return {
+				screens: [
+					{ id: 'new-offer', outcome: 'reached' },
+					{ id: 'offer-42', outcome: 'couldnt', reason: 'No link found.' },
+				],
+			};
+		});
+		const outcome = await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
+		const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+		assert.equal(fake.calls.length, 2);
+		assert.equal(modelOf(fake.calls[1]?.args), 'opus');
+		assert.deepEqual(attempt && [attempt.outcome, attempt.model], ['taken', 'opus']);
+		assert.deepEqual({ taken: outcome.taken, couldnt: outcome.couldnt }, { taken: 2, couldnt: 0 });
+	}
+);
+
+test('a guard refusal followed by a step that went through still stops the retry', { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/offers' });
+
+		const refusal = await tools.call('open', { path: 'https://other.example/offers/42' });
+
+		assert.equal(refusal.isError, true);
+		await ok(tools, 'open', { path: '/offers' });
+		await ok(tools, 'look');
+
+		return {
+			screens: [
+				{ id: 'new-offer', outcome: 'couldnt', reason: 'It is on another host.' },
+				{ id: 'offer-42', outcome: 'couldnt', reason: 'It is on another host.' },
+			],
+		};
+	});
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
+
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 1);
+	assert.equal(attempt?.tried.at(-1)?.refused, null);
+	assert.equal(attempt?.model, 'sonnet');
+});

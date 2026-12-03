@@ -28,7 +28,7 @@ export function CaptureStatus({ project }: { project: Project }) {
 		);
 	}
 
-	const lines = event.summary ? summaryLines(event.summary) : event.message ? [event.message] : [];
+	const lines = event.summary ? summaryLines(event.summary, event.message) : event.message ? [event.message] : [];
 
 	if (!lines.length) return null;
 

@@ -773,3 +773,49 @@ test('a running scan and a running capture show what they have used of Claude, n
 	expect(await screen.findByText('1.2M tokens')).toBeInTheDocument();
 	expect(screen.queryByText('12.4k tokens · 2% of 5-hour limit')).not.toBeInTheDocument();
 });
+
+test('a capture the app stopped says why in its summary, not that it was cancelled', async () => {
+	const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const why =
+		'Your Claude use rose by 41% of the 5-hour limit during this run, so it was stopped. 3 screens taken: nothing changed.';
+
+	await screen.findByText('Flow a');
+	await act(async () =>
+		bridge.emitCapture({
+			projectId: 'alpha',
+			state: 'cancelled',
+			message: why,
+			summary: {
+				finishedAt: '2026-12-03T12:00:00.000Z',
+				taken: 3,
+				couldnt: 0,
+				recipeBroke: 0,
+				images: 3,
+				missedImages: [],
+				blocked: [],
+				unmatched: [],
+				invalid: [],
+				loginExpired: false,
+				cancelled: true,
+				changed: 0,
+				newScreens: 0,
+				explain: 'off',
+				usage: {
+					models: { sonnet: { input: 2_000_000, output: 100_000, cacheCreate: 0, cacheRead: 0, costUsd: 0 } },
+					turns: 0,
+					tokens: 2_100_000,
+					costUsd: 0,
+					share: 41,
+					stopped: 'share',
+					partial: true,
+				},
+			},
+		})
+	);
+
+	expect(await screen.findByText(why)).toBeInTheDocument();
+	expect(screen.queryByText(/^Cancelled\./)).not.toBeInTheDocument();
+	expect(screen.getByText('Sonnet · 2.1M tokens · stopped at 41% of the 5-hour limit')).toBeInTheDocument();
+});

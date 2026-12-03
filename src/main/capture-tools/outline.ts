@@ -387,6 +387,9 @@ export type Action = 'click' | 'fill' | 'choose' | 'enter';
 
 export const filePickerRefusal = 'File pickers are never opened.';
 export const secretFieldRefusal = 'That is a password or one-time-code field. The app never types into those.';
+export const loginPageRefusal = 'This is a login page. The app never logs in: the designer does that themselves.';
+export const submitRefusal =
+	'Submitting forms is off for this project. The designer can turn on "Claude may submit forms" per project.';
 
 /**
  * Runs inside the page (its source is sent there, with `makeIsSecret`), so it must not use
@@ -477,14 +480,14 @@ export async function actionRefusal(
 		const fields = await page.evaluate(probeLoginFields);
 
 		if (isLoginPage({ url: page.url(), ...fields }, rules.testAddress)) {
-			return 'This is a login page. The app never logs in: the designer does that themselves.';
+			return loginPageRefusal;
 		}
 	}
 
 	const submits = action === 'click' ? facts.submit : action === 'enter' && facts.inForm && !facts.multiline;
 
 	if (submits && !rules.allowFormSubmit) {
-		return 'Submitting forms is off for this project. The designer can turn on "Claude may submit forms" per project.';
+		return submitRefusal;
 	}
 
 	if (action === 'click' && facts.file) return filePickerRefusal;

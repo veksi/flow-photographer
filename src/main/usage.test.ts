@@ -663,3 +663,25 @@ test('each run reads the settings once, when it starts', async () => {
 	assert.equal(reads, 1);
 	assert.equal(warnings[0]?.kind, 'run');
 });
+
+test('a process that ended without its result marks the usage as partial: its turns and price are unknown', async () => {
+	const { tracker } = tracked();
+	const killed: RunClaude = async (_args, options) => {
+		options.onLine?.(assistantLine({ input: 2000, output: 100, id: 'reply-1' }));
+
+		return { ok: false, code: null, stderr: '', stdout: '' };
+	};
+
+	await tracker.wrap(
+		playing([resultLine({ model: 'claude-sonnet-4-5', input: 1000, output: 50, costUsd: 0.2, turns: 3 })])
+	)(['--model', 'sonnet'], { cwd: '/tmp', signal });
+	assert.equal(tracker.usage().partial, undefined);
+
+	await tracker.wrap(killed)(['--model', 'sonnet'], { cwd: '/tmp', signal });
+
+	const usage = tracker.usage();
+
+	assert.equal(usage.partial, true);
+	assert.equal(usage.tokens, 3150);
+	assert.equal(usage.turns, 3);
+});

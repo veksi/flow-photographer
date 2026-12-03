@@ -144,14 +144,14 @@ Scanning, taking screenshots and comparing with a design all run Claude on your 
 
 Each job can run on Haiku, Sonnet or Opus. Opus reaches more screens and uses more of your plan.
 
-- **Opus retry.** A screen the Screenshots model couldn't reach is tried once more with Opus. The retry runs once per flow and counts in the same run's usage. It is skipped when a guard refused the last step, when the login expired, when the run was cancelled or stopped, and when the model is already Opus. The switch on the Settings page turns it off.
+- **Opus retry.** A screen the Screenshots model couldn't reach is tried once more with Opus. The retry runs once per flow and counts in the same run's usage. It is skipped when a guard refused a step on the way (another host, a pop-up, a login page, a form submit that is off), when the login expired, when the run was cancelled or stopped, and when the model is already Opus. The switch on the Settings page turns it off.
 - **Warn when one run uses 10% of the 5-hour limit.** The warning names the job and the project and has a **Cancel** button that cancels that run.
 - **Warn when the plan passes 80%.** This counts for the 5-hour limit and for the weekly one, once per limit until it resets. The app also passes on Claude's own warning that a limit is close.
 - **Stop a run that uses 40% of the 5-hour limit.** The run is cancelled and its summary says why. A switch turns the stop off.
 
 The three numbers are whole percentages from 1 to 100, and the stop must be above the run warning. When the window is in the background, a warning also comes as a notification. When your plan's limit is reached, the run ends and the message says when the limit resets.
 
-While a job runs, a line next to its Cancel button shows what it has used so far, such as "1.2M tokens · 6% of 5-hour limit". A finished screenshot run adds a line to its summary, such as "Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices".
+While a job runs, a line next to its Cancel button shows what it has used so far, such as "1.2M tokens · 6% of 5-hour limit". A finished screenshot run adds a line to its summary, such as "Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices". A run that was cancelled or stopped shows its tokens only: Claude reports the turns and the price when it finishes.
 
 The **Usage** page shows how full the 5-hour and the weekly limit were when a run last reported them. Below that are the totals of the last 7 or 30 days by job, by project and by model, and a list of the runs.
 
@@ -159,7 +159,7 @@ Three things to know about the numbers:
 
 - **The plan numbers may disappear.** They come from a part of Claude's output that isn't documented. If Claude stops sending them, the meter shows tokens only, and the percentage warnings and the stop do nothing. Other Claude use on your account during a run counts in that run's percentage too.
 - **The dollar figures are API prices.** They are what the same tokens would cost through the API, as Claude reports it. They are there to compare runs. You pay for your plan, not these amounts.
-- **The usage log stays on this Mac.** `usage.jsonl`, next to `projects.json`, gets one line per finished run: the time, the job, the project's id, the tokens and turns per model, how long it took, the plan numbers and how the run ended. It never holds a prompt, an answer or a path. Lines older than 90 days are dropped, and no share carries the log. The settings are in `settings.json` in the same folder.
+- **The usage log stays on this Mac.** `usage.jsonl`, next to `projects.json`, gets one line per finished run: the time, the job, the project's id, the tokens per model, the turns, how long it took, the plan numbers and how the run ended. It never holds a prompt, an answer or a path. Lines older than 90 days are dropped, and no share carries the log. The settings are in `settings.json` in the same folder.
 
 ## Work on it
 

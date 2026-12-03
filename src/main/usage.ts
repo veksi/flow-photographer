@@ -133,6 +133,7 @@ export function createRunTracker({
 	function usage(): RunUsage {
 		const models: Record<string, ModelTokens> = {};
 		let turns = 0;
+		let partial = false;
 
 		for (const process of processes) {
 			if (process.result) {
@@ -149,7 +150,11 @@ export function createRunTracker({
 				used.cacheCreate += process.reply.tokens.cacheCreate;
 				used.cacheRead += process.reply.tokens.cacheRead;
 			}
-			if (used.input || used.output || used.cacheCreate || used.cacheRead) addTokens(models, process.family, used);
+			if (used.input || used.output || used.cacheCreate || used.cacheRead) {
+				addTokens(models, process.family, used);
+				// Only a result names the turns and the price.
+				partial = true;
+			}
 		}
 
 		const all = Object.values(models);
@@ -161,6 +166,7 @@ export function createRunTracker({
 			costUsd: all.reduce((sum, used) => sum + used.costUsd, 0),
 			share: share(),
 			stopped: stopReason,
+			...(partial ? { partial: true as const } : {}),
 		};
 	}
 

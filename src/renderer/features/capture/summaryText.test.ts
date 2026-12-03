@@ -162,3 +162,28 @@ test('no usage line for older runs without usage', () => {
 	expect(summaryLines(summary())).toEqual(["14 screens taken: nothing changed. 2 couldn't be reached."]);
 	expect(summaryLines(summary({ usage: usage({ models: {}, turns: 0, tokens: 0, costUsd: 0 }) }))).toHaveLength(1);
 });
+
+test('a run the app stopped starts with why it was stopped, not with Cancelled', () => {
+	const why =
+		'Your Claude use rose by 41% of the 5-hour limit during this run, so it was stopped. 14 screens taken: nothing changed.';
+	const stopped = summary({ cancelled: true, couldnt: 0, usage: usage({ share: 41, stopped: 'share' }) });
+
+	expect(summaryLines(stopped, why)[0]).toBe(why);
+	expect(summaryLines(summary({ cancelled: true, usage: usage({ stopped: 'limit' }) }), 'The limit text.')[0]).toBe(
+		'The limit text.'
+	);
+	// Without the event's message, and for a run the designer cancelled, it reads as before.
+	expect(summaryLines(stopped)[0]).toBe('Cancelled. 14 screens taken: nothing changed.');
+	expect(summaryLines(summary({ cancelled: true, usage: usage() }), 'Cancelled. Anything.')[0]).toBe(
+		"Cancelled. 14 screens taken: nothing changed. 2 couldn't be reached."
+	);
+});
+
+test('leaves out the turns and the price when a Claude process ended without reporting them', () => {
+	expect(summaryLines(summary({ cancelled: true, usage: usage({ partial: true }) })).at(-1)).toBe(
+		'Sonnet + Opus · 1.2M tokens'
+	);
+	expect(
+		summaryLines(summary({ cancelled: true, usage: usage({ partial: true, share: 40.3, stopped: 'share' }) })).at(-1)
+	).toBe('Sonnet + Opus · 1.2M tokens · stopped at 40% of the 5-hour limit');
+});

@@ -10,7 +10,16 @@ import { openFlowContext } from './context.ts';
 import type { FlowContext } from './context.ts';
 import type { Guard } from './guards.ts';
 import { maskString, maskedScreenshot } from './mask.ts';
-import { actionRefusal, filePickerRefusal, formatOutline, locate, readOutline, secretFieldRefusal } from './outline.ts';
+import {
+	actionRefusal,
+	filePickerRefusal,
+	formatOutline,
+	locate,
+	loginPageRefusal,
+	readOutline,
+	secretFieldRefusal,
+	submitRefusal,
+} from './outline.ts';
 import type { Action, OutlineItem } from './outline.ts';
 import { endCheckOf, isLocalPath, isRecipe, maxSteps, maxWaitMs, pressKeys } from './recipe.ts';
 import { appendLog, markExpired, writeBlocked, writeCapture } from './run-dir.ts';
@@ -133,6 +142,22 @@ const sentences = {
 	offHost: guardSentences.offHost,
 	tooLong: `This screen is more than ${maxSteps} steps from the flow's start, too many to keep. ${guardSentences.tooManySteps}: return it as couldn't reach with that reason.`,
 } as const;
+
+/**
+ * What a step is refused with when a guardrail stopped it: another host, a pop-up, a gone login, a login page, a
+ * password field, a form submit that is off, a file picker. Such a refusal starts with one of these. Any other
+ * refusal (no such element, a text never seen, the step budget) is a step that just didn't work.
+ */
+export const guardRefusals: readonly string[] = [
+	sentences.offHost,
+	sentences.openPath,
+	sentences.expired,
+	guardSentences.popup,
+	loginPageRefusal,
+	secretFieldRefusal,
+	submitRefusal,
+	filePickerRefusal,
+];
 
 /** Each action gets this long to find its element, act, and for its page to load. */
 const actionTimeoutMs = 10_000;

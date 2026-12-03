@@ -26,12 +26,11 @@ function usageLine(usage: RunUsage | undefined): string[] {
 
 	if (!usage || !models.length) return [];
 
-	const parts = [
-		modelsText(models),
-		plural(usage.turns, 'turn'),
-		`${tokensText(usage.tokens)} tokens`,
-		priceText(usage.costUsd),
-	];
+	const tokens = `${tokensText(usage.tokens)} tokens`;
+	// A process that was stopped never reported its turns or its price: better none than too low a number.
+	const parts = usage.partial
+		? [modelsText(models), tokens]
+		: [modelsText(models), plural(usage.turns, 'turn'), tokens, priceText(usage.costUsd)];
 
 	if (usage.stopped === 'share' && usage.share !== null) {
 		parts.push(`stopped at ${percentText(usage.share)} of the 5-hour limit`);
@@ -40,13 +39,18 @@ function usageLine(usage: RunUsage | undefined): string[] {
 	return [parts.join(' · ')];
 }
 
-/** What a run did, one sentence per line: the result first, then what the designer should know about. */
-export function summaryLines(summary: RunSummary): string[] {
+/**
+ * What a run did, one sentence per line: the result first, then what the designer should know about. A run the app
+ * itself stopped (for what it used, or at the plan's limit) starts with `message`, the run's last event message, which
+ * says why; the designer did not cancel it.
+ */
+export function summaryLines(summary: RunSummary, message?: string): string[] {
 	const first = doneMessage({ ...summary, loginExpired: false });
 	const blocked = summary.blocked.reduce((sum, write) => sum + write.count, 0);
+	const stoppedByApp = summary.usage?.stopped && message;
 
 	return [
-		summary.cancelled ? `Cancelled. ${first}` : first,
+		stoppedByApp ? message : summary.cancelled ? `Cancelled. ${first}` : first,
 		...(summary.explain === 'failed' ? [explainFailed] : []),
 		...missedLine(summary.missedImages),
 		...(blocked
