@@ -99,6 +99,14 @@ test('postPng: posts the bytes as image/png and is true on 2xx', async () => {
 	assert.equal(calls[0].init.signal, signal);
 });
 
+test('postPng: never follows a redirect, so the picture goes only to the address checked', async () => {
+	const { fetchFn, calls } = fakeFetch([200]);
+
+	await postPng(fetchFn)(address(1), bytes, new AbortController().signal);
+
+	assert.equal(calls[0].init.redirect, 'error');
+});
+
 test('postPng: a failed POST is retried once', async () => {
 	const { fetchFn, calls } = fakeFetch([500, 200]);
 

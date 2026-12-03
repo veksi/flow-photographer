@@ -67,6 +67,8 @@ export function postPng(fetchFn: typeof fetch = fetch): PostPng {
 					// Always backed by a plain ArrayBuffer here (a file's bytes); the type just does not say so.
 					body: bytes as Uint8Array<ArrayBuffer>,
 					signal,
+					// A redirect would send the picture to a host nobody checked: it counts as a failed try.
+					redirect: 'error',
 				});
 
 				if (response.ok) return true;
