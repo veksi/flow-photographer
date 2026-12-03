@@ -1,4 +1,4 @@
-import { QueryClient, skipToken, useQuery, type QueryKey } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, skipToken, useQuery, type QueryKey } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from './loginStatus.ts';
 import type { CaptureEvent, ImageKind, ScanEvent } from '../../shared/types.ts';
@@ -15,6 +15,9 @@ export const keys = {
 	update: ['update'],
 	projects: ['projects'],
 	settings: ['settings'],
+	// Every usage report, whatever its days: the prefix of `usage`.
+	usageReports: ['usage'],
+	usage: (days: 7 | 30) => ['usage', days],
 	session: (id: string) => ['session', id],
 	flows: (id: string) => ['flows', id],
 	scan: (id: string) => ['scan', id],
@@ -111,6 +114,19 @@ export function useSettings() {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.settings, queryFn: () => bridge.getSettings() });
+}
+
+/** The Claude usage of the last 7 or 30 days. Read again each time the page opens: every run adds to it. */
+export function useUsage(days: 7 | 30) {
+	const bridge = useBridge();
+
+	return useQuery({
+		queryKey: keys.usage(days),
+		queryFn: () => bridge.getUsage(days),
+		refetchOnMount: 'always',
+		// The other period's numbers stay up while the new ones load, so the page doesn't blink.
+		placeholderData: keepPreviousData,
+	});
 }
 
 /** Checks a project's saved login. It never fails: an error becomes a status the page can show. */

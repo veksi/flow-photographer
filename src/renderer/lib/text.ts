@@ -21,6 +21,22 @@ export function timeAgo(iso: string, now = Date.now()): string {
 	return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
+/** How far ahead an ISO time is: "in a moment", "in 12 min", "in 3 h", "tomorrow", "in 4 days". */
+export function timeUntil(iso: string, now = Date.now()): string {
+	const minutes = Math.round((new Date(iso).getTime() - now) / 60_000);
+
+	if (minutes < 1) return 'in a moment';
+	if (minutes < 60) return `in ${minutes} min`;
+
+	const hours = Math.round(minutes / 60);
+
+	if (hours < 24) return `in ${hours} h`;
+
+	const days = Math.round(hours / 24);
+
+	return days === 1 ? 'tomorrow' : `in ${days} days`;
+}
+
 /** The last folder of a path: "/Users/me/work/app/" is "app". */
 export function folderName(path: string): string {
 	return path.split('/').filter(Boolean).at(-1) ?? path;

@@ -6,6 +6,7 @@ import { ProjectPage } from '../features/projects/ProjectPage.tsx';
 import { SettingsPage } from '../features/settings/SettingsPage.tsx';
 import { SetupCheck } from '../features/setup/SetupCheck.tsx';
 import { ImportModal } from '../features/share/ImportModal.tsx';
+import { UsagePage } from '../features/usage/UsagePage.tsx';
 import { keys } from '../lib/queries.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { useNavigation } from './navigation.ts';
@@ -56,6 +57,7 @@ export function App() {
 				<div className="grid content-start gap-6" aria-live="polite">
 					{view.kind === 'setup' && <SetupCheck />}
 					{view.kind === 'settings' && <SettingsPage />}
+					{view.kind === 'usage' && <UsagePage />}
 					{currentProject && (
 						<ProjectPage
 							key={currentProject.id}
