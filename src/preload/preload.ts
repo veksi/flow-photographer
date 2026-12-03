@@ -67,6 +67,8 @@ const bridge: FlowBridge = {
 	getShareDifferences: (projectId, text) => ipcRenderer.invoke(channels.getShareDifferences, projectId, text),
 	applyShareChoices: (projectId, text, choices) =>
 		ipcRenderer.invoke(channels.applyShareChoices, projectId, text, choices),
+	getSettings: () => ipcRenderer.invoke(channels.getSettings),
+	saveSettings: (input) => ipcRenderer.invoke(channels.saveSettings, input),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

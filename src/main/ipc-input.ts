@@ -1,14 +1,17 @@
 import {
 	captureThemes,
 	captureWidths,
+	claudeJobs,
 	conflictChoices,
 	detectors,
 	imageKinds,
 	importModes,
+	modelChoices,
 	projectFields,
 	shareChoices,
 } from '../shared/types.ts';
 import type {
+	AppSettings,
 	CaptureScope,
 	ConflictChoice,
 	FlowEdit,
@@ -293,4 +296,56 @@ export function shareChoiceMap(value: unknown): Record<string, ShareChoice> {
 			return [key, known];
 		})
 	);
+}
+
+const settingsKeys = [
+	'version',
+	'models',
+	'opusRetry',
+	'warnRunPercent',
+	'warnPlanPercent',
+	'stopRunPercent',
+	'stopEnabled',
+] as const;
+
+/**
+ * The settings form: exactly the known fields, a known model for exactly the known jobs, whole
+ * numbers and switches. Rebuilt, so nothing extra comes through. The store checks the ranges and
+ * answers with a message per field.
+ */
+export function appSettingsInput(value: unknown): AppSettings {
+	const fail = () => new Error('Not settings.');
+
+	if (!isRecord(value) || !hasOnlyKeys(value, settingsKeys) || value.version !== 1) throw fail();
+
+	const { models, opusRetry, warnRunPercent, warnPlanPercent, stopRunPercent, stopEnabled } = value;
+	const model = (job: string) => {
+		const choice = isRecord(models) ? modelChoices.find((known) => known === models[job]) : undefined;
+
+		if (!choice) throw fail();
+
+		return choice;
+	};
+	const whole = (percent: unknown) => {
+		if (typeof percent !== 'number' || !Number.isInteger(percent)) throw fail();
+
+		return percent;
+	};
+	const onOff = (value: unknown) => {
+		if (typeof value !== 'boolean') throw fail();
+
+		return value;
+	};
+
+	if (!isRecord(models) || !hasOnlyKeys(models, claudeJobs)) throw fail();
+
+	return {
+		version: 1,
+		models: { scan: model('scan'), capture: model('capture'), explain: model('explain'), review: model('review') },
+		opusRetry: onOff(opusRetry),
+		warnRunPercent: whole(warnRunPercent),
+		warnPlanPercent: whole(warnPlanPercent),
+		stopRunPercent: whole(stopRunPercent),
+		stopEnabled: onOff(stopEnabled),
+	};
 }

@@ -1,5 +1,6 @@
 import type {
 	AppInfo,
+	AppSettings,
 	ApplyShareResult,
 	ApplyUpdateResult,
 	CaptureEvent,
@@ -27,6 +28,7 @@ import type {
 	RecipeBook,
 	SaveFlowsResult,
 	SaveResult,
+	SaveSettingsResult,
 	ScanEvent,
 	ScreenRef,
 	SessionStatus,
@@ -86,6 +88,8 @@ export const channels = {
 	importShare: 'share:import',
 	getShareDifferences: 'share:differences',
 	applyShareChoices: 'share:apply',
+	getSettings: 'settings:get',
+	saveSettings: 'settings:save',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -163,4 +167,8 @@ export interface FlowBridge {
 		text: string,
 		choices: Record<string, ShareChoice>
 	) => Promise<ApplyShareResult>;
+	/** The app's settings: the Claude model per job and the usage limits. For every project on this Mac. */
+	getSettings: () => Promise<AppSettings>;
+	/** Saves the settings; `{ ok: false, errors }` has a message per refused field. */
+	saveSettings: (input: AppSettings) => Promise<SaveSettingsResult>;
 }

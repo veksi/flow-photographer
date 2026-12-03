@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+	appSettingsInput,
 	captureScope,
 	conflictChoice,
 	conflictId,
@@ -20,6 +21,7 @@ import {
 } from './ipc-input.ts';
 import { maxShareBytes } from './share-format.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
+import { defaultSettings } from './settings.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 
@@ -359,4 +361,50 @@ test('shareChoiceMap takes a plain map of review choices, rebuilt', () => {
 	for (const bad of [[], null, 'x', { a: 'yes' }, { ['k'.repeat(2001)]: 'mine' }, { '': 'mine' }, many]) {
 		assert.throws(() => shareChoiceMap(bad), /^Error: Not a list of choices\.$/);
 	}
+});
+
+test('appSettingsInput accepts the defaults', () => {
+	assert.deepEqual(appSettingsInput(structuredClone(defaultSettings)), defaultSettings);
+	// The range is the store's to refuse, with a message under the field.
+	assert.equal(appSettingsInput({ ...defaultSettings, warnRunPercent: 500 }).warnRunPercent, 500);
+});
+
+test('appSettingsInput refuses an unknown model', () => {
+	const input = { ...defaultSettings, models: { ...defaultSettings.models, scan: 'gpt' } };
+
+	assert.throws(() => appSettingsInput(input), /Not settings/);
+});
+
+test('appSettingsInput refuses an unknown job', () => {
+	assert.throws(
+		() => appSettingsInput({ ...defaultSettings, models: { ...defaultSettings.models, chat: 'opus' } }),
+		/Not settings/
+	);
+	assert.throws(
+		() => appSettingsInput({ ...defaultSettings, models: { scan: 'opus', capture: 'opus', explain: 'opus' } }),
+		/Not settings/
+	);
+});
+
+test('appSettingsInput refuses 12.5', () => {
+	for (const field of ['warnRunPercent', 'warnPlanPercent', 'stopRunPercent']) {
+		assert.throws(() => appSettingsInput({ ...defaultSettings, [field]: 12.5 }), /Not settings/, field);
+		assert.throws(() => appSettingsInput({ ...defaultSettings, [field]: '12' }), /Not settings/, field);
+	}
+});
+
+test('appSettingsInput refuses a wrong shape', () => {
+	const bad = [
+		null,
+		[],
+		'sonnet',
+		{},
+		{ ...defaultSettings, version: 2 },
+		{ ...defaultSettings, opusRetry: 'yes' },
+		{ ...defaultSettings, stopEnabled: 1 },
+		{ ...defaultSettings, extra: true },
+		{ ...defaultSettings, models: null },
+	];
+
+	for (const value of bad) assert.throws(() => appSettingsInput(value), /Not settings/, JSON.stringify(value));
 });

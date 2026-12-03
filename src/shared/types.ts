@@ -660,3 +660,29 @@ export type DifferencesResult = { ok: true; differences: ShareDifference[] } | {
 export const shareChoices = ['mine', 'theirs', 'add', 'skip'] as const;
 export type ShareChoice = (typeof shareChoices)[number];
 export type ApplyShareResult = { ok: true; project: Project; loggedOut: boolean } | { ok: false; error: string };
+
+/** The Claude models a job can run on. Each alias points at the newest model of its kind. */
+export const modelChoices = ['haiku', 'sonnet', 'opus'] as const;
+export type ModelChoice = (typeof modelChoices)[number];
+
+/** What the app asks Claude to do; each has its own model. */
+export const claudeJobs = ['scan', 'capture', 'explain', 'review'] as const;
+export type ClaudeJob = (typeof claudeJobs)[number];
+
+/** The app's settings (`<userData>/settings.json`): per Mac, for every project, never shared. */
+export interface AppSettings {
+	version: 1;
+	models: Record<ClaudeJob, ModelChoice>;
+	/** A screen the capture model couldn't reach is tried once more on Opus. */
+	opusRetry: boolean;
+	/** Warn when one run has used this much of the 5-hour limit. Whole percent, 1 to 100. */
+	warnRunPercent: number;
+	/** Warn when the 5-hour or the weekly limit is this much used. */
+	warnPlanPercent: number;
+	/** Stop a run that has used this much of the 5-hour limit. Above `warnRunPercent`. */
+	stopRunPercent: number;
+	stopEnabled: boolean;
+}
+
+/** `errors` holds a message per field name that was refused. */
+export type SaveSettingsResult = { ok: true; settings: AppSettings } | { ok: false; errors: Record<string, string> };

@@ -15,6 +15,7 @@ import { createFigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import { git } from './git.ts';
 import {
+	appSettingsInput,
 	captureScope,
 	conflictChoice,
 	conflictId,
@@ -37,6 +38,7 @@ import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
 import { run } from './run.ts';
 import { createScanManager } from './scan.ts';
+import { createSettingsStore } from './settings.ts';
 import { checkSetup, figmaItem } from './setup-check.ts';
 import { clipboardShare, copyResult, createShareManager } from './share.ts';
 import { maxShareBytes, shareMessages } from './share-format.ts';
@@ -156,6 +158,7 @@ function registerProjectHandlers() {
 	const captures = createCaptureStore({ dataDir });
 	const figma = createFigmaTools({ dataDir });
 	const design = createDesignStore({ dataDir });
+	const settings = createSettingsStore({ dataDir });
 	const reviews = createDesignReviewManager({
 		projects: store,
 		flows,
@@ -368,6 +371,8 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.applyShareChoices, (_event, id, text, choices) =>
 		share.apply(projectId(id), shareText(text), shareChoiceMap(choices))
 	);
+	ipcMain.handle(channels.getSettings, () => settings.get());
+	ipcMain.handle(channels.saveSettings, (_event, input) => settings.save(appSettingsInput(input)));
 	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 

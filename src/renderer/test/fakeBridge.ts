@@ -1,7 +1,9 @@
 import { vi } from 'vitest';
 import { defaultCaptureSettings } from '../../shared/capture-defaults.ts';
+import { defaultSettings } from '../../shared/settings-defaults.ts';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type {
+	AppSettings,
 	CaptureEvent,
 	DesignLink,
 	DesignReviewEvent,
@@ -156,6 +158,8 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		importShare: vi.fn(async () => ({ ok: true as const, project: projectFixture() })),
 		getShareDifferences: vi.fn(async () => ({ ok: true as const, differences: [] })),
 		applyShareChoices: vi.fn(async () => ({ ok: true as const, project: projectFixture(), loggedOut: false })),
+		getSettings: vi.fn(async (): Promise<AppSettings> => structuredClone(defaultSettings)),
+		saveSettings: vi.fn(async (input: AppSettings) => ({ ok: true as const, settings: input })),
 		...overrides,
 	};
 
