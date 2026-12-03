@@ -485,8 +485,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	/**
 	 * Records what a Claude run did for each screen it was given, and adds the ones it took to `taken`.
 	 * With `holdUnreached`, the screens it couldn't reach are not recorded but returned, for the retry:
-	 * their attempt is recorded once, from the retry's result. A screen whose recipe broke is the one
-	 * exception: it is recorded at once as `recipe-broke` and never retried.
+	 * their attempt is recorded once, from the retry's result. That includes a screen whose recipe broke:
+	 * `recipe-fixed` when the retry reaches it, `recipe-broke` when it doesn't.
 	 */
 	async function recordClaudeRun(
 		run: ClaudeRun | null,
@@ -527,7 +527,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 			// Cancel leaves the screens not reached as they were.
 			if (reason === null) continue;
-			if (holdUnreached && !broke) {
+			if (holdUnreached) {
 				held.push({ ...item, blocked: blocked || !!run?.blocked });
 				continue;
 			}

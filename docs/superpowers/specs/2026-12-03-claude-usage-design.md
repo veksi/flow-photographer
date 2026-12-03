@@ -118,7 +118,7 @@ The share is only known when Claude reports plan numbers. A run whose start poin
 
 ### Opus retry (capture)
 
-- After a flow's capture run on the chosen model (when that model is not Opus), screens with outcome `couldnt` get one more `claude -p` on Opus, for those screens only, with the same tools, guards, step budget and recipe saving.
+- After a flow's capture run on the chosen model (when that model is not Opus), screens with outcome `couldnt` or `recipe-broke` get one more `claude -p` on Opus, for those screens only, with the same tools, guards, step budget and recipe saving.
 - Not retried:
   - a screen whose last tried step was refused by a guard (its `TriedStep.refused` is set);
   - every screen in a run that stopped for an expired login, a cancel, the automatic stop or a plan limit.
@@ -157,7 +157,7 @@ The share is only known when Claude reports plan numbers. A run whose start poin
 - Parsers: each reads `structured_output` from the last `result` line of a recorded stream; a stream with no `result` line fails as an unreadable answer does today.
 - Arguments: every job passes `--model`, `--effort` and `stream-json --verbose`; the model comes from settings; the read-only and deny rules are unchanged.
 - Usage tracker, with recorded streams: token sums; run share from first and latest plan values; warning at 10% once; stop at 40% calls cancel once; no share and no warnings when plan numbers are missing; a rejected status ends the run with the reset time.
-- Opus retry: only `couldnt` screens without a guard refusal are retried; none after expired login, cancel, stop or limit; none when the capture model is already Opus or the switch is off.
+- Opus retry: only `couldnt` or `recipe-broke` screens without a guard refusal are retried; none after expired login, cancel, stop or limit; none when the capture model is already Opus or the switch is off.
 - Settings: defaults when the file is missing; invalid fields fall back one by one; `saveSettings` refuses bad values.
 - Usage log: one line per run with no prompt text; lines older than 90 days are dropped; totals by job, project and model.
 - Window (Vitest): settings form, usage page with and without plan numbers, the live meter line, the warning with Cancel.

@@ -1632,48 +1632,8 @@ test('a guard refusal before another screen was captured still stops the retry',
 	assert.deepEqual({ taken: outcome.taken, couldnt: outcome.couldnt }, { taken: 1, couldnt: 1 });
 });
 
-test(
-	'a screen whose recipe broke is recorded at once, and only the others are retried on Opus',
-	{ skip },
-	async (t) => {
-		const s = await setup(t);
-
-		await s.recipes.save(s.project.id, refFor('offers', 'new-offer'), null, {
-			...offerRecipe,
-			end: { ...offerRecipe.end, heading: 'old heading' },
-		});
-
-		const fake = fakeClaude((tools) =>
-			modelOf(fake.calls.at(-1)?.args) === 'opus'
-				? reachOffer42(tools)
-				: Promise.resolve({
-						screens: [
-							{ id: 'new-offer', outcome: 'couldnt' as const, reason: 'The link is gone.' },
-							{ id: 'offer-42', outcome: 'couldnt' as const, reason: 'No link found.' },
-						],
-					})
-		);
-		const outcome = await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
-		const broke = await attemptOf(s, 'offers', 'new-offer');
-		const retried = await attemptOf(s, 'offers', 'offer-42');
-
-		assert.equal(fake.calls.length, 2);
-		assert.ok(String(fake.calls[1]?.args[1]).includes('- offer-42:'));
-		assert.ok(!String(fake.calls[1]?.args[1]).includes('- new-offer:'));
-		assert.deepEqual(broke && [broke.outcome, broke.reason, broke.model], [
-			'recipe-broke',
-			'The link is gone.',
-			'sonnet',
-		]);
-		assert.deepEqual(retried && [retried.outcome, retried.model], ['taken', 'opus']);
-		assert.deepEqual(
-			{ taken: outcome.taken, couldnt: outcome.couldnt, recipeBroke: outcome.recipeBroke },
-			{ taken: 1, couldnt: 1, recipeBroke: 1 }
-		);
-	}
-);
-
-test('a flow with only a broken recipe left makes no Opus retry', { skip }, async (t) => {
+/** A flow of one screen, "New offer", whose saved steps no longer match the page. */
+async function brokenNewOfferSetup(t: TestContext) {
 	const s = await setup(t);
 	const flow = flowOf('offers', '/offers', [screenOf('new-offer', 'New offer')]);
 
@@ -1682,16 +1642,54 @@ test('a flow with only a broken recipe left makes no Opus retry', { skip }, asyn
 		end: { ...offerRecipe.end, heading: 'old heading' },
 	});
 
+	return { s, flow };
+}
+
+async function reachNewOffer(tools: Tools): Promise<FakeAnswer> {
+	await ok(tools, 'open', { path: '/offers' });
+	await ok(tools, 'click', { ref: await refOf(tools, 'link', 'New offer') });
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	return { screens: [{ id: 'new-offer', outcome: 'reached' }] };
+}
+
+test(
+	'a screen whose recipe broke and Sonnet could not reach is retried on Opus and recorded as fixed',
+	{ skip },
+	async (t) => {
+		const { s, flow } = await brokenNewOfferSetup(t);
+		const fake = fakeClaude((tools) =>
+			modelOf(fake.calls.at(-1)?.args) === 'opus'
+				? reachNewOffer(tools)
+				: Promise.resolve({ screens: [{ id: 'new-offer', outcome: 'couldnt' as const, reason: 'The link is gone.' }] })
+		);
+		const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { retryOnOpus: true }));
+		const attempt = await attemptOf(s, 'offers', 'new-offer');
+
+		assert.equal(fake.calls.length, 2);
+		assert.equal(modelOf(fake.calls[1]?.args), 'opus');
+		assert.ok(String(fake.calls[1]?.args[1]).includes('- new-offer:'));
+		assert.deepEqual(attempt && [attempt.outcome, attempt.model], ['recipe-fixed', 'opus']);
+		assert.deepEqual({ taken: outcome.taken, couldnt: outcome.couldnt }, { taken: 1, couldnt: 0 });
+	}
+);
+
+test('a screen whose recipe broke stays recipe-broke when Opus cannot reach it either', { skip }, async (t) => {
+	const { s, flow } = await brokenNewOfferSetup(t);
 	const fake = fakeClaude(async () => ({
 		screens: [{ id: 'new-offer', outcome: 'couldnt', reason: 'The link is gone.' }],
 	}));
-
-	await takeFlow(jobOf(s, flow), depsOf(s, fake, { retryOnOpus: true }));
-
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { retryOnOpus: true }));
 	const attempt = await attemptOf(s, 'offers', 'new-offer');
 
-	assert.equal(fake.calls.length, 1);
-	assert.deepEqual(attempt && [attempt.outcome, attempt.model], ['recipe-broke', 'sonnet']);
+	assert.equal(fake.calls.length, 2);
+	assert.equal(modelOf(fake.calls[1]?.args), 'opus');
+	assert.deepEqual(attempt && [attempt.outcome, attempt.reason, attempt.model], [
+		'recipe-broke',
+		'The link is gone.',
+		'opus',
+	]);
+	assert.deepEqual({ taken: outcome.taken, recipeBroke: outcome.recipeBroke }, { taken: 0, recipeBroke: 1 });
 });
 
 test('the retry gets a share of the flow time in proportion to its screens', () => {

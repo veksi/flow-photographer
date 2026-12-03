@@ -144,7 +144,7 @@ Scanning, taking screenshots and comparing with a design all run Claude on your 
 
 Each job can run on Haiku, Sonnet or Opus. Opus reaches more screens and uses more of your plan.
 
-- **Opus retry.** A screen the Screenshots model couldn't reach is tried once more with Opus. The retry runs once per flow and counts in the same run's usage. It is skipped when a guard refused a step on the way (another host, a pop-up, a login page, a form submit that is off), when the login expired, when the run was cancelled or stopped, and when the model is already Opus. The switch on the Settings page turns it off.
+- **Opus retry.** A screen the Screenshots model couldn't reach, including one whose saved steps broke, is tried once more with Opus. The retry runs once per flow and counts in the same run's usage. It is skipped when a guard refused a step on the way (another host, a pop-up, a login page, a form submit that is off), when the login expired, when the run was cancelled or stopped, and when the model is already Opus. The switch on the Settings page turns it off.
 - **Warn when one run uses 10% of the 5-hour limit.** The warning names the job and the project and has a **Cancel** button that cancels that run.
 - **Warn when the plan passes 80%.** This counts for the 5-hour limit and for the weekly one, once per limit until it resets. The app also passes on Claude's own warning that a limit is close.
 - **Stop a run that uses 40% of the 5-hour limit.** The run is cancelled and its summary says why. A switch turns the stop off.
