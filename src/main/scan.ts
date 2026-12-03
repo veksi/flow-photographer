@@ -14,7 +14,7 @@ import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { defaultSettings, effortFor } from './settings.ts';
 import { detectStacks } from './stack.ts';
-import { noUsage, stoppedMessage } from './usage.ts';
+import { noUsage, stoppedEnd } from './usage.ts';
 import type { HubRun, UsageHub } from './usage.ts';
 
 /**
@@ -272,9 +272,9 @@ export function createScanManager({
 		};
 		/** The scan's signal fired: the designer cancelled, or the app stopped the run for what it used. */
 		const stopped = (): ScanEvent => {
-			const message = run && stoppedMessage(run);
+			const end = run && stoppedEnd(run);
 
-			return message ? { projectId, state: 'failed', message } : { projectId, state: 'cancelled' };
+			return end ? { projectId, ...end } : { projectId, state: 'cancelled' };
 		};
 
 		running = { projectId, controller };

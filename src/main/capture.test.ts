@@ -35,10 +35,10 @@ import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
 import { testPng } from './testing/png.ts';
-import { planLine, resultLine } from './testing/streams.ts';
+import { fiveHourReset, planLine, resultLine } from './testing/streams.ts';
 import { memoryHub } from './testing/usage.ts';
 import type { UsageHub } from './usage.ts';
-import { stopText } from './usage.ts';
+import { limitText, stopText } from './usage.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
 const oneVariant: Variants = { widths: [1440], themes: ['light'], languages: [] };
@@ -1258,6 +1258,37 @@ test('a stopped capture skips the explain and records stopped', async (t) => {
 	assert.deepEqual(
 		warnings.map((warning) => warning.kind),
 		['stopped']
+	);
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('a capture over the plan limit fails with the limit message and keeps its summary', async (t) => {
+	const { hub, lines, warnings } = memoryHub();
+	const rejected: RunClaude = async (_args, options) => {
+		options.onLine?.(planLine({ five: 1, status: 'rejected' }));
+
+		return { ok: false, code: null, stdout: '', stderr: '' };
+	};
+	const s = await changeSetup(t, {
+		usage: hub,
+		runClaude: rejected,
+		handlers: { a: withClaude(changeHandlers.a), c: withClaude(changeHandlers.c) },
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	const summary = last(s)?.summary;
+
+	assert.equal(last(s)?.state, 'failed');
+	assert.ok(last(s)?.message?.startsWith(limitText(new Date(fiveHourReset * 1000).toISOString())), last(s)?.message);
+	assert.deepEqual(summary && [summary.usage?.stopped, summary.explain], ['limit', 'off']);
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['limit']
+	);
+	assert.deepEqual(
+		warnings.map((warning) => warning.kind),
+		['plan', 'limit']
 	);
 	assert.equal(s.manager.runningProjectId(), null);
 });

@@ -29,15 +29,22 @@ export function stopText(percent: number): string {
 	return `Your Claude use rose by ${Math.round(percent)}% of the 5-hour limit during this run, so it was stopped.`;
 }
 
-/** The plan's limit was reached; with the local time it resets at, when Claude said. */
-export function limitText(resetsAt: string | null): string {
+const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * The plan's limit was reached; with the local time it resets at, when Claude said. A reset on another
+ * day than `now` names the weekday, as the 7-day window resets days away ("Fri 14:00").
+ */
+export function limitText(resetsAt: string | null, now = new Date()): string {
 	const date = resetsAt === null ? null : new Date(resetsAt);
 
 	if (!date || Number.isNaN(date.getTime())) return 'Your Claude limit is reached.';
 
 	const two = (value: number) => String(value).padStart(2, '0');
+	const today = date.toDateString() === now.toDateString();
+	const time = `${two(date.getHours())}:${two(date.getMinutes())}`;
 
-	return `Your Claude limit is reached. It resets at ${two(date.getHours())}:${two(date.getMinutes())}.`;
+	return `Your Claude limit is reached. It resets at ${today ? '' : `${weekdays[date.getDay()]} `}${time}.`;
 }
 
 /** When the fullest window of the plan resets: the one a reached limit is about, when Claude named none. */
@@ -206,7 +213,7 @@ export function createRunTracker({
 		if (plan.status === 'rejected') {
 			limitReset = resetsAt ?? fullestReset(plan);
 
-			return stop('limit', limitText(limitReset));
+			return stop('limit', limitText(limitReset, new Date(now())));
 		}
 
 		const used = share();
@@ -330,9 +337,10 @@ export function createUsageHub({
 	/** The plan warnings shown, by window and reset time. In memory only: after a restart one may show once more. */
 	const shown = new Set<string>();
 
+	/** The window shows every warning; a notification is only for the ones the spec names: not for a stop or a reached limit, which the designer is looking at. */
 	function warn(warning: UsageWarning) {
 		emitWarning(warning);
-		notify(warning.text);
+		if (warning.kind === 'run' || warning.kind === 'plan' || warning.kind === 'claude') notify(warning.text);
 	}
 
 	function warnOnce(id: string, kind: 'plan' | 'claude', text: string) {
@@ -429,6 +437,7 @@ export function createUsageHub({
 							durationMs: Math.max(0, Date.parse(at) - startedAt),
 							planStart: start,
 							planEnd: end,
+							share: usage.share,
 							outcome: stopped === 'share' ? 'stopped' : stopped === 'limit' ? 'limit' : outcome,
 						})
 						.catch(() => undefined);
@@ -444,13 +453,17 @@ export function createUsageHub({
 	};
 }
 
-/** What the designer reads when the app itself stopped a run; null when it did not. */
-export function stoppedMessage(run: RunTracker): string | null {
+/**
+ * How a run the app stopped itself ends: at the stop percent, as if the designer pressed Cancel, with
+ * the message saying why; at the plan's limit, as a failure with the limit message. Null when the app
+ * did not stop it.
+ */
+export function stoppedEnd(run: RunTracker): { state: 'cancelled' | 'failed'; message: string } | null {
 	const reason = run.stopped();
 
-	if (reason === 'share') return stopText(run.usage().share ?? 0);
+	if (reason === 'share') return { state: 'cancelled', message: stopText(run.usage().share ?? 0) };
 
-	return reason === 'limit' ? limitText(run.limitResetsAt()) : null;
+	return reason === 'limit' ? { state: 'failed', message: limitText(run.limitResetsAt()) } : null;
 }
 
 /** A hub that follows nothing: what a manager uses when it is given none, as in most tests. */

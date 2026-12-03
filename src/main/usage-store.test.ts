@@ -197,6 +197,39 @@ test("a run's share comes from its first and last plan values", async () => {
 	);
 });
 
+test("a line's own share wins over the one worked out from its plan values", async () => {
+	const { store } = await setup();
+
+	// The window reset mid-run: the first and last values say nothing, but the tracker kept the share so far.
+	await store.append(
+		line({
+			at: daysAgo(0.2),
+			planStart: plan(0.9, today),
+			planEnd: plan(0.1, today, '2026-12-03T20:00:00.000Z'),
+			share: 11.5,
+		})
+	);
+	await store.append(line({ at: daysAgo(0.1), planStart: plan(0.1, today), planEnd: plan(0.163, today), share: null }));
+
+	assert.deepEqual(
+		(await store.report(7)).runs.map((run) => run.share),
+		[null, 11.5]
+	);
+});
+
+test('a share that is not a number is ignored, and the plan values decide', async () => {
+	const { store, file } = await setup();
+
+	await writeFile(
+		file,
+		`${JSON.stringify({ ...line({ planStart: plan(0.1, today), planEnd: plan(0.2, today) }), share: 'lots' })}\n`
+	);
+	assert.deepEqual(
+		(await store.report(7)).runs.map((run) => run.share),
+		[10]
+	);
+});
+
 test('latestPlan is the newest plan value in the log', async () => {
 	const { store } = await setup();
 
@@ -257,6 +290,7 @@ test('the log holds no prompt text', async () => {
 		'planEnd',
 		'planStart',
 		'projectId',
+		'share',
 		'turns',
 	]);
 });

@@ -13,9 +13,9 @@ import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
 import { defaultSettings } from './settings.ts';
-import { assistantLine, planLine, resultLine } from './testing/streams.ts';
+import { assistantLine, fiveHourReset, planLine, resultLine } from './testing/streams.ts';
 import { memoryHub } from './testing/usage.ts';
-import { stopText } from './usage.ts';
+import { limitText, stopText } from './usage.ts';
 
 const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
 	ok: true,
@@ -788,7 +788,7 @@ test('a scan feeds its usage to one run, and logs it when done', async () => {
 	assert.deepEqual([live.at(-1)?.done, live.at(-1)?.share, live.at(-1)?.tokens], [true, 3, 4600]);
 });
 
-test('a scan that passes the stop percent is stopped with the stop message', async () => {
+test('a scan that passes the stop percent ends as cancelled, with the stop message', async () => {
 	const { hub, lines, warnings } = memoryHub();
 	let seenSignal: AbortSignal | undefined;
 	const { project, flows, events, manager } = await setup({
@@ -806,7 +806,8 @@ test('a scan that passes the stop percent is stopped with the stop message', asy
 	await manager.start(project.id);
 
 	assert.equal(seenSignal?.aborted, true);
-	assert.deepEqual(events.at(-1), { projectId: project.id, state: 'failed', message: stopText(41) });
+	// As if the designer had pressed Cancel, with the message saying why.
+	assert.deepEqual(events.at(-1), { projectId: project.id, state: 'cancelled', message: stopText(41) });
 	assert.deepEqual(
 		lines.map((line) => line.outcome),
 		['stopped']
@@ -817,6 +818,30 @@ test('a scan that passes the stop percent is stopped with the stop message', asy
 	);
 	assert.equal((await flows.get(project.id)).scannedAt, null);
 	assert.equal(manager.runningProjectId(), null);
+});
+
+test('a scan over the plan limit fails with the limit message', async () => {
+	const { hub, lines } = memoryHub();
+	const { project, events, manager } = await setup({
+		usage: hub,
+		runClaude: async (_args, options) => {
+			options.onLine?.(planLine({ five: 1, status: 'rejected' }));
+
+			return { ok: false, code: null, stdout: '', stderr: '' };
+		},
+	});
+
+	await manager.start(project.id);
+
+	assert.deepEqual(events.at(-1), {
+		projectId: project.id,
+		state: 'failed',
+		message: limitText(new Date(fiveHourReset * 1000).toISOString()),
+	});
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['limit']
+	);
 });
 
 test('a scan that fails or is cancelled is logged as such, and one refused before Claude is not logged', async () => {

@@ -106,6 +106,7 @@ function readLine(text: string): UsageLine | null {
 		durationMs,
 		planStart: readPlan(value.planStart),
 		planEnd: readPlan(value.planEnd),
+		...(value.share === null || isAmount(value.share) ? { share: value.share } : {}),
 		outcome,
 	};
 }
@@ -123,7 +124,8 @@ function add(totals: UsageTotals, models: ModelTokens[]) {
 
 /**
  * How much of the 5-hour limit the plan's use rose by during a run, in percentage points, from its
- * first and last plan values; null when either is missing or the window reset between them.
+ * first and last plan values; null when either is missing or the window reset between them. Only for
+ * lines that carry no share of their own (older ones): newer lines hold what the tracker kept.
  */
 function shareOf({ planStart, planEnd }: UsageLine): number | null {
 	const start = planStart?.fiveHour;
@@ -197,7 +199,7 @@ export function createUsageStore({ dataDir, now }: { dataDir: string; now: () =>
 				runs: runs
 					.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
 					.slice(0, maxRuns)
-					.map((run) => ({ ...run, share: shareOf(run) })),
+					.map((run) => ({ ...run, share: run.share === undefined ? shareOf(run) : run.share })),
 			};
 		},
 

@@ -471,7 +471,7 @@ export interface CaptureEvent {
 	projectId: string;
 	state: 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
 	message?: string;
-	/** With `done`, and with `cancelled` once the browser started; a run cancelled before that has none. */
+	/** With `done`, and with `cancelled` or `failed` (a reached plan limit) once the browser started; a run ended before that has none. */
 	summary?: RunSummary;
 }
 
@@ -779,6 +779,8 @@ export interface UsageLine {
 	/** The first and the last plan values the run saw. */
 	planStart: PlanUsage | null;
 	planEnd: PlanUsage | null;
+	/** The run's share of the 5-hour window as the tracker kept it, a 5-hour reset in the run included. Missing in older lines. */
+	share?: number | null;
 	outcome: RunOutcome;
 }
 

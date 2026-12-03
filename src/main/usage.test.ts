@@ -3,7 +3,15 @@ import { test } from 'node:test';
 import type { AppSettings, PlanUsage, RunJob, UsageLine, UsageLive, UsageWarning } from '../shared/types.ts';
 import type { RunClaude } from './claude.ts';
 import { defaultSettings } from './settings.ts';
-import { assistantLine, fiveHourReset, planLine, rawPlanLine, resultLine, systemLine } from './testing/streams.ts';
+import {
+	assistantLine,
+	fiveHourReset,
+	planLine,
+	rawPlanLine,
+	resultLine,
+	sevenDayReset,
+	systemLine,
+} from './testing/streams.ts';
 import { createRunTracker, createUsageHub, limitText, stopText } from './usage.ts';
 import type { UsageStore } from './usage-store.ts';
 
@@ -210,7 +218,7 @@ test('a rejected status stops with limit', () => {
 			kind: 'limit',
 			job: 'capture',
 			projectId: 'project-1',
-			text: limitText(iso(fiveHourReset)),
+			text: limitText(iso(fiveHourReset), new Date('2026-12-03T12:00:00.000Z')),
 		},
 	]);
 	assert.equal(tracker.limitResetsAt(), iso(fiveHourReset));
@@ -218,10 +226,65 @@ test('a rejected status stops with limit', () => {
 
 test('limitText gives the reset time in local hours and minutes, or none', () => {
 	const at = new Date(2026, 11, 3, 9, 5);
+	const now = new Date(2026, 11, 3, 7, 30);
 
-	assert.equal(limitText(at.toISOString()), 'Your Claude limit is reached. It resets at 09:05.');
-	assert.equal(limitText(null), 'Your Claude limit is reached.');
-	assert.equal(limitText('soon'), 'Your Claude limit is reached.');
+	assert.equal(limitText(at.toISOString(), now), 'Your Claude limit is reached. It resets at 09:05.');
+	assert.equal(limitText(null, now), 'Your Claude limit is reached.');
+	assert.equal(limitText('soon', now), 'Your Claude limit is reached.');
+});
+
+test('limitText names the weekday when the reset is not today', () => {
+	const now = new Date(2026, 11, 3, 22, 30);
+
+	// 2026-12-04 is a Friday, 2026-12-07 a Monday.
+	assert.equal(
+		limitText(new Date(2026, 11, 4, 1, 0).toISOString(), now),
+		'Your Claude limit is reached. It resets at Fri 01:00.'
+	);
+	assert.equal(
+		limitText(new Date(2026, 11, 7, 14, 0).toISOString(), now),
+		'Your Claude limit is reached. It resets at Mon 14:00.'
+	);
+	assert.equal(
+		limitText(new Date(2026, 11, 3, 23, 59).toISOString(), now),
+		'Your Claude limit is reached. It resets at 23:59.'
+	);
+});
+
+test('a rejected weekly window stops with limit and the reset time of that window', () => {
+	const { tracker, warnings, stops } = tracked();
+
+	tracker.line(
+		rawPlanLine({
+			status: 'allowed',
+			resetsAt: fiveHourReset,
+			unifiedWindows: {
+				five_hour: { utilization: 0.3, resetsAt: fiveHourReset, status: 'allowed' },
+				seven_day: { utilization: 1, resetsAt: sevenDayReset, status: 'rejected' },
+			},
+		})
+	);
+
+	assert.deepEqual(stops, ['limit']);
+	assert.equal(tracker.limitResetsAt(), iso(sevenDayReset));
+	assert.deepEqual(
+		warnings.map((warning) => [warning.kind, warning.text]),
+		[['limit', limitText(iso(sevenDayReset), new Date('2026-12-03T12:00:00.000Z'))]]
+	);
+});
+
+test('a rejected 5-hour window stops with limit even when the top-level status says allowed', () => {
+	const { tracker, stops } = tracked();
+
+	tracker.line(
+		rawPlanLine({
+			status: 'allowed',
+			unifiedWindows: { five_hour: { resetsAt: fiveHourReset, status: 'rejected' } },
+		})
+	);
+
+	assert.deepEqual(stops, ['limit']);
+	assert.equal(tracker.limitResetsAt(), iso(fiveHourReset));
 });
 
 test('a rejected status without windows still stops, with no reset time', () => {
@@ -417,6 +480,7 @@ test('finish writes one log line for a run with three processes', async () => {
 		durationMs: 90_000,
 		planStart: lines[0]?.planStart,
 		planEnd: lines[0]?.planEnd,
+		share: 3,
 		outcome: 'done',
 	});
 	assert.equal(lines[0]?.planStart?.fiveHour?.utilization, 0.1);
@@ -593,14 +657,14 @@ test('a rejected status finishes as limit', async () => {
 		warnings.map((warning) => [warning.kind, warning.text]),
 		[
 			['plan', 'Your Claude 5-hour limit is 100% used.'],
-			['limit', limitText(iso(fiveHourReset))],
+			['limit', limitText(iso(fiveHourReset), new Date('2026-12-03T12:00:00.000Z'))],
 		]
 	);
 	await run.finish('failed');
 	assert.equal(lines[0]?.outcome, 'limit');
 });
 
-test('notify gets every warning text', async () => {
+test('notify gets the texts of the warnings the spec names, not the stop or the limit', async () => {
 	const { hub, warnings, notified } = hubSetup();
 	const run = await startRun(hub, 'scan');
 
@@ -608,18 +672,32 @@ test('notify gets every warning text', async () => {
 	run.line(planLine({ five: 0.82, seven: 0.95, status: 'allowed_warning' }));
 	run.line(planLine({ five: 1, seven: 0.95, status: 'rejected' }));
 
-	assert.equal(warnings.length, 5);
+	// The window shows all of them.
 	assert.deepEqual(
-		notified,
-		warnings.map((warning) => warning.text)
+		warnings.map((warning) => warning.kind),
+		['plan', 'claude', 'plan', 'run', 'limit']
 	);
+	// A notification is for the run warning, the plan passing its percent and Claude's own warning.
 	assert.deepEqual(notified, [
 		'Your Claude weekly limit is 95% used.',
 		'Claude says your plan is close to its limit.',
 		'Your Claude 5-hour limit is 82% used.',
 		'Scan for Shop has used 12% of your 5-hour limit.',
-		limitText(iso(fiveHourReset)),
 	]);
+});
+
+test('a stop is shown in the window but sends no notification', async () => {
+	const { hub, warnings, notified } = hubSetup();
+	const run = await startRun(hub, 'scan');
+
+	run.line(planLine({ five: 0.2 }));
+	run.line(planLine({ five: 0.65 }));
+
+	assert.deepEqual(
+		warnings.map((warning) => warning.kind),
+		['stopped']
+	);
+	assert.deepEqual(notified, []);
 });
 
 test('latestPlan is the newest value any run saw, else the last one in the log', async () => {
@@ -684,4 +762,29 @@ test('a process that ended without its result marks the usage as partial: its tu
 	assert.equal(usage.partial, true);
 	assert.equal(usage.tokens, 3150);
 	assert.equal(usage.turns, 3);
+});
+
+test("the log line keeps the run's share across a 5-hour reset, as the meter showed it", async () => {
+	const { hub, lines } = hubSetup({ settings: { stopEnabled: false } });
+	const run = await startRun(hub);
+
+	run.line(planLine({ five: 0.3 }));
+	run.line(planLine({ five: 0.35 }));
+	run.line(planLine({ five: 0.02, resetsAt: fiveHourReset + 5 * 3600 }));
+	run.line(planLine({ five: 0.04, resetsAt: fiveHourReset + 5 * 3600 }));
+	run.line(assistantLine({ input: 5, output: 5 }));
+
+	const usage = await run.finish('done');
+
+	assert.equal(usage.share, 7);
+	assert.equal(lines[0]?.share, 7);
+});
+
+test('a run with no plan numbers logs a null share', async () => {
+	const { hub, lines } = hubSetup();
+	const run = await startRun(hub);
+
+	run.line(assistantLine({ input: 5, output: 5 }));
+	await run.finish('done');
+	assert.equal(lines[0]?.share, null);
 });

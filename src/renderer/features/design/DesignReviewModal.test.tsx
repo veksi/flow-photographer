@@ -350,3 +350,16 @@ test('a running comparison shows what it has used of Claude', async () => {
 
 	expect(await screen.findByText('84k tokens · 2% of 5-hour limit')).toBeInTheDocument();
 });
+
+test('a comparison the app stopped says why, not as an error', async () => {
+	const { bridge } = setup(view());
+	const why = 'Your Claude use rose by 41% of the 5-hour limit during this run, so it was stopped.';
+
+	await screen.findByRole('img', { name: 'Summary' });
+	await act(async () => bridge.emitDesignReview(running));
+	await act(async () => bridge.emitDesignReview({ ...running, state: 'cancelled', message: why }));
+
+	expect(await screen.findByText(why)).not.toHaveClass('text-bad-fg');
+	expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	await waitFor(() => expect(screen.getByRole('button', { name: 'Compare with design' })).toBeEnabled());
+});

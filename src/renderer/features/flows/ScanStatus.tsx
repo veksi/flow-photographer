@@ -36,7 +36,8 @@ export function ScanStatus({
 		text = scan.message ?? 'The scan failed.';
 		failed = true;
 	} else if (scan?.state === 'done') text = scan.message ?? 'Scan finished.';
-	else if (scan?.state === 'cancelled') text = 'Scan cancelled.';
+	// A scan the app stopped says why; one the designer cancelled carries no message.
+	else if (scan?.state === 'cancelled') text = scan.message ?? 'Scan cancelled.';
 	else if (!project.appRepo) text = 'Add the app repo to the project (Edit) to scan it for flows.';
 	else if (list?.scannedAt) text = `Scanned ${timeAgo(list.scannedAt)}.`;
 

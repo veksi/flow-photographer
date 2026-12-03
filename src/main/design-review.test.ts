@@ -33,7 +33,7 @@ import { testPng } from './testing/png.ts';
 import { fiveHourReset, planLine, resultLine } from './testing/streams.ts';
 import { memoryHub } from './testing/usage.ts';
 import type { UsageHub } from './usage.ts';
-import { limitText } from './usage.ts';
+import { limitText, stopText } from './usage.ts';
 
 const png1440 = testPng(1440, 2100);
 const png390 = testPng(390, 1800);
@@ -813,6 +813,41 @@ test('a comparison feeds its usage to one run, both tries of it, and logs it whe
 		lines.map((line) => [line.job, line.projectId, line.outcome, line.turns, line.models.sonnet?.input]),
 		[['review', s.projectId, 'done', 8, 1800]]
 	);
+});
+
+test('a comparison stopped at the stop percent ends as cancelled, with the stop message', async (t) => {
+	const { hub, lines, warnings } = memoryHub();
+	const s = await setup(t, {
+		usage: hub,
+		answers: [
+			(call) => {
+				call.onLine?.(planLine({ five: 0 }));
+				call.onLine?.(planLine({ five: 0.41 }));
+
+				return { ok: false, code: null, stdout: '', stderr: '' };
+			},
+		],
+	});
+
+	await s.manager.start(s.projectId, ref);
+
+	assert.equal(s.calls[0]?.signal.aborted, true);
+	assert.deepEqual(s.events.at(-1), {
+		projectId: s.projectId,
+		flowId: ref.flowId,
+		screenId: ref.screenId,
+		state: 'cancelled',
+		message: stopText(41),
+	});
+	assert.deepEqual(
+		lines.map((line) => line.outcome),
+		['stopped']
+	);
+	assert.deepEqual(
+		warnings.map((warning) => warning.kind),
+		['stopped']
+	);
+	assert.deepEqual((await s.design.get(s.projectId)).reviews, {});
 });
 
 test('a comparison over the limit fails with the reset time', async (t) => {

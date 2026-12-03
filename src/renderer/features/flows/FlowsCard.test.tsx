@@ -819,3 +819,62 @@ test('a capture the app stopped says why in its summary, not that it was cancell
 	expect(screen.queryByText(/^Cancelled\./)).not.toBeInTheDocument();
 	expect(screen.getByText('Sonnet · 2.1M tokens · stopped at 41% of the 5-hour limit')).toBeInTheDocument();
 });
+
+test('a scan the app stopped says why, instead of "Scan cancelled."', async () => {
+	const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const why = 'Your Claude use rose by 41% of the 5-hour limit during this run, so it was stopped.';
+
+	await screen.findByText('Flow a');
+	await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'cancelled', message: why }));
+
+	expect(await screen.findByText(why)).toBeInTheDocument();
+	expect(screen.queryByText('Scan cancelled.')).not.toBeInTheDocument();
+});
+
+test('a scan the designer cancelled still says "Scan cancelled."', async () => {
+	const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+
+	await screen.findByText('Flow a');
+	await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'cancelled' }));
+
+	expect(await screen.findByText('Scan cancelled.')).toBeInTheDocument();
+});
+
+test('a capture that reached the plan limit fails with the limit message first, in the error colour', async () => {
+	const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const why = 'Your Claude limit is reached. It resets at Fri 14:00. 3 screens taken: nothing changed.';
+
+	await screen.findByText('Flow a');
+	await act(async () =>
+		bridge.emitCapture({
+			projectId: 'alpha',
+			state: 'failed',
+			message: why,
+			summary: {
+				finishedAt: '2026-12-03T12:00:00.000Z',
+				taken: 3,
+				couldnt: 0,
+				recipeBroke: 0,
+				images: 3,
+				missedImages: [],
+				blocked: [],
+				unmatched: [],
+				invalid: [],
+				loginExpired: false,
+				cancelled: true,
+				changed: 0,
+				newScreens: 0,
+				explain: 'off',
+				usage: { models: {}, turns: 0, tokens: 0, costUsd: 0, share: null, stopped: 'limit' },
+			},
+		})
+	);
+
+	expect(await screen.findByText(why)).toHaveClass('text-bad-fg');
+});

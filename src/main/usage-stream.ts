@@ -53,16 +53,23 @@ function planFact(info: unknown, now: string): StreamFact | null {
 	if (!isRecord(info)) return null;
 
 	const windows = isRecord(info.unifiedWindows) ? info.unifiedWindows : {};
+	// A window of its own can be refused while the status of the whole is not: the plan is then as good as refused.
+	const refused = [windows.five_hour, windows.seven_day].find(
+		(window): window is Record<string, unknown> => isRecord(window) && statusWord(window.status) === 'rejected'
+	);
 	const plan: PlanUsage = {
 		fiveHour: planWindow(windows.five_hour),
 		sevenDay: planWindow(windows.seven_day),
-		status: statusWord(info.status),
+		status: refused ? 'rejected' : statusWord(info.status),
 		at: now,
 	};
 
 	if (!plan.fiveHour && !plan.sevenDay && !plan.status) return null;
 
-	return { kind: 'plan', plan, resetsAt: isoTime(info.resetsAt) };
+	// The refused window says when it resets; the top-level time may be another window's.
+	const resetsAt = (refused && isoTime(refused.resetsAt)) ?? isoTime(info.resetsAt);
+
+	return { kind: 'plan', plan, resetsAt };
 }
 
 function tokensFact(message: unknown): StreamFact | null {

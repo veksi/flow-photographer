@@ -27,7 +27,7 @@ import type { FlowStore } from './flows.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
 import { defaultSettings } from './settings.ts';
-import { noUsage, stoppedMessage } from './usage.ts';
+import { noUsage, stoppedEnd } from './usage.ts';
 import type { HubRun, UsageHub } from './usage.ts';
 
 /**
@@ -109,9 +109,9 @@ export function createDesignReviewManager({
 		};
 		/** The run's signal fired: someone cancelled, or the app stopped the run for what it used. */
 		const stopped = () => {
-			const message = run && stoppedMessage(run);
+			const end = run && stoppedEnd(run);
 
-			return message ? send('failed', message) : send('cancelled');
+			return end ? send(end.state, end.message) : send('cancelled');
 		};
 
 		if (current) return send('failed', 'A comparison is already running. Wait for it or cancel it.');

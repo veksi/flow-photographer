@@ -94,6 +94,12 @@ export function DesignReviewSide({
 							{event.message}
 						</p>
 					)}
+					{/* Stopped by the app for what it used: not an error, but the designer is told why. */}
+					{event?.state === 'cancelled' && event.message && (
+						<p className="m-0 text-[13px] text-muted" aria-live="polite">
+							{event.message}
+						</p>
+					)}
 					{review && shown.stale && (
 						<p className="m-0 text-[13px] text-warn-fg">The screenshot changed since this comparison</p>
 					)}

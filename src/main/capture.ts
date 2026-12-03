@@ -32,7 +32,7 @@ import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
 import { defaultSettings } from './settings.ts';
-import { noUsage, stoppedMessage } from './usage.ts';
+import { noUsage, stoppedEnd } from './usage.ts';
 import type { HubRun, UsageHub } from './usage.ts';
 
 export { doneMessage };
@@ -490,12 +490,17 @@ export function createCaptureManager({
 						signal,
 						plain,
 					});
-					// Stopped by the app for what it used, not by the designer: the message says so.
-					const why = stoppedMessage(usage) ?? 'Cancelled.';
+					// Stopped by the app for what it used, not by the designer: the message says so, and a reached limit is a failure.
+					const end = stoppedEnd(usage);
 
 					emit(
 						signal.aborted
-							? { projectId, state: 'cancelled', message: `${why} ${doneMessage(summary)}`, summary }
+							? {
+									projectId,
+									state: end?.state ?? 'cancelled',
+									message: `${end?.message ?? 'Cancelled.'} ${doneMessage(summary)}`,
+									summary,
+								}
 							: { projectId, state: 'done', message: doneMessage(summary), summary }
 					);
 				} finally {
