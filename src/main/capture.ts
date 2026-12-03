@@ -337,6 +337,8 @@ export function createCaptureManager({
 						captures: flowCaptures,
 						runClaude: claude,
 						model: settings.models.capture,
+						retryOnOpus: settings.opusRetry,
+						stopped: () => usage.stopped() !== null,
 						// A check that can't tell says nothing about the login.
 						checkSession: async () => {
 							const { state } = await checkSession(projectId);

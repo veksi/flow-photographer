@@ -161,6 +161,9 @@ function depsOf(s: Setup, runClaude: RunClaude, overrides: Partial<FlowDeps> = {
 		captures: s.captures,
 		runClaude,
 		model: 'sonnet',
+		// Off unless a test is about it, so the other tests count the Claude runs of the first try alone.
+		retryOnOpus: false,
+		stopped: () => false,
 		checkSession: async () => true,
 		onScreen: () => undefined,
 		flowTimeoutMs: 10 * 60_000,
@@ -1264,4 +1267,278 @@ test("a flow's Claude run names the model it was given", { skip }, async (t) => 
 	assert.equal(args[args.indexOf('--model') + 1], 'haiku');
 	assert.equal(args[args.indexOf('--effort') + 1], 'medium');
 	assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+});
+
+const modelOf = (args: string[] = []) => args[args.indexOf('--model') + 1];
+
+/** The first try reaches "New offer" and gives up on "Offer 42" after a look. */
+async function reachNewOfferOnly(tools: Tools): Promise<FakeAnswer> {
+	await ok(tools, 'open', { path: '/offers' });
+	await ok(tools, 'click', { ref: await refOf(tools, 'link', 'New offer') });
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+	await ok(tools, 'look');
+
+	return {
+		screens: [
+			{ id: 'new-offer', outcome: 'reached' },
+			{ id: 'offer-42', outcome: 'couldnt', reason: 'No link found.' },
+		],
+	};
+}
+
+async function reachOffer42(tools: Tools): Promise<FakeAnswer> {
+	await ok(tools, 'open', { path: '/offers' });
+	await ok(tools, 'click', { ref: await refOf(tools, 'link', 'Offer 42') });
+	await ok(tools, 'capture', { screenId: 'offer-42' });
+
+	return { screens: [{ id: 'offer-42', outcome: 'reached' }] };
+}
+
+test("a screen Sonnet couldn't reach is retried on Opus and taken", { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude((tools) =>
+		modelOf(fake.calls.at(-1)?.args) === 'opus' ? reachOffer42(tools) : reachNewOfferOnly(tools)
+	);
+	const recorded: string[] = [];
+	const outcome = await takeFlow(
+		jobOf(s, offersFlow()),
+		depsOf(s, fake, {
+			retryOnOpus: true,
+			captures: {
+				...s.captures,
+				recordAttempt: async (id, ref, attempt) => {
+					recorded.push(`${ref.screenId}: ${attempt.outcome}`);
+					await s.captures.recordAttempt(id, ref, attempt);
+				},
+			},
+		})
+	);
+	const retry = fake.calls[1]?.args ?? [];
+	const after = (flag: string) => retry[retry.indexOf(flag) + 1];
+
+	assert.equal(fake.calls.length, 2);
+	assert.equal(modelOf(fake.calls[0]?.args), 'sonnet');
+	assert.equal(after('--model'), 'opus');
+	assert.equal(after('--effort'), 'medium');
+	// The retry is for the screen not reached only, with the same tools and limits.
+	assert.ok(String(retry[1]).includes('- offer-42:'));
+	assert.ok(!String(retry[1]).includes('- new-offer:'));
+	assert.equal(after('--tools'), 'Read,Grep,Glob');
+	assert.equal(after('--setting-sources'), 'user');
+	assert.ok(after('--settings')?.includes(`Read(/${s.dataDir}/**)`));
+
+	const first = await attemptOf(s, 'offers', 'new-offer');
+	const second = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.deepEqual(first && [first.outcome, first.model], ['taken', 'sonnet']);
+	assert.deepEqual(second && [second.outcome, second.reason, second.model], ['taken', null, 'opus']);
+	assert.deepEqual(
+		second?.tried.map((step) => step.tool),
+		['open', 'look', 'click', 'capture']
+	);
+	// Each screen's attempt is recorded once: the retried one from the retry's result.
+	assert.deepEqual(recorded, ['new-offer: taken', 'offer-42: taken']);
+	assert.deepEqual(
+		{ taken: outcome.taken, couldnt: outcome.couldnt, images: outcome.images },
+		{ taken: 2, couldnt: 0, images: 2 }
+	);
+	assert.ok(await exists(path.join(s.folder, 'offers', '02-offer-42', 'default.png')));
+	assert.deepEqual((await recipesOf(s, 'offers', 'offer-42'))?.recipe?.steps, offer42Recipe.steps);
+	assert.deepEqual(await readdir(path.join(s.dataDir, 'runs')), []);
+});
+
+test("a screen Opus couldn't reach either is recorded once, with what the retry said", { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(async (tools) => {
+		if (modelOf(fake.calls.at(-1)?.args) !== 'opus') return reachNewOfferOnly(tools);
+		await ok(tools, 'open', { path: '/offers' });
+
+		return { screens: [{ id: 'offer-42', outcome: 'couldnt', reason: 'Still no link.' }] };
+	});
+	const outcome = await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 2);
+	assert.deepEqual(attempt && [attempt.outcome, attempt.reason, attempt.model], ['couldnt', 'Still no link.', 'opus']);
+	assert.deepEqual(
+		attempt?.tried.map((step) => step.tool),
+		['open']
+	);
+	assert.deepEqual({ taken: outcome.taken, couldnt: outcome.couldnt }, { taken: 1, couldnt: 1 });
+});
+
+test('a screen refused by a guard is not retried', { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/offers' });
+
+		const refusal = await tools.call('open', { path: 'https://other.example/offers/42' });
+
+		assert.equal(refusal.isError, true);
+
+		return {
+			screens: [
+				{ id: 'new-offer', outcome: 'couldnt', reason: 'It is on another host.' },
+				{ id: 'offer-42', outcome: 'couldnt', reason: 'It is on another host.' },
+			],
+		};
+	});
+	const outcome = await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 1);
+	assert.equal(typeof attempt?.tried.at(-1)?.refused, 'string');
+	assert.deepEqual(attempt && [attempt.outcome, attempt.reason, attempt.model], [
+		'couldnt',
+		'It is on another host.',
+		'sonnet',
+	]);
+	assert.equal(outcome.couldnt, 2);
+});
+
+test('no retry after the login expired', { skip }, async (t) => {
+	// "Log out now" ends the session on the server, so this test gets a site of its own.
+	const ownSite = await startLoginSite();
+
+	t.after(() => ownSite.close());
+
+	const s = await setup(t, { site: ownSite });
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/app' });
+		await tools.call('click', { ref: await refOf(tools, 'link', 'Log out now') });
+
+		return { screens: [] };
+	});
+	const outcome = await takeFlow(
+		jobOf(s, appFlow(), { usesSession: true }),
+		depsOf(s, fake, { retryOnOpus: true, checkSession: async () => false })
+	);
+
+	assert.equal(outcome.expired, true);
+	assert.equal(fake.calls.length, 1);
+	assert.equal((await attemptOf(s, 'app', 'app-home'))?.reason, expiredReason);
+});
+
+test('no retry after a cancel', { skip }, async (t) => {
+	const s = await setup(t);
+	const cancel = new AbortController();
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/offers' });
+		cancel.abort();
+
+		return never();
+	});
+
+	await takeFlow(jobOf(s, offersFlow(), { signal: cancel.signal }), depsOf(s, fake, { retryOnOpus: true }));
+
+	assert.equal(fake.calls.length, 1);
+	assert.equal(await attemptOf(s, 'offers', 'offer-42'), null);
+});
+
+test('no retry after a stop', { skip }, async (t) => {
+	const s = await setup(t);
+	let stopped = false;
+	const fake = fakeClaude(async (tools) => {
+		const answer = await reachNewOfferOnly(tools);
+
+		// The run reached its stop percent while this try ran.
+		stopped = true;
+
+		return answer;
+	});
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true, stopped: () => stopped }));
+
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 1);
+	assert.deepEqual(attempt && [attempt.outcome, attempt.reason, attempt.model], [
+		'couldnt',
+		'No link found.',
+		'sonnet',
+	]);
+});
+
+test('no retry when the capture model is Opus', { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(reachNewOfferOnly);
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true, model: 'opus' }));
+
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 1);
+	assert.deepEqual(attempt && [attempt.outcome, attempt.model], ['couldnt', 'opus']);
+});
+
+test('no retry when the switch is off', { skip }, async (t) => {
+	const s = await setup(t);
+	const fake = fakeClaude(reachNewOfferOnly);
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: false }));
+
+	assert.equal(fake.calls.length, 1);
+	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.reason, 'No link found.');
+});
+
+test('no retry when every screen was taken, and a replayed screen names no model', { skip }, async (t) => {
+	const s = await setup(t);
+
+	await s.recipes.save(s.project.id, refFor('offers', 'new-offer'), null, offerRecipe);
+
+	const fake = fakeClaude(reachOffer42);
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, fake, { retryOnOpus: true }));
+
+	assert.equal(fake.calls.length, 1);
+	assert.equal((await attemptOf(s, 'offers', 'new-offer'))?.model, undefined);
+	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.model, 'sonnet');
+});
+
+test('the retry has its own time budget', { skip }, async (t) => {
+	const s = await setup(t);
+	const flow = flowOf('offers', '/offers', [screenOf('offer-42', 'Offer 42')]);
+	// The first try uses up the flow's whole time; the retry answers well inside a budget of its own.
+	const fake = fakeClaude(async () => {
+		if (modelOf(fake.calls.at(-1)?.args) !== 'opus') return never();
+		await new Promise((done) => setTimeout(done, 300));
+
+		return { screens: [{ id: 'offer-42', outcome: 'couldnt', reason: 'Still no link.' }] };
+	});
+
+	await takeFlow(jobOf(s, flow), depsOf(s, fake, { retryOnOpus: true, flowTimeoutMs: 2500 }));
+
+	const attempt = await attemptOf(s, 'offers', 'offer-42');
+
+	assert.equal(fake.calls.length, 2);
+	assert.equal(modelOf(fake.calls[1]?.args), 'opus');
+	// With only what was left of the first try's time, the retry would have been cut off as too many steps.
+	assert.deepEqual(attempt && [attempt.outcome, attempt.reason, attempt.model], ['couldnt', 'Still no link.', 'opus']);
+});
+
+test('a screen the retry takes gets its other variants by replay', { skip }, async (t) => {
+	const s = await setup(t, { variants: { widths: [1440, 390], themes: ['light'], languages: [] } });
+	const flow = flowOf('offers', '/offers', [screenOf('offer-42', 'Offer 42')]);
+	const fake = fakeClaude(async (tools) => {
+		if (modelOf(fake.calls.at(-1)?.args) === 'opus') return reachOffer42(tools);
+		await ok(tools, 'open', { path: '/offers' });
+
+		return { screens: [{ id: 'offer-42', outcome: 'couldnt', reason: 'No link found.' }] };
+	});
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { retryOnOpus: true }));
+	const [wide, narrow] = variantList(s.project.variants).map((variant) => variant.name);
+
+	// Once per flow, in the default variant: the other variant replays the recipe the retry saved.
+	assert.equal(fake.calls.length, 2);
+	assert.deepEqual(
+		fake.calls.map((call) => modelOf(call.args)),
+		['sonnet', 'opus']
+	);
+	assert.ok(await exists(captureFile(s.folder, 'offers', 1, 'offer-42', String(wide))));
+	assert.ok(await exists(captureFile(s.folder, 'offers', 1, 'offer-42', String(narrow))));
+	assert.deepEqual(
+		{ taken: outcome.taken, images: outcome.images, missed: outcome.missedImages },
+		{ taken: 1, images: 2, missed: [] }
+	);
+	assert.equal((await attemptOf(s, 'offers', 'offer-42'))?.model, 'opus');
 });

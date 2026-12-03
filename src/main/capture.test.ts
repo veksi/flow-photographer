@@ -1283,3 +1283,31 @@ test('a capture the designer cancels is logged as cancelled', async (t) => {
 		['cancelled']
 	);
 });
+
+test('a capture passes the Opus retry switch and its stop to the flows', async (t) => {
+	const { hub } = memoryHub();
+	const seen: { retryOnOpus: boolean; before: boolean; after: boolean }[] = [];
+	const s = await setup(t, some, {
+		usage: hub,
+		settings: async () => ({ ...defaultSettings, opusRetry: false }),
+		runClaude: streaming(() => [0, 0.5]),
+		handlers: {
+			a: async (job, deps) => {
+				const before = deps.stopped();
+
+				await deps.runClaude(['-p', 'Reach', '--model', deps.model], { cwd: '', signal: job.signal });
+				seen.push({ retryOnOpus: deps.retryOnOpus, before, after: deps.stopped() });
+
+				return {};
+			},
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.deepEqual(seen, [{ retryOnOpus: false, before: false, after: true }]);
+
+	const plain = await setup(t, some);
+
+	await plain.manager.start(plain.projectId, project, oneVariant);
+	assert.deepEqual([plain.deps[0]?.retryOnOpus, plain.deps[0]?.stopped()], [true, false]);
+});

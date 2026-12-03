@@ -41,12 +41,14 @@ import type { RunResult } from './run.ts';
 
 /**
  * One flow of a run. For the default variant, each wanted screen with a working recipe is replayed
- * without Claude; one `claude -p` then takes the rest. The other variants replay the recipes of the
- * screens taken, and only the screens whose replay fails there go to Claude, once per variant.
+ * without Claude; one `claude -p` then takes the rest. The screens it couldn't reach get one more try
+ * on Opus (when that is on, and the first try was on a cheaper model). The other variants replay the
+ * recipes of the screens taken, and only the screens whose replay fails there go to Claude, once per
+ * variant, on the flow's own model.
  *
- * The flow's Claude runs have 10 minutes in all. Replays don't count against them: each of their
- * steps has its own wait. A replay can't be told to stop, so Cancel stops one by closing its
- * browser context.
+ * The flow's Claude runs have 10 minutes in all; the Opus retry has 10 of its own. Replays don't count
+ * against them: each of their steps has its own wait. A replay can't be told to stop, so Cancel stops
+ * one by closing its browser context.
  */
 
 export interface FlowJob {
@@ -71,6 +73,10 @@ export interface FlowDeps {
 	runClaude: RunClaude;
 	/** The model Claude reaches the screens on. */
 	model: ModelChoice;
+	/** Whether the screens that model couldn't reach get one more try on Opus. */
+	retryOnOpus: boolean;
+	/** True once the app has stopped the run for what it used of the plan: nothing is retried then. */
+	stopped: () => boolean;
 	/** The run's own `login.check` wrapper; true when logged in. */
 	checkSession: () => Promise<boolean>;
 	/** For the progress line. */
@@ -105,6 +111,8 @@ const stepBudget = stepsPerScreen;
 const progressEveryMs = 2000;
 
 type Wanted = FlowJob['screens'][number];
+/** A screen a replay left for Claude: with the recipe that failed (null when there was none), and whether the replay blocked a write. */
+type Left = { wanted: Wanted; failed: Recipe | null; blocked: boolean };
 
 type Replayed =
 	| { ok: true; png: Buffer; report: MaskReport; blocked: BlockedWrite[] }
@@ -120,9 +128,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	// Cancel stops every replay and Claude run; the time limit only Claude's runs, all of them together.
 	const { signal } = job;
 	let claudeMs = 0;
-	let claudeTimedOut = false;
 	const claudeTimeLeft = () => deps.flowTimeoutMs - claudeMs;
-	const timedOut = () => claudeTimedOut && !signal.aborted;
 	const outcome: FlowOutcome = {
 		taken: 0,
 		couldnt: 0,
@@ -139,6 +145,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	/** Per screen id, the variants this run saved an image of. */
 	const saved = new Map<string, Set<string>>();
 	const refOf = (screen: Screen): ScreenRef => ({ flowId: flow.id, screenId: screen.id });
+
+	type ClaudeRun = Awaited<ReturnType<typeof claudeRun>>;
 
 	function addBlocked(blocked: BlockedWrite[]) {
 		for (const write of blocked) {
@@ -186,9 +194,18 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 		result: ScreenOutcome,
 		reason: string | null,
 		tried: TriedStep[],
-		blocked: boolean
+		blocked: boolean,
+		/** The model Claude tried the screen on; none for a replay. */
+		model?: ModelChoice
 	) {
-		const attempt: ScreenAttempt = { at: deps.now(), outcome: result, reason, tried, blockedWrites: blocked };
+		const attempt: ScreenAttempt = {
+			at: deps.now(),
+			outcome: result,
+			reason,
+			tried,
+			blockedWrites: blocked,
+			...(model ? { model } : {}),
+		};
 
 		await deps.captures.recordAttempt(project.id, refOf(screen), attempt);
 		if (result === 'taken' || result === 'recipe-fixed') outcome.taken += 1;
@@ -387,33 +404,15 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	const first = await replayAll(defaultVariant, job.screens);
 	const taken = [...first.taken];
 
-	// 2. The default variant, by Claude.
+	// 2. The default variant, by Claude: on the flow's model, then once more on Opus for the screens it couldn't reach.
 	if (first.left.length) {
 		const run = outcome.expired || signal.aborted ? null : await claudeRun(defaultVariant, first.left);
+		const unreached = await settle(run, first.left, deps.model, canRetry(run));
 
-		for (const { wanted, failed, blocked } of first.left) {
-			const { screen } = wanted;
-			const captured = run?.captured.get(screen.id);
-			const unsaved = run?.unsaved.get(screen.id);
-			const broke = failed !== null;
+		if (unreached.length) {
+			const retry = await claudeRun(defaultVariant, unreached, { model: 'opus', budgetMs: deps.flowTimeoutMs });
 
-			if (unsaved) {
-				await record(screen, 'couldnt', saveFailed, unsaved.tried, blocked || unsaved.blocked);
-				continue;
-			}
-
-			if (captured) {
-				await record(screen, broke ? 'recipe-fixed' : 'taken', null, captured.tried, blocked || captured.blocked);
-				taken.push(wanted);
-				continue;
-			}
-
-			const reason = notTakenReason(run?.answers.get(screen.id) ?? null, run?.failure ?? null);
-
-			// Cancel leaves the screens not reached as they were.
-			if (reason === null) continue;
-
-			await record(screen, broke ? 'recipe-broke' : 'couldnt', reason, run?.leftTried ?? [], blocked || !!run?.blocked);
+			await settle(retry, unreached, 'opus', false);
 		}
 	}
 
@@ -447,15 +446,89 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 	return outcome;
 
-	/** Why a screen Claude did not capture wasn't taken; null when the flow was cancelled. */
-	function notTakenReason(
-		answer: { outcome: 'reached' | 'couldnt'; reason: string } | null,
-		failure: string | null
-	): string | null {
+	/**
+	 * Whether the screens a first try left get a try on Opus. Never after anything that would stop a
+	 * designer from trying again: an expired login, a cancel, the app stopping the run for what it used
+	 * (a plan limit included), or a last step the tools refused. A stronger model never gets to push
+	 * past a refusal.
+	 */
+	function canRetry(run: ClaudeRun | null): boolean {
+		return (
+			run !== null &&
+			deps.retryOnOpus &&
+			deps.model !== 'opus' &&
+			!outcome.expired &&
+			!signal.aborted &&
+			!deps.stopped() &&
+			(run.leftTried.at(-1)?.refused ?? null) === null
+		);
+	}
+
+	/**
+	 * Records what a Claude run did for each screen it was given, and adds the ones it took to `taken`.
+	 * With `holdBack`, the screens it couldn't reach are not recorded but returned, for the retry: their
+	 * attempt is recorded once, from the retry's result.
+	 */
+	async function settle(run: ClaudeRun | null, items: Left[], model: ModelChoice, holdBack: boolean): Promise<Left[]> {
+		const held: Left[] = [];
+		// Only a screen Claude was asked about names a model.
+		const asked = run ? model : undefined;
+
+		for (const item of items) {
+			const { wanted, failed, blocked } = item;
+			const { screen } = wanted;
+			const captured = run?.captured.get(screen.id);
+			const unsaved = run?.unsaved.get(screen.id);
+			const broke = failed !== null;
+
+			if (unsaved) {
+				await record(screen, 'couldnt', saveFailed, unsaved.tried, blocked || unsaved.blocked, asked);
+				continue;
+			}
+
+			if (captured) {
+				await record(
+					screen,
+					broke ? 'recipe-fixed' : 'taken',
+					null,
+					captured.tried,
+					blocked || captured.blocked,
+					asked
+				);
+				taken.push(wanted);
+				continue;
+			}
+
+			const reason = notTakenReason(run, screen);
+
+			// Cancel leaves the screens not reached as they were.
+			if (reason === null) continue;
+			if (holdBack) {
+				held.push({ ...item, blocked: blocked || !!run?.blocked });
+				continue;
+			}
+
+			await record(
+				screen,
+				broke ? 'recipe-broke' : 'couldnt',
+				reason,
+				run?.leftTried ?? [],
+				blocked || !!run?.blocked,
+				asked
+			);
+		}
+
+		return held;
+	}
+
+	/** Why a screen a Claude run did not capture wasn't taken; null when the flow was cancelled. */
+	function notTakenReason(run: ClaudeRun | null, screen: Screen): string | null {
+		const answer = run?.answers.get(screen.id) ?? null;
+
 		if (outcome.expired) return expiredReason;
-		if (timedOut()) return guardSentences.tooManySteps;
+		if (run?.timedOut && !signal.aborted) return guardSentences.tooManySteps;
 		if (signal.aborted) return null;
-		if (failure !== null) return failure;
+		if (run && run.failure !== null) return run.failure;
 		if (!answer) return unanswered;
 
 		return answer.outcome === 'reached' ? reachedWithoutShot : answer.reason;
@@ -464,8 +537,14 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	/**
 	 * One `claude -p` for the screens left in a variant. What it captured is saved, also when the run
 	 * failed or was stopped. Its recipes are kept for every variant (the default) or for this one.
+	 *
+	 * `retry`: the try on another model, with a time budget of its own instead of what is left of the flow's.
 	 */
-	async function claudeRun(variant: Variant, left: { wanted: Wanted; failed: Recipe | null }[]) {
+	async function claudeRun(
+		variant: Variant,
+		left: { wanted: Wanted; failed: Recipe | null }[],
+		retry?: { model: ModelChoice; budgetMs: number }
+	) {
 		const runDir = path.join(deps.dataDir, 'runs', randomUUID());
 		const screens = left.map(({ wanted }) => wanted);
 		let ticker: ReturnType<typeof setInterval> | undefined;
@@ -522,16 +601,20 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			ticker = setInterval(() => void progress(), progressEveryMs);
 
 			const startedAt = Date.now();
-			const timeout = AbortSignal.timeout(Math.max(claudeTimeLeft(), 0));
+			const timeout = AbortSignal.timeout(Math.max(retry ? retry.budgetMs : claudeTimeLeft(), 0));
+			const args = captureArgs({
+				prompt,
+				mcpConfig,
+				dataDir: deps.dataDir,
+				model: retry?.model ?? deps.model,
+				effort: 'medium',
+			});
 			const result = await deps
-				.runClaude(captureArgs({ prompt, mcpConfig, dataDir: deps.dataDir, model: deps.model }), {
-					cwd,
-					signal: AbortSignal.any([signal, timeout]),
-				})
+				.runClaude(args, { cwd, signal: AbortSignal.any([signal, timeout]) })
 				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
 
-			claudeMs += Date.now() - startedAt;
-			if (timeout.aborted) claudeTimedOut = true;
+			// The retry's time is its own: the other variants still have what the first try left.
+			if (!retry) claudeMs += Date.now() - startedAt;
 			runEnded = true;
 			clearInterval(ticker);
 
@@ -589,6 +672,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				failure: parsed?.ok ? null : parsed ? parsed.message : claudeFailure(result, 'reach the screens'),
 				leftTried: triedAfter(output.log, order.at(-1)?.screenId ?? null),
 				blocked: output.blocked.length > 0,
+				/** The run was cut off by its time limit. */
+				timedOut: timeout.aborted,
 			};
 		} finally {
 			runEnded = true;

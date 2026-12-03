@@ -331,6 +331,8 @@ export interface ScreenAttempt {
 	/** The last 60 steps. */
 	tried: TriedStep[];
 	blockedWrites: boolean;
+	/** The model Claude tried the screen on. Left out when Claude was not asked (a replay), and in attempts from before the app chose models. */
+	model?: ModelChoice;
 }
 
 /** A screen's screenshots, keyed by variant name, and its last attempt. */
