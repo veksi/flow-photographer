@@ -117,3 +117,56 @@ export function resultLine({
 /** A line the app has no use for: the run's start, or a hook's output. */
 export const systemLine = JSON.stringify({ type: 'system', subtype: 'init', tools: ['Read', 'Grep', 'Glob'] });
 export const hookLine = JSON.stringify({ type: 'system', subtype: 'hook_response', output: 'done' });
+
+/** An `assistant` line: Claude calls one tool. */
+export function toolUseLine({ id, name, input }: { id: string; name: string; input: Record<string, unknown> }): string {
+	return JSON.stringify({
+		type: 'assistant',
+		message: {
+			role: 'assistant',
+			content: [
+				{ type: 'text', text: 'Calling a tool.' },
+				{ type: 'tool_use', id, name, input },
+			],
+		},
+	});
+}
+
+/**
+ * A `user` line: what a tool answered. `content` is a list of text blocks, as the Figma tools answer; `asString` gives
+ * the plain string that `create_session`, errors and a hook's refusal come as.
+ */
+export function toolResultLine({
+	toolUseId,
+	text,
+	isError,
+	asString = false,
+}: {
+	toolUseId: string;
+	text: string;
+	isError?: boolean;
+	asString?: boolean;
+}): string {
+	return JSON.stringify({
+		type: 'user',
+		message: {
+			role: 'user',
+			content: [
+				{
+					type: 'tool_result',
+					tool_use_id: toolUseId,
+					content: asString ? text : [{ type: 'text', text }],
+					...(isError === undefined ? {} : { is_error: isError }),
+				},
+			],
+		},
+	});
+}
+
+/** The text of an `upload_assets` result: one made-up address for each node. */
+export function uploadsText(entries: { url: string; nodeId: string }[]): string {
+	return JSON.stringify({
+		uploads: entries.map(({ url, nodeId }) => ({ submitUrl: url, targetNodeId: nodeId })),
+		instructions: 'Upload each picture by POSTing it to its address. Each address is used once.',
+	});
+}
