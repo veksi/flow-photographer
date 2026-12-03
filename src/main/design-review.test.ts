@@ -28,10 +28,10 @@ import type { FigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 import { testPng } from './testing/png.ts';
 import { fiveHourReset, planLine, resultLine } from './testing/streams.ts';
-import { memoryHub } from './testing/usage.ts';
+import { memoryHub, noUsage } from './testing/usage.ts';
 import type { UsageHub } from './usage.ts';
 import { limitText, stopText } from './usage.ts';
 
@@ -137,7 +137,7 @@ async function setup(
 		capture?: Array<'1440' | '390'>;
 		/** The allow rules of the designer's own Claude settings. */
 		allowRules?: string[];
-		/** The app's settings; by default the manager's own defaults. */
+		/** The app's settings; by default the app's defaults. */
 		settings?: () => Promise<AppSettings>;
 		usage?: UsageHub;
 	} = {}
@@ -247,8 +247,8 @@ async function setup(
 		runClaude,
 		allowRules: async () => options.allowRules ?? [],
 		now: () => at,
-		...(options.settings ? { settings: options.settings } : {}),
-		...(options.usage ? { usage: options.usage } : {}),
+		settings: options.settings ?? (async () => defaultSettings),
+		usage: options.usage ?? noUsage,
 	});
 
 	return { root, dataDir, shots, projectId, projects, captures, design, capture, figmaCalls, calls, events, manager };

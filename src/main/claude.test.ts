@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claudeFailure, claudeRunner, deniedFiles, denyRules, isResultLine, readOnlyArgs } from './claude.ts';
+import {
+	claudeFailure,
+	claudeRunner,
+	deniedFiles,
+	denyRules,
+	effortFor,
+	isResultLine,
+	readOnlyArgs,
+} from './claude.ts';
 import type { runStreaming } from './run.ts';
 
 test('denyRules covers the secret files and each folder for Read, Grep and Glob', () => {
@@ -131,4 +139,10 @@ test('readOnlyArgs streams and names the model and effort', () => {
 	// Nothing of the read-only run is lost.
 	assert.equal(args[args.indexOf('--setting-sources') + 1], 'user');
 	assert.deepEqual(JSON.parse(String(args[args.indexOf('--settings') + 1])).permissions.deny, denyRules(['/tmp/data']));
+});
+
+test('effortFor gives low for explain and medium for the rest', () => {
+	assert.equal(effortFor('explain'), 'low');
+
+	for (const job of ['scan', 'capture', 'review'] as const) assert.equal(effortFor(job), 'medium');
 });

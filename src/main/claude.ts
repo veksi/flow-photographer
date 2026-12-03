@@ -1,4 +1,4 @@
-import type { ModelChoice } from '../shared/types.ts';
+import type { ClaudeJob, ModelChoice } from '../shared/types.ts';
 import type { RunResult } from './run.ts';
 import { runStreaming } from './run.ts';
 
@@ -14,6 +14,11 @@ import { runStreaming } from './run.ts';
 
 /** How hard Claude thinks about a job. */
 export type Effort = 'low' | 'medium';
+
+/** How hard Claude thinks, per job. A fixed rule, not a setting: explaining changes is a small job, the rest are not. */
+export function effortFor(job: ClaudeJob): Effort {
+	return job === 'explain' ? 'low' : 'medium';
+}
 
 /**
  * The arguments every run shares: output as one JSON object per line (which `--verbose` is needed

@@ -13,6 +13,7 @@ import type {
 } from '../shared/types.ts';
 import { tokensOf } from '../shared/usage-numbers.ts';
 import { createQueue, writeAtomic } from './storage.ts';
+import { planWindowOf } from './usage-stream.ts';
 
 /**
  * The usage log: `<userData>/usage.jsonl`, one line per finished Claude run. It holds numbers, model
@@ -30,13 +31,14 @@ const isAmount = (value: unknown): value is number => typeof value === 'number' 
 
 const isTime = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 
+/** A window of a line: null when the run saw none, undefined when what is stored makes no sense. */
 function readWindow(value: unknown): PlanWindow | null | undefined {
 	if (value === null) return null;
-	if (!isRecord(value) || !isAmount(value.utilization) || value.utilization > 1 || !isTime(value.resetsAt)) {
-		return undefined;
-	}
 
-	return { utilization: value.utilization, resetsAt: value.resetsAt };
+	return (
+		(isRecord(value) && planWindowOf(value.utilization, typeof value.resetsAt === 'string' ? value.resetsAt : null)) ||
+		undefined
+	);
 }
 
 /** The plan values of a line; null when there are none or they make no sense. */

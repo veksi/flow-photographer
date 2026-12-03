@@ -1,6 +1,7 @@
-import type { AppSettings, UsageLine, UsageLive, UsageWarning } from '../../shared/types.ts';
-import { defaultSettings } from '../settings.ts';
+import { defaultSettings } from '../../shared/settings-defaults.ts';
+import type { AppSettings, RunUsage, UsageLine, UsageLive, UsageWarning } from '../../shared/types.ts';
 import { createUsageHub } from '../usage.ts';
+import type { UsageHub } from '../usage.ts';
 
 /** The real usage hub over a log kept in memory, with everything it sends kept in lists. */
 export function memoryHub(settings: Partial<AppSettings> = {}) {
@@ -24,3 +25,22 @@ export function memoryHub(settings: Partial<AppSettings> = {}) {
 
 	return { hub, lines, live, warnings };
 }
+
+/** A hub that follows nothing: for the managers' tests that are not about usage. */
+export const noUsage: UsageHub = {
+	async start() {
+		const usage = (): RunUsage => ({ models: {}, turns: 0, tokens: 0, costUsd: 0, share: null, stopped: null });
+
+		return {
+			line: () => {},
+			wrap: (run) => run,
+			usage,
+			stopped: () => null,
+			plan: () => ({ start: null, end: null }),
+			limitResetsAt: () => null,
+			finish: async () => usage(),
+		};
+	},
+
+	latestPlan: async () => null,
+};

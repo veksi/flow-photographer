@@ -11,13 +11,6 @@ import { createQueue, writeAtomic } from './storage.ts';
  * `<userData>/settings.json`, for every project on this Mac. Never part of a share.
  */
 
-export { defaultSettings };
-
-/** How hard Claude thinks, per job. Fixed: explaining changes is a small job, the rest are not. */
-export function effortFor(job: ClaudeJob): 'low' | 'medium' {
-	return job === 'explain' ? 'low' : 'medium';
-}
-
 const isPercent = (value: unknown): value is number =>
 	typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
 

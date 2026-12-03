@@ -29,14 +29,14 @@ import type { RunClaude } from './claude.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 import { fakeClaude } from './testing/fake-claude.ts';
 import { createTestRepos } from './testing/git-repos.ts';
 import { startLoginSite } from './testing/login-site.ts';
 import type { LoginSite } from './testing/login-site.ts';
 import { testPng } from './testing/png.ts';
 import { fiveHourReset, planLine, resultLine } from './testing/streams.ts';
-import { memoryHub } from './testing/usage.ts';
+import { memoryHub, noUsage } from './testing/usage.ts';
 import type { UsageHub } from './usage.ts';
 import { limitText, stopText } from './usage.ts';
 
@@ -217,8 +217,8 @@ async function setup(
 			return { ...zero(), ...(await options.handlers?.[job.flow.id]?.(job, jobDeps)) };
 		},
 		now: () => '2026-11-30T12:00:00.000Z',
-		...(options.settings ? { settings: options.settings } : {}),
-		...(options.usage ? { usage: options.usage } : {}),
+		settings: options.settings ?? (async () => defaultSettings),
+		usage: options.usage ?? noUsage,
 	});
 
 	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
@@ -1086,6 +1086,8 @@ test('a run end to end: two flows, then recipes replay without Claude', { skip }
 		busy: () => null,
 		checkSession: async () => ({ state: 'none' }),
 		runClaude: fake,
+		settings: async () => defaultSettings,
+		usage: noUsage,
 	});
 
 	await manager.start(projectId, project, oneVariant);

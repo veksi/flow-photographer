@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { AppSettings } from '../shared/types.ts';
-import { createSettingsStore, defaultSettings, effortFor, readSettings, settingsErrors } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
+import { createSettingsStore, readSettings, settingsErrors } from './settings.ts';
 
 const tempDir = () => mkdtemp(path.join(tmpdir(), 'flow-settings-'));
 
@@ -120,10 +121,4 @@ test('save writes and get reads back', async () => {
 	assert.deepEqual(await store.get(), changed);
 	assert.deepEqual(await createSettingsStore({ dataDir }).get(), changed);
 	assert.deepEqual(JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')), changed);
-});
-
-test('effortFor gives low for explain and medium for the rest', () => {
-	assert.equal(effortFor('explain'), 'low');
-
-	for (const job of ['scan', 'capture', 'review'] as const) assert.equal(effortFor(job), 'medium');
 });

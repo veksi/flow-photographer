@@ -3,10 +3,9 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind, ModelChoice } from '../shared/types.ts';
-import { denyRules, streamArgs } from './claude.ts';
+import { denyRules, effortFor, streamArgs } from './claude.ts';
 import { linkMessages } from './design-link.ts';
 import { connectMessage, figmaCompareTools, figmaDeniedTools } from './figma-tools.ts';
-import { effortFor } from './settings.ts';
 
 /**
  * Claude's part of a design comparison: the arguments for `claude -p`, the prompt, and the reading of its

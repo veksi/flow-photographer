@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { explainFailed } from '../shared/run-summary.ts';
 import type { ModelChoice, ScreenRef } from '../shared/types.ts';
-import { readOnlyArgs } from './claude.ts';
+import { effortFor, readOnlyArgs } from './claude.ts';
 import type { RunClaude } from './claude.ts';
-import { effortFor } from './settings.ts';
 
 /**
  * "Explain changes": one headless Claude run looks at the before and after images of the screens a run

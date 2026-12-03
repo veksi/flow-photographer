@@ -12,9 +12,9 @@ import { maxStoredFlows, maxStoredScreens } from './merge-scan.ts';
 import type { ProbeResult } from './probe.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
 import { accessFromProbe, createScanManager, doneMessage, scanArgs } from './scan.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 import { assistantLine, fiveHourReset, planLine, resultLine } from './testing/streams.ts';
-import { memoryHub } from './testing/usage.ts';
+import { memoryHub, noUsage } from './testing/usage.ts';
 import { limitText, stopText } from './usage.ts';
 
 const answer = (flows: object[], sharedFiles?: string[]): RunResult => ({
@@ -373,6 +373,8 @@ async function setup(overrides: Partial<Parameters<typeof createScanManager>[0]>
 				},
 			};
 		},
+		settings: async () => defaultSettings,
+		usage: noUsage,
 		...overrides,
 	});
 

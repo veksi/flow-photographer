@@ -1,7 +1,7 @@
 import { accessValues, screenKinds } from '../shared/types.ts';
 import type { Access, AppSettings, FlowList, ModelChoice, Project, ScanEvent, Stack } from '../shared/types.ts';
 import { isSameHost } from './address.ts';
-import { claudeFailure, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
+import { claudeFailure, effortFor, readOnlyArgs, runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import type { FlowStore } from './flows.ts';
 import { isStartPath, maxFiles } from './flow-limits.ts';
@@ -12,10 +12,9 @@ import type { ScanSummary } from './merge-scan.ts';
 import { maxStoredFlows, maxStoredScreens, normalizedPath, parseKey } from './merge-scan.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RunResult } from './run.ts';
-import { defaultSettings, effortFor } from './settings.ts';
 import { detectStacks } from './stack.ts';
-import { noUsage, stoppedEnd } from './usage.ts';
-import type { HubRun, UsageHub } from './usage.ts';
+import { followRun } from './usage.ts';
+import type { UsageHub } from './usage.ts';
 
 /**
  * "Scan project": Claude reads the app repo once and suggests its flows and screens, then the app
@@ -201,8 +200,8 @@ export function createScanManager({
 	createProber: openProber = createProber,
 	detect = detectStacks,
 	dataDir,
-	settings = async () => defaultSettings,
-	usage = noUsage,
+	settings,
+	usage,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -213,9 +212,9 @@ export function createScanManager({
 	/** The app's own data folder, which Claude may not read. */
 	dataDir: string;
 	/** The app's settings, read once when a scan starts. */
-	settings?: () => Promise<AppSettings>;
+	settings: () => Promise<AppSettings>;
 	/** Follows what the scan uses of the designer's Claude plan, and can stop it. */
-	usage?: UsageHub;
+	usage: UsageHub;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 
@@ -263,16 +262,15 @@ export function createScanManager({
 
 		const controller = new AbortController();
 		const { signal } = controller;
-		let run: HubRun | null = null;
 		/** How the scan ended, for the usage log: the state of its last event. */
-		let outcome: 'done' | 'failed' | 'cancelled' = 'failed';
+		const followed = followRun();
 		const send = (event: ScanEvent) => {
-			if (event.state === 'done' || event.state === 'failed' || event.state === 'cancelled') outcome = event.state;
+			followed.note(event.state);
 			emit(event);
 		};
 		/** The scan's signal fired: the designer cancelled, or the app stopped the run for what it used. */
 		const stopped = (): ScanEvent => {
-			const end = run && stoppedEnd(run);
+			const end = followed.stopped();
 
 			return end ? { projectId, ...end } : { projectId, state: 'cancelled' };
 		};
@@ -303,7 +301,7 @@ export function createScanManager({
 
 			send({ projectId, state: 'scanning', message: 'Claude is reading the app repo. This can take a few minutes.' });
 
-			run = await usage.start({
+			const run = await followed.start(usage, {
 				job: 'scan',
 				projectId,
 				projectName: project.name,
@@ -338,7 +336,7 @@ export function createScanManager({
 			send({ projectId, state: 'failed', message: error instanceof Error ? error.message : String(error) });
 		} finally {
 			running = null;
-			await run?.finish(outcome);
+			await followed.finish();
 		}
 	}
 

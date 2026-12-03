@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { ModelTokens, PlanUsage, UsageLine } from '../shared/types.ts';
 import type { RunClaude } from './claude.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 import { assistantLine, planLine, resultLine } from './testing/streams.ts';
 import { createUsageHub } from './usage.ts';
 import { createUsageStore } from './usage-store.ts';

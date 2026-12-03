@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AppSettings, PlanUsage, RunJob, UsageLine, UsageLive, UsageWarning } from '../shared/types.ts';
 import type { RunClaude } from './claude.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 import {
 	assistantLine,
 	fiveHourReset,

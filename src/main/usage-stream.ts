@@ -31,17 +31,20 @@ function isoTime(seconds: unknown): string | null {
 	return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function planWindow(value: unknown): PlanWindow | null {
-	if (!isRecord(value)) return null;
-
-	const { utilization } = value;
-	const resetsAt = isoTime(value.resetsAt);
-
+/**
+ * One plan window, from how much of it is used (0 to 1) and when it resets (an ISO time). Null when
+ * either makes no sense. The one check for a window, whether it comes from Claude's stream or from the
+ * app's own usage log.
+ */
+export function planWindowOf(utilization: unknown, resetsAt: string | null): PlanWindow | null {
 	if (typeof utilization !== 'number' || !Number.isFinite(utilization) || utilization < 0 || utilization > 1)
 		return null;
 
-	return resetsAt ? { utilization, resetsAt } : null;
+	return resetsAt && !Number.isNaN(Date.parse(resetsAt)) ? { utilization, resetsAt } : null;
 }
+
+const planWindow = (value: unknown): PlanWindow | null =>
+	isRecord(value) ? planWindowOf(value.utilization, isoTime(value.resetsAt)) : null;
 
 /** Claude's status word, only when it is a plain word. */
 const statusWord = (value: unknown): string | null =>

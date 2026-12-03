@@ -5,10 +5,9 @@ import { guardSentences } from '../shared/guard-sentences.ts';
 import { describeStep } from '../shared/recipe-text.ts';
 import { maskString } from './capture-tools/mask.ts';
 import { toolNames } from './capture-tools/tools.ts';
-import { readOnlyArgs } from './claude.ts';
+import { effortFor, readOnlyArgs } from './claude.ts';
 import type { Effort } from './claude.ts';
 import { maxStoredScreens } from './merge-scan.ts';
-import { effortFor } from './settings.ts';
 import { writeAtomic } from './storage.ts';
 
 /**

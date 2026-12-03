@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { runEndings } from '../shared/types.ts';
 import type {
 	AppSettings,
 	ModelTokens,
@@ -71,7 +72,15 @@ export interface RunTracker {
 	limitResetsAt(): string | null;
 }
 
-/** One `claude` process of a run. */
+/**
+ * One `claude` process of a run. Its tokens are counted twice over, on purpose. While it runs, the live
+ * meter and the stop need numbers, and only the `assistant` lines give them: each reply's usage is added
+ * as it arrives (a reply can come as several lines with one message id, so only the newest of an id is
+ * held, and it is counted once). The `result` line at the end has the exact figures, with the turns and
+ * the price, so when it comes it replaces what was counted. A process killed before its result (a
+ * cancel, a stop, a timeout) never gets one: its run is `partial`, with its tokens from the replies but
+ * its turns and price unknown.
+ */
 interface Process {
 	/** The model family it was started on; `other` when its arguments name none. */
 	family: string;
@@ -449,21 +458,33 @@ export function stoppedEnd(run: RunTracker): { state: 'cancelled' | 'failed'; me
 	return reason === 'limit' ? { state: 'failed', message: limitText(run.limitResetsAt()) } : null;
 }
 
-/** A hub that follows nothing: what a manager uses when it is given none, as in most tests. */
-export const noUsage: UsageHub = {
-	async start() {
-		const usage = (): RunUsage => ({ models: {}, turns: 0, tokens: 0, costUsd: 0, share: null, stopped: null });
+/**
+ * What a job's manager (scan, comparison) keeps of its run: the run itself once the hub has opened it,
+ * and how the job last ended, taken from the state of the events it sends. `finish` hands that ending to
+ * the usage log; the hub overrides it when the app stopped the run. Nothing is logged for a job that
+ * ended before it ever started Claude.
+ */
+export function followRun() {
+	let run: HubRun | null = null;
+	let ending: RunEnding = 'failed';
 
-		return {
-			line: () => {},
-			wrap: (run) => run,
-			usage,
-			stopped: () => null,
-			plan: () => ({ start: null, end: null }),
-			limitResetsAt: () => null,
-			finish: async () => usage(),
-		};
-	},
+	return {
+		/** Notes the state of an event the job sends; only an ending counts. */
+		note(state: string) {
+			const known = runEndings.find((candidate) => candidate === state);
 
-	latestPlan: async () => null,
-};
+			if (known) ending = known;
+		},
+
+		async start(hub: UsageHub, options: Parameters<UsageHub['start']>[0]): Promise<HubRun> {
+			run = await hub.start(options);
+
+			return run;
+		},
+
+		/** How the run ended when the app stopped it itself; null when it did not (or never started). */
+		stopped: () => (run ? stoppedEnd(run) : null),
+
+		finish: async (): Promise<void> => void (await run?.finish(ending)),
+	};
+}

@@ -31,8 +31,7 @@ import { comparedCommit } from './git.ts';
 import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
-import { defaultSettings } from './settings.ts';
-import { noUsage, stoppedEnd } from './usage.ts';
+import { stoppedEnd } from './usage.ts';
 import type { HubRun, UsageHub } from './usage.ts';
 
 export { doneMessage };
@@ -108,8 +107,8 @@ export function createCaptureManager({
 	commitOf = async (appRepo) => (await comparedCommit(appRepo)).commit,
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
-	settings: readSettings = async () => defaultSettings,
-	usage: usageHub = noUsage,
+	settings: readSettings,
+	usage: usageHub,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -131,9 +130,9 @@ export function createCaptureManager({
 	flowTimeoutMs?: number;
 	now?: () => string;
 	/** The app's settings, read once when a run starts. */
-	settings?: () => Promise<AppSettings>;
+	settings: () => Promise<AppSettings>;
 	/** Follows what a run uses of the designer's Claude plan, and can stop it. */
-	usage?: UsageHub;
+	usage: UsageHub;
 }) {
 	let running: { projectId: string; controller: AbortController } | null = null;
 

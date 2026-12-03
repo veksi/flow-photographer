@@ -22,7 +22,7 @@ import {
 } from './ipc-input.ts';
 import { maxShareBytes } from './share-format.ts';
 import { flowKey, screenKey } from './merge-scan.ts';
-import { defaultSettings } from './settings.ts';
+import { defaultSettings } from '../shared/settings-defaults.ts';
 
 const id = '6f1c2a4e-9b3d-4c8e-a1f2-3d4e5f6a7b8c';
 

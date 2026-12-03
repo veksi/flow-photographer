@@ -730,7 +730,8 @@ export const runOutcomes = ['done', 'failed', 'cancelled', 'stopped', 'limit'] a
 export type RunOutcome = (typeof runOutcomes)[number];
 
 /** How a run ends when the app has not stopped it: what the job's manager reports to the usage log. */
-export type RunEnding = Extract<RunOutcome, 'done' | 'failed' | 'cancelled'>;
+export const runEndings = ['done', 'failed', 'cancelled'] as const;
+export type RunEnding = (typeof runEndings)[number];
 
 /** Why the app stopped a run: `share` at the stop percent, `limit` when the plan's limit was reached. */
 export type StopReason = 'share' | 'limit';
