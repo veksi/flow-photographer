@@ -9,6 +9,8 @@ import {
 	fallbackPrefix,
 	figmaCompareTools,
 	figmaDeniedTools,
+	figmaDenyRules,
+	figmaPlaceTools,
 	parseMcpList,
 	prefixesFromDenials,
 	toolPrefix,
@@ -194,4 +196,49 @@ test('the list never spends tokens, and runs in an empty folder that is gone aft
 	assert.equal(calls[0].timeoutMs, 20_000);
 	assert.equal(calls[0].empty, true);
 	await assert.rejects(stat(calls[0].cwd ?? ''));
+});
+
+test('figmaDenyRules: placing allows the three tools and denies get_screenshot and get_metadata', () => {
+	const rules = figmaDenyRules({ prefixes: [fallbackPrefix], allowed: figmaPlaceTools, allowRules: [] });
+
+	assert.ok(rules.includes(`${fallbackPrefix}get_screenshot`));
+	assert.ok(rules.includes(`${fallbackPrefix}get_metadata`));
+	assert.ok(rules.includes(`${fallbackPrefix}generate_image`));
+	for (const tool of figmaPlaceTools) assert.ok(!rules.includes(fallbackPrefix + tool), tool);
+});
+
+test('figmaDenyRules: a user allow rule for the whole Figma server is denied again tool by tool', () => {
+	const rules = figmaDenyRules({
+		prefixes: [fallbackPrefix],
+		allowed: figmaPlaceTools,
+		allowRules: [`${fallbackPrefix}*`, 'mcp__github'],
+	});
+
+	assert.ok(rules.includes('mcp__github'));
+	assert.ok(rules.includes(`${fallbackPrefix}generate_image`));
+	assert.ok(!rules.includes(`${fallbackPrefix}*`));
+});
+
+test('figmaDenyRules: a Figma tool allowed by name is denied unless the run allows it', () => {
+	const allowRules = [`${fallbackPrefix}get_screenshot`, `${fallbackPrefix}use_figma`, `${fallbackPrefix}brand_new`];
+	const placing = figmaDenyRules({ prefixes: [fallbackPrefix], allowed: figmaPlaceTools, allowRules });
+	const comparing = figmaDenyRules({ prefixes: [fallbackPrefix], allowed: figmaCompareTools, allowRules });
+
+	assert.ok(placing.includes(`${fallbackPrefix}brand_new`));
+	assert.ok(comparing.includes(`${fallbackPrefix}brand_new`));
+	assert.ok(comparing.includes(`${fallbackPrefix}use_figma`));
+	assert.ok(!placing.includes(`${fallbackPrefix}use_figma`));
+});
+
+test('allowed: the place tools under every known prefix', async () => {
+	const figma = createFigmaTools({ dataDir: await freshDir(), runList: async () => listOf(pluginLine) });
+
+	assert.deepEqual(await figma.allowed(figmaPlaceTools), [
+		`${fallbackPrefix}create_session`,
+		`${fallbackPrefix}upload_assets`,
+		`${fallbackPrefix}use_figma`,
+		'mcp__plugin_figma_figma__create_session',
+		'mcp__plugin_figma_figma__upload_assets',
+		'mcp__plugin_figma_figma__use_figma',
+	]);
 });

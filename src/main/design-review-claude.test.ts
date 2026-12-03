@@ -13,9 +13,8 @@ import {
 	reviewPrompt,
 	reviewSchema,
 	screenshotName,
-	userAllowRules,
 } from './design-review-claude.ts';
-import { connectMessage, fallbackPrefix, figmaDeniedTools } from './figma-tools.ts';
+import { connectMessage, fallbackPrefix, figmaDeniedTools, userAllowRules } from './figma-tools.ts';
 
 const folder = '/private/var/tmp/flow-design-abc';
 const figmaTools = [

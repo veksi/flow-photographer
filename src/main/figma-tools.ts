@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { run } from './run.ts';
 import type { RunResult } from './run.ts';
@@ -19,8 +19,14 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
 export const figmaCompareTools = ['create_session', 'get_screenshot', 'get_metadata'] as const;
 
 /**
- * Every other tool of the claude.ai Figma connector. A comparison denies them all, so a Figma server the designer
- * allows whole keeps only `figmaCompareTools`. A tool Figma adds later is not on this list and stays a leftover risk.
+ * The connector's tools placing screenshots calls: `create_session` opens the file, `use_figma` makes the frames and
+ * `upload_assets` takes the pictures.
+ */
+export const figmaPlaceTools = ['create_session', 'use_figma', 'upload_assets'] as const;
+
+/**
+ * Every other tool of the claude.ai Figma connector. A run denies them all but its own, so a Figma server the designer
+ * allows whole keeps only what the run calls. A tool Figma adds later is not on this list and stays a leftover risk.
  */
 export const figmaDeniedTools = [
 	'add_code_connect_map',
@@ -94,8 +100,11 @@ export type FigmaCheck =
 export interface FigmaTools {
 	/** Runs `claude mcp list`. `missing` only means the list shows no Figma server, not that there is none. */
 	check(): Promise<FigmaCheck>;
-	/** The tool names to allow: the `figmaCompareTools` of every Figma server listed or learned, and of the fallback. */
-	allowed(): Promise<string[]>;
+	/**
+	 * The tool names to allow: the tools `names` (default `figmaCompareTools`) of every Figma server listed or
+	 * learned, and of the fallback.
+	 */
+	allowed(names?: readonly string[]): Promise<string[]>;
 	/**
 	 * Keeps the Figma prefixes among `prefixes`. True when one was new: neither learned before nor among the tool
 	 * names `offered` (what `allowed()` gave the run), so another run would have different tools.
@@ -156,6 +165,61 @@ export function prefixesFromDenials(stdout: string): string[] {
 	});
 
 	return [...new Set(prefixes)];
+}
+
+const mcpRule = /^mcp__(.+?)(?:__(.*))?$/;
+
+/**
+ * The allow rules in the designer's own Claude settings, which `--setting-sources user` loads into a headless run.
+ * A file that is missing or can't be read gives none: Claude can't load it either.
+ */
+export async function userAllowRules(
+	configDir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
+): Promise<string[]> {
+	try {
+		const allow = JSON.parse(await readFile(path.join(configDir, 'settings.json'), 'utf8'))?.permissions?.allow;
+
+		return Array.isArray(allow) ? allow.filter((rule): rule is string => typeof rule === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The deny rules for a run that may call only the Figma tools `allowed` (names without a prefix) of the servers
+ * under `prefixes`: every other tool of the connector, and what to deny of the MCP tools the designer's settings
+ * (`allowRules`) allow. `--strict-mcp-config` would drop the claude.ai Figma connector too, so other servers are shut
+ * out with deny rules, which beat allow rules. A server is Figma only when its prefix is one of `prefixes`, the ones
+ * the run is offered; any other server is denied whole. Of a Figma server, a tool allowed by name that the run
+ * doesn't call is denied by name, which also catches one missing from `figmaDeniedTools`.
+ * Not covered: allow rules in managed (policy) settings, and user or plugin `PreToolUse` hooks that answer allow.
+ */
+export function figmaDenyRules({
+	prefixes,
+	allowed,
+	allowRules,
+}: {
+	prefixes: string[];
+	allowed: readonly string[];
+	allowRules: string[];
+}): string[] {
+	const figmaPrefixes = new Set(prefixes);
+	const denied = [...figmaDeniedTools, ...figmaCompareTools].filter((tool) => !allowed.includes(tool));
+	const fromSettings = allowRules.flatMap((rule) => {
+		const match = mcpRule.exec(rule);
+
+		if (!match) return [];
+
+		const [, server, tool] = match;
+
+		if (!figmaPrefixes.has(`mcp__${server}__`)) return [`mcp__${server}`];
+		// A whole Figma server, and the tools the run calls: the denies above cover the rest.
+		if (tool === undefined || tool === '*' || allowed.includes(tool)) return [];
+
+		return [rule];
+	});
+
+	return [...figmaPrefixes].flatMap((prefix) => denied.map((tool) => prefix + tool)).concat(fromSettings);
 }
 
 interface Stored {
@@ -222,7 +286,7 @@ export function createFigmaTools(options: {
 
 			return servers.length ? { state: 'not-connected', server: servers[0].name } : { state: 'missing' };
 		},
-		async allowed() {
+		async allowed(names = figmaCompareTools) {
 			const [servers, stored] = await Promise.all([listedServers(), read()]);
 			const prefixes = new Set([
 				fallbackPrefix,
@@ -230,7 +294,7 @@ export function createFigmaTools(options: {
 				...(servers ?? []).map((server) => toolPrefix(server.name)).filter(isFigmaPrefix),
 			]);
 
-			return [...prefixes].flatMap((prefix) => figmaCompareTools.map((tool) => prefix + tool)).sort();
+			return [...prefixes].flatMap((prefix) => names.map((tool) => prefix + tool)).sort();
 		},
 		learn: (prefixes, offered) =>
 			queue(async () => {

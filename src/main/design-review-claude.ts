@@ -1,11 +1,10 @@
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind, ModelChoice } from '../shared/types.ts';
 import { denyRules, effortFor, streamArgs } from './claude.ts';
 import { linkMessages } from './design-link.ts';
-import { connectMessage, figmaCompareTools, figmaDeniedTools } from './figma-tools.ts';
+import { connectMessage, figmaCompareTools, figmaDenyRules } from './figma-tools.ts';
 
 /**
  * Claude's part of a design comparison: the arguments for `claude -p`, the prompt, and the reading of its
@@ -104,47 +103,6 @@ Answer problem "none" when you could compare. Otherwise:
 
 const figmaTool = new RegExp(`^(mcp__[A-Za-z0-9_-]*figma[A-Za-z0-9_-]*__)(${figmaCompareTools.join('|')})$`, 'i');
 const folderPattern = /^\/[A-Za-z0-9._/-]+$/;
-const mcpRule = /^mcp__(.+?)(?:__(.*))?$/;
-
-/**
- * The allow rules in the designer's own Claude settings, which `--setting-sources user` loads into a comparison.
- * A file that is missing or can't be read gives none: Claude can't load it either.
- */
-export async function userAllowRules(
-	configDir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
-): Promise<string[]> {
-	try {
-		const allow = JSON.parse(await readFile(path.join(configDir, 'settings.json'), 'utf8'))?.permissions?.allow;
-
-		return Array.isArray(allow) ? allow.filter((rule): rule is string => typeof rule === 'string') : [];
-	} catch {
-		return [];
-	}
-}
-
-/**
- * What to deny of the MCP tools the designer's settings allow, beyond the Figma tools every comparison denies.
- * `--strict-mcp-config` would drop the claude.ai Figma connector too, so other servers are shut out with deny rules,
- * which beat allow rules. A server is Figma only when its prefix is one of `figmaPrefixes`, the ones the run is
- * offered; any other server is denied whole. Of a Figma server, a tool allowed by name that a comparison doesn't call
- * is denied by name, which also catches one missing from `figmaDeniedTools`.
- * Not covered: allow rules in managed (policy) settings, and user or plugin `PreToolUse` hooks that answer allow.
- */
-function mcpDenies(allowRules: string[], figmaPrefixes: Set<string>): string[] {
-	return allowRules.flatMap((rule) => {
-		const match = mcpRule.exec(rule);
-
-		if (!match) return [];
-
-		const [, server, tool] = match;
-
-		if (!figmaPrefixes.has(`mcp__${server}__`)) return [`mcp__${server}`];
-		// A whole Figma server, and the tools a comparison calls: the run's own Figma denies cover the rest.
-		if (tool === undefined || tool === '*' || (figmaCompareTools as readonly string[]).includes(tool)) return [];
-
-		return [rule];
-	});
-}
 
 /**
  * The `claude` arguments for a comparison. `--allowedTools` is split on commas and spaces, so the folder may
@@ -181,7 +139,7 @@ export function reviewArgs({
 	const tools = figmaTools.filter((tool) => figmaTool.test(tool));
 	const prefixes = new Set(tools.map((tool) => figmaTool.exec(tool)![1]));
 	// `--setting-sources user` brings in the designer's own allow rules; a deny beats them.
-	const figmaDenies = [...prefixes].flatMap((prefix) => figmaDeniedTools.map((tool) => prefix + tool));
+	const figmaDenies = figmaDenyRules({ prefixes: [...prefixes], allowed: figmaCompareTools, allowRules });
 	// Nor may they let Claude read the home folder, unless the screenshot is in it: a deny would hide it too.
 	// A folder that holds the screenshot's own is left out of the denies: a deny would hide the screenshot too.
 	const denied = denyFolders.filter((denyFolder) => {
@@ -206,7 +164,7 @@ export function reviewArgs({
 		'--settings',
 		JSON.stringify({
 			permissions: {
-				deny: [...new Set([...denyRules(denied), ...homeDenies, ...figmaDenies, ...mcpDenies(allowRules, prefixes)])],
+				deny: [...new Set([...denyRules(denied), ...homeDenies, ...figmaDenies])],
 			},
 		}),
 		// Only the designer's own settings, which hold the Figma connector; never a project's hooks.

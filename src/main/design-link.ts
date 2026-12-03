@@ -42,6 +42,25 @@ function fileKeyOf(pathname: string): string | null {
 	return fileKey !== undefined && fileKeyPattern.test(fileKey) ? fileKey : null;
 }
 
+/**
+ * The file and node of a Figma page link (`/design/…` only, as `isFigmaPage` in `projects.ts` has it; the check is
+ * repeated here because that file imports this one). A branch link gives the branch's key. `nodeId` is null when the
+ * link has no node, or one that is not two numbers.
+ */
+export function figmaPageOf(text: string): { fileKey: string; nodeId: string | null } | null {
+	const url = figmaUrl(text);
+
+	if (!url?.pathname.startsWith('/design/')) return null;
+
+	const fileKey = fileKeyOf(url.pathname);
+
+	if (!fileKey) return null;
+
+	const node = nodeIdPattern.exec(url.searchParams.get('node-id') ?? '');
+
+	return { fileKey, nodeId: node ? `${node[1]}:${node[2]}` : null };
+}
+
 export function parseDesignLink(text: string): LinkDesignResult {
 	const url = figmaUrl(text.trim());
 	const fileKey = url && fileKeyOf(url.pathname);

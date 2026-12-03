@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { figmaUrl, linkMessages, maxLinkLength, parseDesignLink } from './design-link.ts';
+import { figmaPageOf, figmaUrl, linkMessages, maxLinkLength, parseDesignLink } from './design-link.ts';
 
 const K = 'AbCdEfGhIjKlMnOpQrStUv';
 const B = 'Br4nchK3yExampleAbCdEf';
@@ -96,4 +96,26 @@ test('figmaUrl returns a URL for a figma.com https address and null for the rest
 	assert.equal(figmaUrl('https://example.com/design/x'), null);
 	assert.equal(figmaUrl('nope'), null);
 	assert.equal(figmaUrl(`https://www.figma.com/design/${'a'.repeat(maxLinkLength)}`), null);
+});
+
+test('figmaPageOf: a page link gives its file key and node', () => {
+	assert.deepEqual(figmaPageOf(`https://www.figma.com/design/${K}/Shots?node-id=12-34`), {
+		fileKey: K,
+		nodeId: '12:34',
+	});
+	assert.deepEqual(figmaPageOf(`https://www.figma.com/design/${K}/Shots`), { fileKey: K, nodeId: null });
+	assert.deepEqual(figmaPageOf(`https://www.figma.com/design/${K}/Shots?node-id=0-1`), { fileKey: K, nodeId: '0:1' });
+	assert.equal(figmaPageOf(`https://www.figma.com/board/${K}/Jam`), null);
+	assert.equal(figmaPageOf(`https://www.figma.com/file/${K}/Old`), null);
+	assert.equal(figmaPageOf('https://example.com/design/x'), null);
+	assert.equal(figmaPageOf('nope'), null);
+});
+
+test('figmaPageOf: a node id that is not two numbers is left out', () => {
+	assert.equal(figmaPageOf(`https://www.figma.com/design/${K}/Shots?node-id=1-2;3-4`)?.nodeId, null);
+	assert.equal(figmaPageOf(`https://www.figma.com/design/${K}/Shots?node-id=x`)?.nodeId, null);
+});
+
+test('figmaPageOf: a branch link uses the branch key', () => {
+	assert.equal(figmaPageOf(`https://www.figma.com/design/${K}/branch/${B}/Shots`)?.fileKey, B);
 });
