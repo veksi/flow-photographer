@@ -349,3 +349,10 @@ export function appSettingsInput(value: unknown): AppSettings {
 		stopEnabled: onOff(stopEnabled),
 	};
 }
+
+/** How far back the usage page looks. */
+export function usageDays(value: unknown): 7 | 30 {
+	if (value !== 7 && value !== 30) throw new Error('Not a number of days.');
+
+	return value;
+}

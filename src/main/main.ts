@@ -1,6 +1,6 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
 import type { LinkDesignResult } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
@@ -29,6 +29,7 @@ import {
 	projectInput,
 	shareChoiceMap,
 	shareText,
+	usageDays,
 	variantName,
 	variantsChoice,
 } from './ipc-input.ts';
@@ -46,6 +47,8 @@ import { loadShellPath } from './shell-path.ts';
 import { claimSingleInstance, showOrCreateWindow } from './single-instance.ts';
 import { snapshotHash } from './snapshot-hash.ts';
 import { appRoot, createUpdater } from './updater.ts';
+import { createUsageHub } from './usage.ts';
+import { createUsageStore } from './usage-store.ts';
 
 const appName = 'Flow Photographer';
 
@@ -159,6 +162,20 @@ function registerProjectHandlers() {
 	const figma = createFigmaTools({ dataDir });
 	const design = createDesignStore({ dataDir });
 	const settings = createSettingsStore({ dataDir });
+	const usageStore = createUsageStore({ dataDir, now: () => new Date().toISOString() });
+	const usage = createUsageHub({
+		settings: () => settings.get(),
+		store: usageStore,
+		emitLive: (event) => sendToWindows(channels.onUsageState, event),
+		emitWarning: (warning) => sendToWindows(channels.onUsageWarning, warning),
+		// The window shows every warning itself; a notification is for when it is not in front.
+		notify: (text) => {
+			if (!BrowserWindow.getFocusedWindow() && Notification.isSupported()) {
+				new Notification({ title: appName, body: text }).show();
+			}
+		},
+		now: () => new Date().toISOString(),
+	});
 	const reviews = createDesignReviewManager({
 		projects: store,
 		flows,
@@ -376,6 +393,10 @@ function registerProjectHandlers() {
 	);
 	ipcMain.handle(channels.getSettings, () => settings.get());
 	ipcMain.handle(channels.saveSettings, (_event, input) => settings.save(appSettingsInput(input)));
+	ipcMain.handle(channels.getUsage, async (_event, days) => ({
+		...(await usageStore.report(usageDays(days))),
+		plan: await usage.latestPlan(),
+	}));
 	ipcMain.handle(channels.installBrowser, async () => {
 		const result = await installBrowser();
 

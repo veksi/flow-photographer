@@ -69,6 +69,9 @@ const bridge: FlowBridge = {
 		ipcRenderer.invoke(channels.applyShareChoices, projectId, text, choices),
 	getSettings: () => ipcRenderer.invoke(channels.getSettings),
 	saveSettings: (input) => ipcRenderer.invoke(channels.saveSettings, input),
+	getUsage: (days) => ipcRenderer.invoke(channels.getUsage, days),
+	onUsageState: (callback) => subscribe(channels.onUsageState, callback),
+	onUsageWarning: (callback) => subscribe(channels.onUsageWarning, callback),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

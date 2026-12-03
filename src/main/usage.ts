@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
 	AppSettings,
 	ModelTokens,
@@ -9,6 +10,7 @@ import type {
 	UsageWarning,
 } from '../shared/types.ts';
 import type { RunClaude } from './claude.ts';
+import type { UsageStore } from './usage-store.ts';
 import { addTokens, modelFamily, noTokens, streamFact } from './usage-stream.ts';
 
 /**
@@ -273,5 +275,165 @@ function sumOf(sum: ModelTokens, more: Omit<ModelTokens, 'costUsd'>): ModelToken
 		cacheCreate: sum.cacheCreate + more.cacheCreate,
 		cacheRead: sum.cacheRead + more.cacheRead,
 		costUsd: sum.costUsd,
+	};
+}
+
+/** A run the hub follows. `finish` ends it: once, whatever happened. */
+export interface HubRun extends RunTracker {
+	/**
+	 * Ends the run with how the manager saw it end. A run the tracker stopped is logged as `stopped` or
+	 * `limit` instead. Writes the run's line in the usage log and sends its last live event; a run that
+	 * never started Claude leaves no trace.
+	 */
+	finish(outcome: 'done' | 'failed' | 'cancelled'): Promise<RunUsage>;
+}
+
+export interface UsageHub {
+	/** Opens a run. `cancel` is how the hub stops it: at the stop percent, or when the plan's limit is reached. */
+	start(run: { job: RunJob; projectId: string; projectName: string; cancel: () => void }): Promise<HubRun>;
+	/** The newest plan values: what a run of this session saw, else the last in the log. */
+	latestPlan(): Promise<PlanUsage | null>;
+}
+
+const planWindows = [
+	['five', '5-hour', 'fiveHour'],
+	['seven', 'weekly', 'sevenDay'],
+] as const;
+
+/**
+ * What all runs share: the settings each run starts with, the newest plan values, the warnings about
+ * the plan (shown once per window until it resets, whichever run sees them), and the usage log.
+ */
+export function createUsageHub({
+	settings,
+	store,
+	emitLive,
+	emitWarning,
+	notify,
+	now,
+}: {
+	settings: () => Promise<AppSettings>;
+	store: UsageStore;
+	emitLive: (live: UsageLive) => void;
+	emitWarning: (warning: UsageWarning) => void;
+	/** Every warning's text, for a notification when the window is not in front. */
+	notify: (text: string) => void;
+	now: () => string;
+}): UsageHub {
+	let latest: PlanUsage | null = null;
+	/** The plan warnings shown, by window and reset time. In memory only: after a restart one may show once more. */
+	const shown = new Set<string>();
+
+	function warn(warning: UsageWarning) {
+		emitWarning(warning);
+		notify(warning.text);
+	}
+
+	function warnOnce(id: string, kind: 'plan' | 'claude', text: string) {
+		if (shown.has(id)) return;
+
+		shown.add(id);
+		warn({ id, kind, job: null, projectId: null, text });
+	}
+
+	function checkPlan(plan: PlanUsage, warnPlanPercent: number) {
+		latest = plan;
+
+		for (const [key, name, field] of planWindows) {
+			const window = plan[field];
+			const percent = window ? round1(window.utilization * 100) : 0;
+
+			if (window && percent >= warnPlanPercent) {
+				warnOnce(
+					`plan:${key}:${window.resetsAt}`,
+					'plan',
+					`Your Claude ${name} limit is ${Math.round(percent)}% used.`
+				);
+			}
+		}
+		// Claude's own word that the plan is running out: anything but "fine" and "refused".
+		if (plan.status && plan.status !== 'allowed' && plan.status !== 'rejected') {
+			warnOnce(
+				`claude:${plan.fiveHour?.resetsAt ?? plan.sevenDay?.resetsAt ?? ''}`,
+				'claude',
+				'Claude says your plan is close to its limit.'
+			);
+		}
+	}
+
+	return {
+		async start({ job, projectId, projectName, cancel }) {
+			const runSettings = await settings();
+			const runId = randomUUID();
+			const startedAt = Date.parse(now());
+			/** Whether any Claude process fed the run. */
+			let ran = false;
+			let finished = false;
+			const tracker = createRunTracker({
+				runId,
+				job,
+				projectId,
+				projectName,
+				settings: runSettings,
+				onLive: emitLive,
+				onWarning: warn,
+				onStop: () => cancel(),
+				onPlan: (plan) => checkPlan(plan, runSettings.warnPlanPercent),
+				now,
+			});
+
+			return {
+				...tracker,
+
+				line(text) {
+					ran = true;
+					tracker.line(text);
+				},
+
+				wrap(run) {
+					const wrapped = tracker.wrap(run);
+
+					return (args, options) => {
+						ran = true;
+
+						return wrapped(args, options);
+					};
+				},
+
+				async finish(outcome) {
+					const usage = tracker.usage();
+
+					if (!ran || finished) return usage;
+
+					finished = true;
+
+					const { start, end } = tracker.plan();
+					const stopped = tracker.stopped();
+					const at = now();
+
+					emitLive({ runId, job, projectId, tokens: usage.tokens, share: usage.share, plan: end, done: true });
+					// A log that can't be written never fails the run it is about.
+					await store
+						.append({
+							at,
+							job,
+							projectId,
+							models: usage.models,
+							turns: usage.turns,
+							durationMs: Math.max(0, Date.parse(at) - startedAt),
+							planStart: start,
+							planEnd: end,
+							outcome: stopped === 'share' ? 'stopped' : stopped === 'limit' ? 'limit' : outcome,
+						})
+						.catch(() => undefined);
+
+					return usage;
+				},
+			};
+		},
+
+		async latestPlan() {
+			return latest ?? (await store.latestPlan().catch(() => null));
+		},
 	};
 }

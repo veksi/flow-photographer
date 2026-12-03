@@ -16,6 +16,7 @@ import {
 	projectInput,
 	shareChoiceMap,
 	shareText,
+	usageDays,
 	variantName,
 	variantsChoice,
 } from './ipc-input.ts';
@@ -407,4 +408,13 @@ test('appSettingsInput refuses a wrong shape', () => {
 	];
 
 	for (const value of bad) assert.throws(() => appSettingsInput(value), /Not settings/, JSON.stringify(value));
+});
+
+test('usageDays accepts 7 and 30 only', () => {
+	assert.equal(usageDays(7), 7);
+	assert.equal(usageDays(30), 30);
+
+	for (const bad of [0, 1, 14, 90, '7', '30', 7.5, null, undefined, [7], Number.NaN]) {
+		assert.throws(() => usageDays(bad), /Not a number of days/, String(bad));
+	}
 });

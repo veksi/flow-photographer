@@ -36,6 +36,9 @@ import type {
 	ShareChoice,
 	ShareTextResult,
 	UpdateStatus,
+	UsageLive,
+	UsageReport,
+	UsageWarning,
 	Variants,
 } from './types.ts';
 
@@ -90,6 +93,9 @@ export const channels = {
 	applyShareChoices: 'share:apply',
 	getSettings: 'settings:get',
 	saveSettings: 'settings:save',
+	getUsage: 'usage:get',
+	onUsageState: 'usage:state',
+	onUsageWarning: 'usage:warning',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -171,4 +177,10 @@ export interface FlowBridge {
 	getSettings: () => Promise<AppSettings>;
 	/** Saves the settings; `{ ok: false, errors }` has a message per refused field. */
 	saveSettings: (input: AppSettings) => Promise<SaveSettingsResult>;
+	/** The usage page: the last 7 or 30 days of Claude runs, and the latest plan values. */
+	getUsage: (days: 7 | 30) => Promise<UsageReport>;
+	/** A running job's tokens and plan share so far, about once a second; the last one has `done: true`. */
+	onUsageState: (callback: (event: UsageLive) => void) => () => void;
+	/** A notice that a run or the plan uses a lot. */
+	onUsageWarning: (callback: (event: UsageWarning) => void) => () => void;
 }

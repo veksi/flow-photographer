@@ -12,6 +12,9 @@ import type {
 	Project,
 	ScanEvent,
 	SharePreview,
+	UsageLive,
+	UsageReport,
+	UsageWarning,
 } from '../../shared/types.ts';
 
 /** A project for tests. Values are made up. */
@@ -70,7 +73,23 @@ export type FakeBridge = FlowBridge & {
 	emitScan: (event: ScanEvent) => void;
 	emitCapture: (event: CaptureEvent) => void;
 	emitDesignReview: (event: DesignReviewEvent) => void;
+	emitUsage: (event: UsageLive) => void;
+	emitUsageWarning: (event: UsageWarning) => void;
 };
+
+/** A usage report with nothing in it. */
+export const emptyUsage = (days: 7 | 30 = 7): UsageReport => ({
+	days,
+	plan: null,
+	byJob: {
+		scan: { runs: 0, tokens: 0, costUsd: 0 },
+		capture: { runs: 0, tokens: 0, costUsd: 0 },
+		review: { runs: 0, tokens: 0, costUsd: 0 },
+	},
+	byProject: [],
+	byModel: {},
+	runs: [],
+});
 
 /**
  * A `FlowBridge` whose functions are mocks that resolve with plain defaults. `emitLogin`, `emitScan`, `emitCapture`
@@ -81,6 +100,8 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 	const scanListeners = new Set<(event: ScanEvent) => void>();
 	const captureListeners = new Set<(event: CaptureEvent) => void>();
 	const designReviewListeners = new Set<(event: DesignReviewEvent) => void>();
+	const usageListeners = new Set<(event: UsageLive) => void>();
+	const usageWarningListeners = new Set<(event: UsageWarning) => void>();
 	const bridge: FlowBridge = {
 		appInfo: vi.fn(async () => ({
 			version: '0.1.0',
@@ -160,6 +181,17 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		applyShareChoices: vi.fn(async () => ({ ok: true as const, project: projectFixture(), loggedOut: false })),
 		getSettings: vi.fn(async (): Promise<AppSettings> => structuredClone(defaultSettings)),
 		saveSettings: vi.fn(async (input: AppSettings) => ({ ok: true as const, settings: input })),
+		getUsage: vi.fn(async (days: 7 | 30) => emptyUsage(days)),
+		onUsageState: vi.fn((callback: (event: UsageLive) => void) => {
+			usageListeners.add(callback);
+
+			return () => void usageListeners.delete(callback);
+		}),
+		onUsageWarning: vi.fn((callback: (event: UsageWarning) => void) => {
+			usageWarningListeners.add(callback);
+
+			return () => void usageWarningListeners.delete(callback);
+		}),
 		...overrides,
 	};
 
@@ -169,5 +201,7 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		emitScan: (event) => scanListeners.forEach((listener) => listener(event)),
 		emitCapture: (event) => captureListeners.forEach((listener) => listener(event)),
 		emitDesignReview: (event) => designReviewListeners.forEach((listener) => listener(event)),
+		emitUsage: (event) => usageListeners.forEach((listener) => listener(event)),
+		emitUsageWarning: (event) => usageWarningListeners.forEach((listener) => listener(event)),
 	};
 }

@@ -757,3 +757,38 @@ export interface RunUsage {
 	/** Why the app stopped the run, if it did. */
 	stopped: 'share' | 'limit' | null;
 }
+
+/** One finished run in the usage log (`<userData>/usage.jsonl`): numbers, names of models, and times. Never a prompt, an answer or a path. */
+export interface UsageLine {
+	/** When the run ended. */
+	at: string;
+	job: RunJob;
+	projectId: string;
+	models: Record<string, ModelTokens>;
+	turns: number;
+	durationMs: number;
+	/** The first and the last plan values the run saw. */
+	planStart: PlanUsage | null;
+	planEnd: PlanUsage | null;
+	outcome: RunOutcome;
+}
+
+export interface UsageTotals {
+	runs: number;
+	/** Input, output and cache-creation tokens. */
+	tokens: number;
+	costUsd: number;
+}
+
+/** The usage page: the last 7 or 30 days. */
+export interface UsageReport {
+	days: 7 | 30;
+	/** The latest plan values any run reported, however old. */
+	plan: PlanUsage | null;
+	byJob: Record<RunJob, UsageTotals>;
+	/** The project that used the most first. */
+	byProject: { projectId: string; totals: UsageTotals }[];
+	byModel: Record<string, UsageTotals>;
+	/** Newest first, at most 200. `share`: how much of the 5-hour limit the run used, when its plan values tell. */
+	runs: (UsageLine & { share: number | null })[];
+}
