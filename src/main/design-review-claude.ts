@@ -1,5 +1,4 @@
 import { homedir } from 'node:os';
-import path from 'node:path';
 import { differenceKinds } from '../shared/types.ts';
 import type { Area, DesignDifference, DesignReview, DifferenceKind, ModelChoice } from '../shared/types.ts';
 import { denyRules, effortFor, streamArgs } from './claude.ts';

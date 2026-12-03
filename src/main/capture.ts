@@ -11,7 +11,6 @@ import type {
 	Flow,
 	Project,
 	RunSummary,
-	Screen,
 	ScreenOutcome,
 	SessionStatus,
 	Variant,
@@ -20,6 +19,7 @@ import type {
 import { chosenVariants, isSubset, variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
+import { screensInScope } from './capture-scope.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import type { CaptureStore } from './captures.ts';
 import { runClaude as defaultRunClaude } from './claude.ts';
@@ -50,25 +50,7 @@ type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
 
 /** The flows and live screens a scope names, in list order, each screen once. `place` counts a flow's live screens. */
 function jobsOf(project: Project, flows: Flow[], scope: CaptureScope): Job[] {
-	const wanted = (flow: Flow): Set<string> | null => {
-		if (scope.kind === 'project') return new Set(flow.screens.map((screen) => screen.id));
-		if (scope.kind === 'flows')
-			return scope.flowIds.includes(flow.id) ? new Set(flow.screens.map(({ id }) => id)) : null;
-
-		const ids = scope.screens.filter((ref) => ref.flowId === flow.id).map((ref) => ref.screenId);
-
-		return ids.length ? new Set(ids) : null;
-	};
-
-	return flows.flatMap((flow): Job[] => {
-		const ids = flow.state === 'active' ? wanted(flow) : null;
-		const live = flow.screens.filter((screen) => !screen.deleted);
-		const screens = live.flatMap((screen: Screen, index) =>
-			ids?.has(screen.id) ? [{ screen, place: index + 1 }] : []
-		);
-
-		return screens.length ? [{ project, flow, screens }] : [];
-	});
+	return screensInScope(flows, scope).map(({ flow, screens }) => ({ project, flow, screens }));
 }
 
 interface RunContext {
