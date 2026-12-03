@@ -1,7 +1,4 @@
-import type { ModelTokens, RunJob, RunOutcome } from '../../../shared/types.ts';
-
-/** A run's job as the usage page and the warnings name it. */
-export const jobLabels: Record<RunJob, string> = { scan: 'Scan', capture: 'Screenshots', review: 'Comparison' };
+import type { RunOutcome } from '../../../shared/types.ts';
 
 export const outcomeLabels: Record<RunOutcome, string> = {
 	done: 'Done',
@@ -27,11 +24,6 @@ export function sortModels(names: string[]): string[] {
 /** The models a run used: "Sonnet + Opus". */
 export function modelsText(names: string[]): string {
 	return sortModels(names).map(modelLabel).join(' + ') || '—';
-}
-
-/** The tokens the usage numbers count: input, output and cache creation, over every model. */
-export function tokensOf(models: Record<string, ModelTokens>): number {
-	return Object.values(models).reduce((sum, used) => sum + used.input + used.output + used.cacheCreate, 0);
 }
 
 /** A token count in short: "950", "12.4k", "1.2M". */

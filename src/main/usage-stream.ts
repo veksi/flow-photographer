@@ -1,3 +1,4 @@
+import { isRecord } from '../shared/is-record.ts';
 import { modelChoices } from '../shared/types.ts';
 import type { ModelTokens, PlanUsage, PlanWindow } from '../shared/types.ts';
 
@@ -16,9 +17,6 @@ export type StreamFact =
 	| { kind: 'tokens'; tokens: Omit<ModelTokens, 'costUsd'>; messageId: string | null }
 	/** The end of a process: its exact usage by model family. */
 	| { kind: 'result'; models: Record<string, ModelTokens>; turns: number };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A count of tokens or dollars: a finite number that is not negative, else 0. */
 const amount = (value: unknown): number =>
@@ -98,17 +96,20 @@ export function modelFamily(name: string): string {
 
 export const noTokens = (): ModelTokens => ({ input: 0, output: 0, cacheCreate: 0, cacheRead: 0, costUsd: 0 });
 
-/** Adds `more` to `into[family]`. */
-export function addTokens(into: Record<string, ModelTokens>, family: string, more: ModelTokens): void {
-	const sum = Object.hasOwn(into, family) ? (into[family] as ModelTokens) : noTokens();
-
-	into[family] = {
+/** `sum` plus `more`; a count with no price (the tokens of a reply) adds no cost. */
+export function addUp(sum: ModelTokens, more: Omit<ModelTokens, 'costUsd'> & { costUsd?: number }): ModelTokens {
+	return {
 		input: sum.input + more.input,
 		output: sum.output + more.output,
 		cacheCreate: sum.cacheCreate + more.cacheCreate,
 		cacheRead: sum.cacheRead + more.cacheRead,
-		costUsd: sum.costUsd + more.costUsd,
+		costUsd: sum.costUsd + (more.costUsd ?? 0),
 	};
+}
+
+/** Adds `more` to `into[family]`. */
+export function addTokens(into: Record<string, ModelTokens>, family: string, more: ModelTokens): void {
+	into[family] = addUp(Object.hasOwn(into, family) ? (into[family] as ModelTokens) : noTokens(), more);
 }
 
 function resultFact(output: Record<string, unknown>): StreamFact {

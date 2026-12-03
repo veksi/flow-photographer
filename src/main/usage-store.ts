@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isRecord } from '../shared/is-record.ts';
 import { runJobs, runOutcomes } from '../shared/types.ts';
 import type {
 	ModelTokens,
@@ -10,6 +11,7 @@ import type {
 	UsageReport,
 	UsageTotals,
 } from '../shared/types.ts';
+import { tokensOf } from '../shared/usage-numbers.ts';
 import { createQueue, writeAtomic } from './storage.ts';
 
 /**
@@ -23,9 +25,6 @@ import { createQueue, writeAtomic } from './storage.ts';
 const keepDays = 90;
 const maxRuns = 200;
 const dayMs = 24 * 3600_000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -111,7 +110,6 @@ function readLine(text: string): UsageLine | null {
 	};
 }
 
-const tokensOf = (used: ModelTokens) => used.input + used.output + used.cacheCreate;
 const noTotals = (): UsageTotals => ({ runs: 0, tokens: 0, costUsd: 0 });
 /** Sums of dollars are rounded, so they don't pick up the noise of adding fractions. */
 const dollars = (value: number) => Math.round(value * 1e6) / 1e6;

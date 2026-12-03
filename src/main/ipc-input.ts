@@ -13,11 +13,13 @@ import {
 import type {
 	AppSettings,
 	CaptureScope,
+	ClaudeJob,
 	ConflictChoice,
 	FlowEdit,
 	ImageKind,
 	ImportMode,
 	Masking,
+	ModelChoice,
 	ProjectInput,
 	ScreenRef,
 	ShareChoice,
@@ -341,7 +343,7 @@ export function appSettingsInput(value: unknown): AppSettings {
 
 	return {
 		version: 1,
-		models: { scan: model('scan'), capture: model('capture'), explain: model('explain'), review: model('review') },
+		models: Object.fromEntries(claudeJobs.map((job) => [job, model(job)])) as Record<ClaudeJob, ModelChoice>,
 		opusRetry: onOff(opusRetry),
 		warnRunPercent: whole(warnRunPercent),
 		warnPlanPercent: whole(warnPlanPercent),

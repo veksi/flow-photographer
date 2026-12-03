@@ -688,6 +688,9 @@ export interface AppSettings {
 	stopEnabled: boolean;
 }
 
+/** The settings that are whole percentages. */
+export const percentFields = ['warnRunPercent', 'warnPlanPercent', 'stopRunPercent'] as const;
+
 /** `errors` holds a message per field name that was refused. */
 export type SaveSettingsResult = { ok: true; settings: AppSettings } | { ok: false; errors: Record<string, string> };
 
@@ -726,6 +729,12 @@ export type RunJob = (typeof runJobs)[number];
 export const runOutcomes = ['done', 'failed', 'cancelled', 'stopped', 'limit'] as const;
 export type RunOutcome = (typeof runOutcomes)[number];
 
+/** How a run ends when the app has not stopped it: what the job's manager reports to the usage log. */
+export type RunEnding = Extract<RunOutcome, 'done' | 'failed' | 'cancelled'>;
+
+/** Why the app stopped a run: `share` at the stop percent, `limit` when the plan's limit was reached. */
+export type StopReason = 'share' | 'limit';
+
 /** A running job's usage so far, pushed to the window about once a second. */
 export interface UsageLive {
 	runId: string;
@@ -740,7 +749,11 @@ export interface UsageLive {
 	done: boolean;
 }
 
-/** A notice about Claude use. `run`: one run uses a lot; `plan`: a limit is nearly used; `claude`: Claude's own warning. */
+/**
+ * A notice about Claude use. `run`: one run uses a lot; `plan`: a limit is nearly used; `claude`: Claude's own
+ * warning; `stopped`: the app stopped a run at the stop percent; `limit`: the plan's limit was reached and the run
+ * stopped. Only the first three are worth a notification.
+ */
 export interface UsageWarning {
 	id: string;
 	kind: 'run' | 'plan' | 'claude' | 'stopped' | 'limit';
@@ -759,7 +772,7 @@ export interface RunUsage {
 	costUsd: number;
 	share: number | null;
 	/** Why the app stopped the run, if it did. */
-	stopped: 'share' | 'limit' | null;
+	stopped: StopReason | null;
 	/**
 	 * Set when a Claude process ended without its result (killed by a cancel, a stop or a timeout). Its tokens are
 	 * counted from its replies, but its turns and its price were never reported, so `turns` and `costUsd` are too low.

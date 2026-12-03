@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defaultSettings } from '../shared/settings-defaults.ts';
-import { claudeJobs, modelChoices } from '../shared/types.ts';
+import { isRecord } from '../shared/is-record.ts';
+import { claudeJobs, modelChoices, percentFields } from '../shared/types.ts';
 import type { AppSettings, ClaudeJob, ModelChoice, SaveSettingsResult } from '../shared/types.ts';
 import { createQueue, writeAtomic } from './storage.ts';
 
@@ -17,13 +18,8 @@ export function effortFor(job: ClaudeJob): 'low' | 'medium' {
 	return job === 'explain' ? 'low' : 'medium';
 }
 
-const percentFields = ['warnRunPercent', 'warnPlanPercent', 'stopRunPercent'] as const;
-
 const isPercent = (value: unknown): value is number =>
 	typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const modelOr = (value: unknown, fallback: ModelChoice): ModelChoice =>
 	modelChoices.find((choice) => choice === value) ?? fallback;
@@ -49,12 +45,9 @@ export function readSettings(raw: unknown): AppSettings {
 
 	return {
 		version: 1,
-		models: {
-			scan: modelOr(models.scan, defaultSettings.models.scan),
-			capture: modelOr(models.capture, defaultSettings.models.capture),
-			explain: modelOr(models.explain, defaultSettings.models.explain),
-			review: modelOr(models.review, defaultSettings.models.review),
-		},
+		models: Object.fromEntries(
+			claudeJobs.map((job) => [job, modelOr(models[job], defaultSettings.models[job])])
+		) as Record<ClaudeJob, ModelChoice>,
 		opusRetry: flagOr(stored.opusRetry, defaultSettings.opusRetry),
 		warnRunPercent: pair.warnRunPercent,
 		warnPlanPercent: percentOr(stored.warnPlanPercent, defaultSettings.warnPlanPercent),

@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type FormEvent } from 'react';
 import { defaultSettings } from '../../../shared/settings-defaults.ts';
-import { claudeJobs, modelChoices } from '../../../shared/types.ts';
+import { claudeJobs, modelChoices, percentFields } from '../../../shared/types.ts';
 import type { AppSettings, ClaudeJob, ModelChoice } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { keys, useSettings } from '../../lib/queries.ts';
@@ -24,8 +24,6 @@ const jobLabels: Record<ClaudeJob, string> = {
 };
 
 const modelLabels: Record<ModelChoice, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
-
-const percentFields = ['warnRunPercent', 'warnPlanPercent', 'stopRunPercent'] as const;
 
 type PercentField = (typeof percentFields)[number];
 

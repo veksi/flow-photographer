@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { PlanUsage, PlanWindow, RunOutcome, UsageReport, UsageTotals } from '../../../shared/types.ts';
 import { runJobs } from '../../../shared/types.ts';
+import { jobLabels, tokensOfModels } from '../../../shared/usage-numbers.ts';
 import { useProjects, useUsage } from '../../lib/queries.ts';
 import { errorText, timeAgo, timeUntil } from '../../lib/text.ts';
 import { Caption } from '../../ui/Caption.tsx';
@@ -9,17 +10,7 @@ import { Notice } from '../../ui/Notice.tsx';
 import { PageTitle } from '../../ui/PageTitle.tsx';
 import { Pill, type PillTone } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
-import {
-	jobLabels,
-	modelLabel,
-	modelsText,
-	outcomeLabels,
-	percentText,
-	priceText,
-	sortModels,
-	tokensOf,
-	tokensText,
-} from './usageText.ts';
+import { modelLabel, modelsText, outcomeLabels, percentText, priceText, sortModels, tokensText } from './usageText.ts';
 
 type Days = 7 | 30;
 
@@ -221,7 +212,7 @@ function Runs({ runs }: { runs: UsageReport['runs'] }) {
 									<td className="py-2 pr-4 whitespace-nowrap">{jobLabels[run.job]}</td>
 									<td className="py-2 pr-4">{projectName(run.projectId)}</td>
 									<td className="py-2 pr-4 whitespace-nowrap">{modelsText(Object.keys(run.models))}</td>
-									<td className="py-2 pr-4 whitespace-nowrap">{tokensText(tokensOf(run.models))}</td>
+									<td className="py-2 pr-4 whitespace-nowrap">{tokensText(tokensOfModels(run.models))}</td>
 									<td className="py-2 pr-4 whitespace-nowrap">{percentText(run.share)}</td>
 									<td className="py-2 whitespace-nowrap">
 										<Pill tone={outcomeTones[run.outcome]}>{outcomeLabels[run.outcome]}</Pill>

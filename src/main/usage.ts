@@ -4,14 +4,17 @@ import type {
 	ModelTokens,
 	PlanUsage,
 	PlanWindow,
+	RunEnding,
 	RunJob,
 	RunUsage,
+	StopReason,
 	UsageLive,
 	UsageWarning,
 } from '../shared/types.ts';
+import { jobLabels, tokensOfModels } from '../shared/usage-numbers.ts';
 import type { RunClaude } from './claude.ts';
 import type { UsageStore } from './usage-store.ts';
-import { addTokens, modelFamily, noTokens, streamFact } from './usage-stream.ts';
+import { addTokens, addUp, modelFamily, noTokens, streamFact } from './usage-stream.ts';
 
 /**
  * How much of the designer's Claude plan a run uses. A run is one thing the designer started (a scan,
@@ -20,9 +23,6 @@ import { addTokens, modelFamily, noTokens, streamFact } from './usage-stream.ts'
  *
  * The tracker reads numbers from Claude's stream and nothing else. It never sees a prompt or an answer.
  */
-
-/** The job in the words of the window. */
-export const jobNames: Record<RunJob, string> = { scan: 'Scan', capture: 'Screenshots', review: 'Comparison' };
 
 /** Why the app stopped a run at the stop percent. Other Claude use on the same account counts too, so it says "rose by". */
 export function stopText(percent: number): string {
@@ -64,7 +64,7 @@ export interface RunTracker {
 	wrap(run: RunClaude): RunClaude;
 	usage(): RunUsage;
 	/** Why the tracker stopped the run; null while it has not. */
-	stopped(): 'share' | 'limit' | null;
+	stopped(): StopReason | null;
 	/** The first and the latest plan values the run saw. */
 	plan(): { start: PlanUsage | null; end: PlanUsage | null };
 	/** When the reached limit resets; null when no limit was reached or Claude gave no time. */
@@ -105,7 +105,7 @@ export function createRunTracker({
 	onLive: (live: UsageLive) => void;
 	onWarning: (warning: UsageWarning) => void;
 	/** Called once, when the run must end: at the stop percent, or when the plan's limit is reached. */
-	onStop: (reason: 'share' | 'limit') => void;
+	onStop: (reason: StopReason) => void;
 	/** Every plan value the run sees. */
 	onPlan: (plan: PlanUsage) => void;
 	now: () => string;
@@ -119,7 +119,7 @@ export function createRunTracker({
 	let firstPlan: PlanUsage | null = null;
 	let lastPlan: PlanUsage | null = null;
 	let warned = false;
-	let stopReason: 'share' | 'limit' | null = null;
+	let stopReason: StopReason | null = null;
 	let limitReset: string | null = null;
 	let lastLiveAt: number | null = null;
 
@@ -149,14 +149,7 @@ export function createRunTracker({
 				continue;
 			}
 
-			const used = { ...process.running };
-
-			if (process.reply) {
-				used.input += process.reply.tokens.input;
-				used.output += process.reply.tokens.output;
-				used.cacheCreate += process.reply.tokens.cacheCreate;
-				used.cacheRead += process.reply.tokens.cacheRead;
-			}
+			const used = process.reply ? addUp(process.running, process.reply.tokens) : process.running;
 			if (used.input || used.output || used.cacheCreate || used.cacheRead) {
 				addTokens(models, process.family, used);
 				// Only a result names the turns and the price.
@@ -169,7 +162,7 @@ export function createRunTracker({
 		return {
 			models,
 			turns,
-			tokens: all.reduce((sum, used) => sum + used.input + used.output + used.cacheCreate, 0),
+			tokens: tokensOfModels(models),
 			costUsd: all.reduce((sum, used) => sum + used.costUsd, 0),
 			share: share(),
 			stopped: stopReason,
@@ -185,7 +178,7 @@ export function createRunTracker({
 		text,
 	});
 
-	function stop(reason: 'share' | 'limit', text: string) {
+	function stop(reason: StopReason, text: string) {
 		stopReason = reason;
 		onWarning(warning(reason === 'share' ? 'stopped' : 'limit', text));
 		onStop(reason);
@@ -223,7 +216,7 @@ export function createRunTracker({
 		if (!warned && used >= settings.warnRunPercent) {
 			warned = true;
 			onWarning(
-				warning('run', `${jobNames[job]} for ${projectName} has used ${Math.round(used)}% of your 5-hour limit.`)
+				warning('run', `${jobLabels[job]} for ${projectName} has used ${Math.round(used)}% of your 5-hour limit.`)
 			);
 		}
 	}
@@ -238,10 +231,10 @@ export function createRunTracker({
 		if (fact.kind === 'tokens') {
 			// The reply before this one is complete once another begins.
 			if (process.reply && process.reply.id !== fact.messageId) {
-				process.running = sumOf(process.running, process.reply.tokens);
+				process.running = addUp(process.running, process.reply.tokens);
 				process.reply = null;
 			}
-			if (fact.messageId === null) process.running = sumOf(process.running, fact.tokens);
+			if (fact.messageId === null) process.running = addUp(process.running, fact.tokens);
 			else process.reply = { id: fact.messageId, tokens: fact.tokens };
 		}
 
@@ -281,16 +274,6 @@ export function createRunTracker({
 	};
 }
 
-function sumOf(sum: ModelTokens, more: Omit<ModelTokens, 'costUsd'>): ModelTokens {
-	return {
-		input: sum.input + more.input,
-		output: sum.output + more.output,
-		cacheCreate: sum.cacheCreate + more.cacheCreate,
-		cacheRead: sum.cacheRead + more.cacheRead,
-		costUsd: sum.costUsd,
-	};
-}
-
 /** A run the hub follows. `finish` ends it: once, whatever happened. */
 export interface HubRun extends RunTracker {
 	/**
@@ -298,7 +281,7 @@ export interface HubRun extends RunTracker {
 	 * `limit` instead. Writes the run's line in the usage log and sends its last live event; a run that
 	 * never started Claude leaves no trace.
 	 */
-	finish(outcome: 'done' | 'failed' | 'cancelled'): Promise<RunUsage>;
+	finish(outcome: RunEnding): Promise<RunUsage>;
 }
 
 export interface UsageHub {
