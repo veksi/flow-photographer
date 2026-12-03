@@ -49,8 +49,12 @@ const stderrLimit = 64 * 1024;
 
 /**
  * Runs a command the way `run` does (no shell, input closed, never rejects), but for output too long
- * to hold: each line it writes goes to `onLine` as it arrives, and none is kept except the last one
- * `keep` says yes to, which comes back as `stdout`. Of `stderr`, only the end is kept.
+ * to hold: each line it writes goes to `onLine` as it arrives.
+ *
+ * `stdout` in the result is not the whole output: it holds only the last line `keep` says yes to (for
+ * Claude, the `result` line, which carries the answer). Every other line is dropped once `onLine` has
+ * seen it, so a long run never piles its whole stream up in memory. `stderr` is capped too: only its
+ * last 64 KB is kept.
  */
 export function runStreaming(
 	command: string,
