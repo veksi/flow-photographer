@@ -751,3 +751,25 @@ describe('FlowsCard run status', () => {
 		expect(await screen.findByText("Couldn't start the screenshots: Nothing to take.")).toHaveClass('text-bad-fg');
 	});
 });
+
+test('a running scan and a running capture show what they have used of Claude, next to Cancel', async () => {
+	const { bridge } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const live = { runId: 'run-1', projectId: 'alpha', plan: null, done: false };
+
+	await screen.findByText('Flow a');
+	await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'scanning', message: 'Reading the routes…' }));
+	await act(async () => bridge.emitUsage({ ...live, job: 'scan', tokens: 12_400, share: 2.2 }));
+
+	expect(await screen.findByText('12.4k tokens · 2% of 5-hour limit')).toBeInTheDocument();
+	expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+
+	await act(async () => bridge.emitScan({ projectId: 'alpha', state: 'done' }));
+	await act(async () => bridge.emitUsage({ ...live, job: 'scan', tokens: 12_400, share: 2.2, done: true }));
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running', message: 'Flow 1 of 1' }));
+	await act(async () => bridge.emitUsage({ ...live, runId: 'run-2', job: 'capture', tokens: 1_200_000, share: null }));
+
+	expect(await screen.findByText('1.2M tokens')).toBeInTheDocument();
+	expect(screen.queryByText('12.4k tokens · 2% of 5-hour limit')).not.toBeInTheDocument();
+});

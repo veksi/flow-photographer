@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { RunSummary } from '../../../shared/types.ts';
+import type { RunSummary, RunUsage } from '../../../shared/types.ts';
 import { summaryLines } from './summaryText.ts';
 
 const summary = (overrides: Partial<RunSummary> = {}): RunSummary => ({
@@ -114,4 +114,51 @@ describe('summaryLines', () => {
 
 		expect(lines.map((line) => line.split(' ')[0])).toEqual(['14', "Couldn't", '1', 'Blocked', 'Rule', 'Rule', 'Your']);
 	});
+});
+
+const usage = (overrides: Partial<RunUsage> = {}): RunUsage => ({
+	models: {
+		opus: { input: 150_000, output: 50_000, cacheCreate: 0, cacheRead: 0, costUsd: 0.29 },
+		sonnet: { input: 900_000, output: 100_000, cacheCreate: 0, cacheRead: 400_000, costUsd: 0.55 },
+	},
+	turns: 38,
+	tokens: 1_200_000,
+	costUsd: 0.84,
+	share: 6.2,
+	stopped: null,
+	...overrides,
+});
+
+test('adds the usage line', () => {
+	expect(summaryLines(summary({ usage: usage() }))).toEqual([
+		"14 screens taken: nothing changed. 2 couldn't be reached.",
+		'Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices',
+	]);
+	expect(
+		summaryLines(
+			summary({
+				usage: usage({
+					models: { sonnet: { input: 900, output: 50, cacheCreate: 0, cacheRead: 0, costUsd: 0.004 } },
+					turns: 1,
+					tokens: 950,
+					costUsd: 0.004,
+				}),
+			})
+		).at(-1)
+	).toBe('Sonnet · 1 turn · 950 tokens · ≈ $0.00 at API prices');
+});
+
+test('adds the stopped note', () => {
+	expect(summaryLines(summary({ cancelled: true, usage: usage({ share: 40.3, stopped: 'share' }) })).at(-1)).toBe(
+		'Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices · stopped at 40% of the 5-hour limit'
+	);
+	// A run the plan's limit ended has no share to name.
+	expect(summaryLines(summary({ cancelled: true, usage: usage({ stopped: 'limit' }) })).at(-1)).toBe(
+		'Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices'
+	);
+});
+
+test('no usage line for older runs without usage', () => {
+	expect(summaryLines(summary())).toEqual(["14 screens taken: nothing changed. 2 couldn't be reached."]);
+	expect(summaryLines(summary({ usage: usage({ models: {}, turns: 0, tokens: 0, costUsd: 0 }) }))).toHaveLength(1);
 });

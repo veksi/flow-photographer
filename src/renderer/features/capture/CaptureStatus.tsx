@@ -1,5 +1,6 @@
 import type { Project } from '../../../shared/types.ts';
 import { Button } from '../../ui/Button.tsx';
+import { UsageMeter } from '../usage/UsageMeter.tsx';
 import { summaryLines } from './summaryText.ts';
 import { useCapture } from './useCapture.ts';
 
@@ -19,6 +20,7 @@ export function CaptureStatus({ project }: { project: Project }) {
 				<p className="m-0 text-[13px] text-muted" aria-live="polite">
 					{event.message ?? 'Taking screenshots…'}
 				</p>
+				<UsageMeter job="capture" projectId={project.id} />
 				<Button variant="link" onClick={cancel}>
 					Cancel
 				</Button>

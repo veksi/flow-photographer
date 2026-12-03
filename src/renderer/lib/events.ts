@@ -1,6 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
-import type { CaptureEvent, DesignReviewEvent, LoginEvent, ScanEvent } from '../../shared/types.ts';
+import type {
+	CaptureEvent,
+	DesignReviewEvent,
+	LoginEvent,
+	ScanEvent,
+	UsageLive,
+	UsageWarning,
+} from '../../shared/types.ts';
 import type { LoginStatus } from './loginStatus.ts';
 import { checkSession, keys } from './queries.ts';
 
@@ -58,17 +65,45 @@ function onDesignReviewEvent(client: QueryClient, event: DesignReviewEvent) {
 	if (state !== 'running') void client.invalidateQueries({ queryKey: keys.designReview(projectId, flowId, screenId) });
 }
 
-/** Pushed events (`login:state`, `scan:state`, `capture:state`, `design:state`) go into the query cache here and nowhere else. Returns how to stop. */
+function onUsageEvent(client: QueryClient, event: UsageLive) {
+	client.setQueryData(keys.usageLive(event.job, event.projectId), event);
+	if (!event.done) return;
+
+	// The run is over: its "has used a lot" notice has nothing left to cancel, and its Cancel would reach whatever runs
+	// next. What the app did to the run (stopped it, hit the limit) stays until it is dismissed.
+	client.setQueryData<UsageWarning[]>(keys.usageWarnings, (shown = []) =>
+		shown.filter(
+			(warning) => !(warning.kind === 'run' && warning.job === event.job && warning.projectId === event.projectId)
+		)
+	);
+	// The finished run is in the usage log now.
+	void client.invalidateQueries({ queryKey: keys.usageReports });
+}
+
+function onUsageWarning(client: QueryClient, warning: UsageWarning) {
+	client.setQueryData<UsageWarning[]>(keys.usageWarnings, (shown = []) =>
+		shown.some((other) => other.id === warning.id) ? shown : [...shown, warning]
+	);
+}
+
+/**
+ * Pushed events (`login:state`, `scan:state`, `capture:state`, `design:state`, `usage:state`, `usage:warning`) go into
+ * the query cache here and nowhere else. Returns how to stop.
+ */
 export function subscribeToEvents(client: QueryClient, bridge: FlowBridge): () => void {
 	const stopLogin = bridge.onLoginState((event) => void onLoginEvent(client, bridge, event));
 	const stopScan = bridge.onScanState((event) => onScanEvent(client, event));
 	const stopCapture = bridge.onCaptureState((event) => onCaptureEvent(client, event));
 	const stopDesignReview = bridge.onDesignReviewState((event) => onDesignReviewEvent(client, event));
+	const stopUsage = bridge.onUsageState((event) => onUsageEvent(client, event));
+	const stopUsageWarning = bridge.onUsageWarning((warning) => onUsageWarning(client, warning));
 
 	return () => {
 		stopLogin();
 		stopScan();
 		stopCapture();
 		stopDesignReview();
+		stopUsage();
+		stopUsageWarning();
 	};
 }

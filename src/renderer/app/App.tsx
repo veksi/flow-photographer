@@ -7,6 +7,7 @@ import { SettingsPage } from '../features/settings/SettingsPage.tsx';
 import { SetupCheck } from '../features/setup/SetupCheck.tsx';
 import { ImportModal } from '../features/share/ImportModal.tsx';
 import { UsagePage } from '../features/usage/UsagePage.tsx';
+import { UsageWarnings } from '../features/usage/UsageWarnings.tsx';
 import { keys } from '../lib/queries.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { useNavigation } from './navigation.ts';
@@ -53,6 +54,7 @@ export function App() {
 				/>
 			)}
 			<main className="grid min-w-0 flex-[999_1_560px] content-start gap-6 overflow-y-auto px-9 pt-7 pb-12">
+				<UsageWarnings />
 				{notice && <Notice>{notice}</Notice>}
 				<div className="grid content-start gap-6" aria-live="polite">
 					{view.kind === 'setup' && <SetupCheck />}

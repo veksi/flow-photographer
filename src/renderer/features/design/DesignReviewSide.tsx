@@ -1,6 +1,7 @@
 import type { DesignReviewEvent, DesignReviewView, StoredDesignReview } from '../../../shared/types.ts';
 import { timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
+import { UsageMeter } from '../usage/UsageMeter.tsx';
 import { kindLabels } from './kindLabels.ts';
 
 /** The address main checked and stored. Checked again here, so the window never relies on the stored file being untouched. */
@@ -43,6 +44,7 @@ function Notes({
 
 /** The side of the review: the buttons that start, cancel or open the comparison, and what it found. */
 export function DesignReviewSide({
+	projectId,
 	shown,
 	event,
 	running,
@@ -51,6 +53,7 @@ export function DesignReviewSide({
 	focus,
 	onFocus,
 }: {
+	projectId: string;
 	shown: DesignReviewView;
 	event: DesignReviewEvent | null;
 	running: boolean;
@@ -85,6 +88,7 @@ export function DesignReviewSide({
 					</div>
 					<p className="m-0 text-xs text-muted">Uses Claude tokens.</p>
 					{running && <p className="m-0 text-[13px]">Claude is comparing with the design…</p>}
+					{running && <UsageMeter job="review" projectId={projectId} />}
 					{event?.state === 'failed' && event.message && (
 						<p role="alert" className="m-0 text-[13px] text-bad-fg">
 							{event.message}

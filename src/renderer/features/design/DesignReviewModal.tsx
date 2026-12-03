@@ -71,6 +71,7 @@ export function DesignReviewModal({
 							<Picture screen={screen} shown={shown} areas={areas} focus={focus} />
 						</div>
 						<DesignReviewSide
+							projectId={project.id}
 							shown={shown}
 							event={event}
 							running={running}

@@ -1,6 +1,7 @@
 import type { FlowList, Project, ScanEvent } from '../../../shared/types.ts';
 import { timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
+import { UsageMeter } from '../usage/UsageMeter.tsx';
 
 /** What the scan is doing, how it ended, or when the flows were last scanned: a line in the Flows panel's header. */
 export function ScanStatus({
@@ -20,6 +21,7 @@ export function ScanStatus({
 				<p className="m-0 text-[13px] text-muted" aria-live="polite">
 					{scan.message ?? 'Scanning…'}
 				</p>
+				<UsageMeter job="scan" projectId={project.id} />
 				<Button variant="link" onClick={onCancel}>
 					Cancel
 				</Button>

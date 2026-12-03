@@ -1,7 +1,7 @@
 import { keepPreviousData, QueryClient, skipToken, useQuery, type QueryKey } from '@tanstack/react-query';
 import type { FlowBridge } from '../../shared/bridge.ts';
 import type { LoginStatus } from './loginStatus.ts';
-import type { CaptureEvent, ImageKind, ScanEvent } from '../../shared/types.ts';
+import type { CaptureEvent, ImageKind, RunJob, ScanEvent, UsageLive, UsageWarning } from '../../shared/types.ts';
 import { useBridge } from './bridge.tsx';
 import { errorText } from './text.ts';
 
@@ -18,6 +18,10 @@ export const keys = {
 	// Every usage report, whatever its days: the prefix of `usage`.
 	usageReports: ['usage'],
 	usage: (days: 7 | 30) => ['usage', days],
+	// What a project's running scan, capture or comparison has used of Claude so far: its latest usage event.
+	usageLive: (job: RunJob, projectId: string) => ['usageLive', projectId, job],
+	// The notices about Claude use that the designer hasn't dismissed.
+	usageWarnings: ['usageWarnings'],
 	session: (id: string) => ['session', id],
 	flows: (id: string) => ['flows', id],
 	scan: (id: string) => ['scan', id],
@@ -58,6 +62,7 @@ export function projectQueryKeys(projectId: string): QueryKey[] {
 		keys.designReviewRunning(projectId),
 		keys.designReviews(projectId),
 		['designReviewRun', projectId],
+		['usageLive', projectId],
 	];
 }
 
@@ -127,6 +132,20 @@ export function useUsage(days: 7 | 30) {
 		// The other period's numbers stay up while the new ones load, so the page doesn't blink.
 		placeholderData: keepPreviousData,
 	});
+}
+
+/** The latest usage event of a project's running job. Only `lib/events.ts` writes it, so there is nothing to fetch. */
+export function useUsageLive(job: RunJob, projectId: string) {
+	return useQuery<UsageLive | null>({
+		queryKey: keys.usageLive(job, projectId),
+		queryFn: skipToken,
+		initialData: null,
+	});
+}
+
+/** The notices about Claude use that are showing. `lib/events.ts` adds them; dismissing one takes it out. */
+export function useUsageWarnings() {
+	return useQuery<UsageWarning[]>({ queryKey: keys.usageWarnings, queryFn: skipToken, initialData: [] });
 }
 
 /** Checks a project's saved login. It never fails: an error becomes a status the page can show. */

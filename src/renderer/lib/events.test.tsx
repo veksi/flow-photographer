@@ -1,11 +1,11 @@
 import { act, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
-import type { SessionStatus } from '../../shared/types.ts';
+import type { SessionStatus, UsageLive, UsageWarning } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
 import { useDesignReview } from '../features/design/useDesignReview.ts';
-import { keys, useCaptures, useFlows, useOutdated, useProjects, useSession } from './queries.ts';
+import { keys, useCaptures, useFlows, useOutdated, useProjects, useSession, useUsage } from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
 function Probe({ id }: { id: string }) {
@@ -254,4 +254,47 @@ describe('pushed events', () => {
 			expect(bridge.getDesignReview).toHaveBeenCalledTimes(1);
 		});
 	});
+});
+
+function UsageProbe() {
+	useUsage(7);
+
+	return null;
+}
+
+test('usage events land in the query cache', async () => {
+	const { bridge, client } = renderWithApp(<UsageProbe />);
+	const live: UsageLive = {
+		runId: 'run-1',
+		job: 'scan',
+		projectId: 'alpha',
+		tokens: 12_400,
+		share: 2,
+		plan: null,
+		done: false,
+	};
+	const warning: UsageWarning = {
+		id: 'run-1:run',
+		kind: 'run',
+		job: 'scan',
+		projectId: 'alpha',
+		text: 'Scan for Alpha has used 10% of your 5-hour limit.',
+	};
+
+	await waitFor(() => expect(bridge.getUsage).toHaveBeenCalledTimes(1));
+	await act(async () => bridge.emitUsage(live));
+	await act(async () => bridge.emitUsageWarning(warning));
+
+	expect(client.getQueryData(keys.usageLive('scan', 'alpha'))).toEqual(live);
+	expect(client.getQueryData(keys.usageLive('capture', 'alpha'))).toBeUndefined();
+	expect(client.getQueryData(keys.usageWarnings)).toEqual([warning]);
+	// A run that is still going adds nothing to the usage page.
+	expect(bridge.getUsage).toHaveBeenCalledTimes(1);
+
+	await act(async () => bridge.emitUsage({ ...live, done: true }));
+
+	expect(client.getQueryData(keys.usageLive('scan', 'alpha'))).toEqual({ ...live, done: true });
+	expect(client.getQueryData(keys.usageWarnings)).toEqual([]);
+	// The finished run is in the log now, so an open usage page reads it again.
+	await waitFor(() => expect(bridge.getUsage).toHaveBeenCalledTimes(2));
 });

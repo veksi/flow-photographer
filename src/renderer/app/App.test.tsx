@@ -342,3 +342,25 @@ test('a snapshot run that asks for the settings opens them, with or without a pr
 		window.location.hash = '';
 	}
 });
+
+test('a notice about Claude use shows over whichever page is open', async () => {
+	const { bridge, user } = renderWithApp(<App />, { bridge: bridgeWith([ok]) });
+
+	await screen.findByRole('heading', { level: 1, name: 'Alpha' });
+	await act(async () =>
+		bridge.emitUsageWarning({
+			id: 'plan:five:2026-12-03T17:00:00.000Z',
+			kind: 'plan',
+			job: null,
+			projectId: null,
+			text: 'Your Claude 5-hour limit is 80% used.',
+		})
+	);
+
+	expect(await screen.findByText('Your Claude 5-hour limit is 80% used.')).toBeInTheDocument();
+
+	await user.click(screen.getByRole('button', { name: 'Settings' }));
+
+	expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+	expect(screen.getByText('Your Claude 5-hour limit is 80% used.')).toBeInTheDocument();
+});
