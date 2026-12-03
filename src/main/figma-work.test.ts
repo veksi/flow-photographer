@@ -143,6 +143,7 @@ const dataOfBatch = (code: string) => {
 	return JSON.parse(line.slice('const data = '.length, -1)) as {
 		pageId: string | null;
 		appSections: string[];
+		appSectionNames: string[];
 		flows: {
 			id: string;
 			name: string;
@@ -511,4 +512,27 @@ test('placementWork: a second flow with the same name gets a suffix, counted ove
 	]);
 	// A run for the third flow alone still names it (3): the names do not depend on the scope.
 	assert.deepEqual(names(plan(flows, { scope: { kind: 'flows', flowIds: ['f3'] } })), [['f3', 'Checkout (3)']]);
+});
+
+test('placementWork: appSectionNames lists every project flow name, suffixed, in every batch', () => {
+	const flows = [
+		flowOf(
+			'f1',
+			Array.from({ length: 60 }, (_, index) => screenOf(`a${index}`)),
+			{ name: 'Checkout' }
+		),
+		flowOf(
+			'f2',
+			Array.from({ length: 60 }, (_, index) => screenOf(`b${index}`)),
+			{ name: 'Checkout' }
+		),
+		flowOf('f3', [screenOf('c0')], { name: 'Other' }),
+		flowOf('f4', [screenOf('d0')], { name: 'Hidden', state: 'ignored' }),
+	];
+	const work = plan(flows, { scope: { kind: 'flows', flowIds: ['f1', 'f2'] } });
+
+	assert.equal(work!.batches.length, 2);
+	for (const batch of work!.batches) {
+		assert.deepEqual(dataOfBatch(batch.code).appSectionNames, ['Checkout', 'Checkout (2)', 'Other', 'Hidden']);
+	}
 });

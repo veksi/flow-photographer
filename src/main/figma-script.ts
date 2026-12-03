@@ -23,6 +23,8 @@ export interface ScriptData {
 	pageId: string | null;
 	/** Ids of every section the app made on this page, to place a new one below them. */
 	appSections: string[];
+	/** Names of the sections of every flow in the project, so a batch sees the sections other batches made. */
+	appSectionNames: string[];
 	flows: ScriptFlow[];
 }
 export interface ScriptResult {
@@ -90,12 +92,15 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 
 	const madeSections: FigmaNodeSubset[] = [];
 	const nextSectionY = async () => {
-		const appSections: FigmaNodeSubset[] = [];
+		const appSections = new Set<FigmaNodeSubset>();
 		for (const id of data.appSections) {
 			const node = await figma.getNodeByIdAsync(id);
-			if (node && node.parent && node.parent.id === page.id) appSections.push(node);
+			if (node && node.parent && node.parent.id === page.id) appSections.add(node);
 		}
-		const above = appSections.length > 0 ? [...appSections, ...madeSections] : page.children;
+		for (const node of page.children) {
+			if (node.type === 'SECTION' && data.appSectionNames.includes(node.name)) appSections.add(node);
+		}
+		const above = appSections.size > 0 ? [...appSections, ...madeSections] : page.children;
 		return above.length > 0 ? lowestBottom(above) + SECTION_GAP : 0;
 	};
 

@@ -13,7 +13,7 @@ import { variantList } from '../shared/variants.ts';
 import { screensInScope } from './capture-scope.ts';
 import { figmaPageOf } from './design-link.ts';
 import { scriptFor } from './figma-script.ts';
-import type { ScriptFlow, ScriptScreen } from './figma-script.ts';
+import type { ScriptData, ScriptFlow, ScriptScreen } from './figma-script.ts';
 
 /**
  * What a placement places: the screenshots of a capture run's scope that are new or changed since they were last
@@ -165,7 +165,14 @@ export function placementWork({
 	if (!parts.length) return null;
 
 	const appSections = sections.map(([, section]) => section.nodeId);
-	const dataOf = (batch: Part[]) => ({ pageId: page.nodeId, appSections, flows: batch.map((part) => part.flow) });
+	// Every flow's section name, so a batch sees the sections the batches before it made.
+	const appSectionNames = [...names.values()];
+	const dataOf = (batch: Part[]): ScriptData => ({
+		pageId: page.nodeId,
+		appSections,
+		appSectionNames,
+		flows: batch.map((part) => part.flow),
+	});
 	const size = (batch: Part[]) => batch.reduce((sum, part) => sum + part.pictures.flat().length, 0);
 	const fits = (batch: Part[]) => {
 		if (size(batch) > maxPictures) return false;

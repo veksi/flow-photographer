@@ -32,6 +32,7 @@ const flowOf = (screens: ScriptScreen[], over: Partial<ScriptFlow> = {}): Script
 const dataOf = (flows: ScriptFlow[], over: Partial<ScriptData> = {}): ScriptData => ({
 	pageId: null,
 	appSections: [],
+	appSectionNames: [],
 	flows,
 	...over,
 });
@@ -312,6 +313,46 @@ test('script: without sections of the app on the page, a new section goes below 
 	const result = await runScript(fake, dataOf([flowOf([screenOf('s1', 1, 'Home')])], { appSections: ['9:999'] }));
 
 	assert.equal(fake.node(result.sections[0].nodeId)?.y, 1000 + 400);
+});
+
+test('script: batches that each make a section never put one on another', async () => {
+	const fake = fakeFigma();
+	const page = fake.page('Shots');
+	const mine = fake.add(page, 'SECTION', { name: 'Old flow', x: 0, y: 100, width: 800, height: 1000 });
+	const names = ['Old flow', 'Flow A', 'Flow B'];
+	const shared = { appSections: [mine.id], appSectionNames: names };
+
+	const first = await runScript(
+		fake,
+		dataOf([flowOf([screenOf('s1', 1, 'Home')], { id: 'fa', name: 'Flow A' })], shared)
+	);
+	const second = await runScript(
+		fake,
+		dataOf([flowOf([screenOf('s2', 1, 'Cart')], { id: 'fb', name: 'Flow B' })], shared)
+	);
+
+	const a = fake.node(first.sections[0].nodeId);
+	const b = fake.node(second.sections[0].nodeId);
+	assert.equal(second.sections[0].how, 'made');
+	assert.equal(a?.y, 100 + 1000 + 400);
+	assert.equal(b?.y, (a?.y ?? 0) + (a?.height ?? 0) + 400);
+});
+
+test('script: a section on the page that is not an app section name does not push a new one down', async () => {
+	const fake = fakeFigma();
+	const page = fake.page('Shots');
+	const mine = fake.add(page, 'SECTION', { name: 'Old flow', x: 0, y: 100, width: 800, height: 1000 });
+	fake.add(page, 'SECTION', { name: "Designer's own", x: 0, y: 5000, width: 800, height: 1000 });
+
+	const result = await runScript(
+		fake,
+		dataOf([flowOf([screenOf('s1', 1, 'Home')], { id: 'fa', name: 'Flow A' })], {
+			appSections: [mine.id],
+			appSectionNames: ['Old flow', 'Flow A'],
+		})
+	);
+
+	assert.equal(fake.node(result.sections[0].nodeId)?.y, 100 + 1000 + 400);
 });
 
 test('script: an existing section keeps its place and name, and grows only to fit what was made', async () => {
