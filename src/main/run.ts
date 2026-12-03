@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 
 export interface RunResult {
 	/** True when the command exited with code 0. */
@@ -41,5 +41,84 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
 		);
 
 		child.stdin?.end();
+	});
+}
+
+/** How much of what a streamed command wrote to stderr is kept: the last part. */
+const stderrLimit = 64 * 1024;
+
+/**
+ * Runs a command the way `run` does (no shell, input closed, never rejects), but for output too long
+ * to hold: each line it writes goes to `onLine` as it arrives, and none is kept except the last one
+ * `keep` says yes to, which comes back as `stdout`. Of `stderr`, only the end is kept.
+ */
+export function runStreaming(
+	command: string,
+	args: string[],
+	options: RunOptions & { onLine: (line: string) => void; keep: (line: string) => boolean }
+): Promise<RunResult> {
+	return new Promise((resolve) => {
+		let kept = '';
+		let stderr = '';
+		let partial = '';
+		// Set when the command could not start, timed out or was stopped: then it has no exit code.
+		let stopped = false;
+		let settled = false;
+
+		const child = spawn(command, args, {
+			cwd: options.cwd,
+			env: options.env ?? process.env,
+			signal: options.signal,
+			shell: false,
+			stdio: ['ignore', 'pipe', 'pipe'],
+		});
+
+		const take = (line: string) => {
+			options.onLine(line);
+
+			if (options.keep(line)) kept = line;
+		};
+
+		const timer = setTimeout(() => {
+			stopped = true;
+			child.kill();
+		}, options.timeoutMs ?? 30_000);
+
+		const finish = (code: number | null) => {
+			if (settled) return;
+
+			settled = true;
+			clearTimeout(timer);
+
+			// The last line may have no newline after it.
+			if (partial) take(partial);
+
+			const exit = stopped ? null : code;
+
+			resolve({ ok: exit === 0, stdout: kept.trim(), stderr: stderr.trim(), code: exit });
+		};
+
+		child.stdout.setEncoding('utf8');
+		child.stdout.on('data', (chunk: string) => {
+			const lines = (partial + chunk).split('\n');
+
+			partial = lines.pop() ?? '';
+
+			for (const line of lines) take(line);
+		});
+
+		child.stderr.setEncoding('utf8');
+		child.stderr.on('data', (chunk: string) => {
+			stderr = (stderr + chunk).slice(-stderrLimit);
+		});
+
+		// A missing command, or the signal: `close` follows once the output has ended, except when the
+		// command never started.
+		child.on('error', () => {
+			stopped = true;
+
+			if (child.pid === undefined) finish(null);
+		});
+		child.on('close', (code) => finish(code));
 	});
 }

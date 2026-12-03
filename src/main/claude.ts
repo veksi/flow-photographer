@@ -1,5 +1,5 @@
 import type { RunResult } from './run.ts';
-import { run } from './run.ts';
+import { runStreaming } from './run.ts';
 
 /**
  * How the app starts `claude -p`. Every headless run goes through `readOnlyArgs`, so each one gets
@@ -10,11 +10,40 @@ import { run } from './run.ts';
 
 export type RunClaude = (
 	args: string[],
-	options: { cwd: string; signal: AbortSignal; timeoutMs?: number }
+	/** `onLine` gets every line Claude writes, as it arrives. */
+	options: { cwd: string; signal: AbortSignal; timeoutMs?: number; onLine?: (line: string) => void }
 ) => Promise<RunResult>;
 
-export const runClaude: RunClaude = (args, options) =>
-	run('claude', args, { ...options, timeoutMs: options.timeoutMs ?? 15 * 60_000 });
+/** True for the line that ends a run and holds its answer: `{"type":"result",...}`. */
+export function isResultLine(line: string): boolean {
+	// Most lines of a long run are not the result: skip parsing those.
+	if (!line.includes('"result"')) return false;
+
+	try {
+		const value: unknown = JSON.parse(line);
+
+		return typeof value === 'object' && value !== null && 'type' in value && value.type === 'result';
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Runs `claude` through `runner`. Its `stdout` is the result line alone, so a run of any length costs
+ * one line of memory; a run that was stopped or killed has no result line and an empty `stdout`.
+ */
+export function claudeRunner(runner: typeof runStreaming): RunClaude {
+	return (args, options) =>
+		runner('claude', args, {
+			cwd: options.cwd,
+			signal: options.signal,
+			timeoutMs: options.timeoutMs ?? 15 * 60_000,
+			onLine: options.onLine ?? (() => {}),
+			keep: isResultLine,
+		});
+}
+
+export const runClaude: RunClaude = claudeRunner(runStreaming);
 
 /** Files Claude may never read or search: secrets, keys and saved logins. */
 export const deniedFiles = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.auth/**'];

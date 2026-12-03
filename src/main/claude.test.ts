@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claudeFailure, deniedFiles, denyRules, readOnlyArgs } from './claude.ts';
+import { claudeFailure, claudeRunner, deniedFiles, denyRules, isResultLine, readOnlyArgs } from './claude.ts';
+import type { runStreaming } from './run.ts';
 
 test('denyRules covers the secret files and each folder for Read, Grep and Glob', () => {
 	const rules = denyRules(['/tmp/data']);
@@ -48,4 +49,57 @@ test('claudeFailure gives the last line of what the command said', () => {
 		claudeFailure({ ok: false, stdout: '', stderr: '', code: null }, 'scan the repo'),
 		"Claude couldn't scan the repo."
 	);
+});
+
+/** A runner that plays the given stdout lines the way `runStreaming` does, and records how it was called. */
+function fakeRunner(lines: string[]) {
+	const calls: { command: string; args: string[]; timeoutMs: number | undefined }[] = [];
+	const runner: typeof runStreaming = async (command, args, options) => {
+		calls.push({ command, args, timeoutMs: options.timeoutMs });
+
+		let kept = '';
+
+		for (const line of lines) {
+			options.onLine(line);
+
+			if (options.keep(line)) kept = line;
+		}
+
+		return { ok: true, stdout: kept, stderr: '', code: 0 };
+	};
+
+	return Object.assign(runner, { calls });
+}
+
+const signal = new AbortController().signal;
+
+test('runClaude returns the result line as stdout', async () => {
+	const result = '{"type":"result","structured_output":{"screens":[]}}';
+	const runner = fakeRunner(['{"type":"system"}', '{"type":"assistant","message":{}}', result, '']);
+	const seen: string[] = [];
+	const answer = await claudeRunner(runner)(['-p', 'Hello'], {
+		cwd: '/tmp',
+		signal,
+		onLine: (line) => seen.push(line),
+	});
+
+	assert.equal(answer.stdout, result);
+	assert.equal(seen.length, 4);
+	assert.deepEqual(runner.calls, [{ command: 'claude', args: ['-p', 'Hello'], timeoutMs: 15 * 60_000 }]);
+});
+
+test('runClaude returns an empty stdout when the run has no result line', async () => {
+	const runner = fakeRunner(['{"type":"system"}', 'not json', '{"type":"assistant","result":"result"}']);
+	const answer = await claudeRunner(runner)(['-p', 'Hello'], { cwd: '/tmp', signal, timeoutMs: 1000 });
+
+	assert.equal(answer.stdout, '');
+	assert.equal(runner.calls[0]?.timeoutMs, 1000);
+});
+
+test('isResultLine knows the result line from the others', () => {
+	assert.equal(isResultLine('{"type":"result","is_error":false}'), true);
+	assert.equal(isResultLine('{"type":"assistant","message":{"content":"\\"type\\":\\"result\\""}}'), false);
+	assert.equal(isResultLine('"result"'), false);
+	assert.equal(isResultLine('null'), false);
+	assert.equal(isResultLine('{"type":"result"'), false);
 });
