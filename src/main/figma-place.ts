@@ -189,6 +189,10 @@ export function createFigmaPlacer({
 		return result(tally.placed.length > 0 ? 'partial' : 'failed', tally, reason);
 	};
 
+	/** How a result is logged on the Usage page: placed or partial is a run that did its work. */
+	const endingOf = (state: FigmaPlacementResult['state']): RunEnding =>
+		state === 'placed' || state === 'partial' ? 'done' : state === 'cancelled' ? 'cancelled' : 'failed';
+
 	async function placeWork(
 		work: PlacementWork,
 		{
@@ -461,7 +465,7 @@ export function createFigmaPlacer({
 			// A run that never had the connector is no run: nothing to log.
 			if (missing && !failure) followed.discard();
 
-			if (tally.placed.length > 0) await figma.markWorked(now().toISOString());
+			if (tally.placed.length > 0) await figma.markWorked(now().toISOString()).catch(() => undefined);
 
 			const stopped = stoppedEnd(followed);
 			let ended: FigmaPlacementResult;
@@ -489,12 +493,14 @@ export function createFigmaPlacer({
 				else ended = result(tally.placed.length > 0 ? 'partial' : 'failed', tally, reason);
 			}
 
-			ending =
-				ended.state === 'placed' || ended.state === 'partial'
-					? 'done'
-					: ended.state === 'cancelled'
-						? 'cancelled'
-						: 'failed';
+			ending = endingOf(ended.state);
+
+			return ended;
+		} catch {
+			// The summary and the Usage row come from the same result, also after an error.
+			const ended = failedResult(tally, unexpectedFailure);
+
+			ending = endingOf(ended.state);
 
 			return ended;
 		} finally {

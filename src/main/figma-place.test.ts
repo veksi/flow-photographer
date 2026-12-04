@@ -173,6 +173,7 @@ interface Options {
 	usage?: UsageHub;
 	linked?: boolean;
 	retryDelayMs?: number;
+	markWorked?: FigmaTools['markWorked'];
 }
 
 const oneVariant: Variants = { widths: [1440], themes: ['light'], languages: [] };
@@ -249,7 +250,7 @@ async function setup(t: TestContext, options: Options = {}) {
 
 			return false;
 		},
-		markWorked: async (when) => void worked.push(when),
+		markWorked: options.markWorked ?? (async (when) => void worked.push(when)),
 		workedAt: async () => null,
 	};
 	const calls: Call[] = [];
@@ -1437,4 +1438,88 @@ test('placer: an unexpected error after some pictures were placed is partial, af
 	});
 
 	assertEnded(await all.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+});
+
+test('placer: an error after every picture was placed is placed, and the Usage row is done', async (t) => {
+	const hub = memoryHub();
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		usage: hub.hub,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(s, 2);
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+	assert.deepEqual(
+		hub.lines.map((line) => line.outcome),
+		['done']
+	);
+});
+
+test('placer: an error with one of two pictures placed is partial, and the Usage row is done', async (t) => {
+	const hub = memoryHub();
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		usage: hub.hub,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0).slice(0, 1));
+			await untilPlaced(s, 1);
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	assertEnded(await s.place(), {
+		state: 'partial',
+		placed: 1,
+		total: 2,
+		reason: "Couldn't place the screenshots in Figma.",
+	});
+	assert.deepEqual(
+		hub.lines.map((line) => line.outcome),
+		['done']
+	);
+});
+
+test('placer: an error with nothing placed is failed, and the Usage row is failed', async (t) => {
+	const hub = memoryHub();
+	const s = await setup(t, {
+		usage: hub.hub,
+		play: async (call) => {
+			call.line(connectedInit);
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	assertEnded(await s.place(), {
+		state: 'failed',
+		placed: 0,
+		total: 2,
+		reason: "Couldn't place the screenshots in Figma.",
+	});
+	assert.deepEqual(
+		hub.lines.map((line) => line.outcome),
+		['failed']
+	);
+});
+
+test('placer: a write of when Figma last worked that fails does not spoil a placement', async (t) => {
+	const hub = memoryHub();
+	const s = await setup(t, {
+		usage: hub.hub,
+		markWorked: async () => {
+			throw new Error('disk full');
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+	assert.deepEqual(
+		hub.lines.map((line) => line.outcome),
+		['done']
+	);
 });
