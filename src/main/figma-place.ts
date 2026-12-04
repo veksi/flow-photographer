@@ -490,6 +490,8 @@ export function createFigmaPlacer({
 				if (!work) return null;
 
 				tally.total = work.total;
+				// The total is known now: the window can show it before the first picture is placed (and when it is skipped).
+				input.progress(0, work.total);
 
 				if ((await figma.check()).state !== 'connected') return result('skipped', tally, skipReason);
 

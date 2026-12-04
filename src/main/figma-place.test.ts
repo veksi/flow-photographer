@@ -363,6 +363,7 @@ test('placer: a good run places every picture and records the bytes posted', asy
 		s.pngs.map(sha256)
 	);
 	assert.deepEqual(s.progress, [
+		[0, 2],
 		[1, 2],
 		[2, 2],
 	]);
@@ -688,6 +689,7 @@ test('placer: not connected is skipped without a Claude run', async (t) => {
 			reason: 'Not placed in Figma: connect Figma to Claude (claude.ai, Settings, Connectors).',
 		});
 		assert.equal(s.calls.length, 0);
+		assert.deepEqual(s.progress, [[0, 2]], 'the total is reported even when nothing is placed');
 		assert.ok(await gone(path.join(s.dataDir, 'runs')));
 	}
 
@@ -1087,4 +1089,18 @@ test('placer: a batch answered twice uses its latest frames', async (t) => {
 		Object.values(frames).flatMap((variants) => Object.values(variants).map((frame) => frame.nodeId)),
 		['7100:1', '7100:2']
 	);
+});
+
+test('placer: the total is reported as (0, total) before Claude runs', async (t) => {
+	let seenBeforeRun: [number, number][] | null = null;
+	const s = await setup(t, {
+		play: async (call) => {
+			seenBeforeRun ??= [...s.progress];
+
+			return playAll(call);
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+	assert.deepEqual(seenBeforeRun, [[0, 2]]);
 });
