@@ -16,7 +16,7 @@ import type { ScriptResult } from './figma-script.ts';
 import type { FigmaStore } from './figma-store.ts';
 import { bareTool, toolResults, toolUses } from './figma-stream.ts';
 import type { ToolResult } from './figma-stream.ts';
-import { figmaPlaceTools, prefixesFromDenials, userAllowRules } from './figma-tools.ts';
+import { figmaPlaceTools, prefixesFromDenials, toolPrefix, userAllowRules } from './figma-tools.ts';
 import type { FigmaTools } from './figma-tools.ts';
 import { isUploadAddress, maxImageBytes, postPng, uploadTargets } from './figma-uploads.ts';
 import type { PostPng } from './figma-uploads.ts';
@@ -70,11 +70,14 @@ interface Made {
 	uploaded: boolean;
 }
 
+type Connector = 'absent' | 'not-ready' | 'ready';
+
 /**
- * Whether the connector was ready when Claude started, from its `system`/`init` line: its server `connected`, and one
- * prefix with all three place tools. Null for any other line.
+ * What a run's `system`/`init` line says of the Figma connector: `absent` when no server in `mcp_servers` is one the
+ * run was offered (its tool prefix is in `prefixes`), `ready` when such a server is `connected` and has all three place
+ * tools, `not-ready` otherwise. Null for any other line.
  */
-function connectorReady(line: string, prefixes: string[]): boolean | null {
+export function connectorState(line: string, prefixes: string[]): Connector | null {
 	if (!line.includes('"init"')) return null;
 
 	let parsed: unknown;
@@ -89,12 +92,18 @@ function connectorReady(line: string, prefixes: string[]): boolean | null {
 
 	const servers = Array.isArray(parsed.mcp_servers) ? parsed.mcp_servers : [];
 	const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
-	const connected = servers.some(
-		(server) =>
-			isRecord(server) && typeof server.name === 'string' && /figma/i.test(server.name) && server.status === 'connected'
+	const ours = servers.filter(
+		(server) => isRecord(server) && typeof server.name === 'string' && prefixes.includes(toolPrefix(server.name))
 	);
 
-	return connected && prefixes.some((prefix) => figmaPlaceTools.every((tool) => tools.includes(prefix + tool)));
+	if (!ours.length) return 'absent';
+
+	return ours.some(
+		(server) =>
+			server.status === 'connected' && figmaPlaceTools.every((tool) => tools.includes(toolPrefix(server.name) + tool))
+	)
+		? 'ready'
+		: 'not-ready';
 }
 
 /** An error's text shortened to its first sentence, at most 120 characters. */
@@ -230,14 +239,14 @@ export function createFigmaPlacer({
 
 			const tracked = followed.wrap(runClaude);
 
-			/** One `claude` process. `notReady` when it was stopped because the connector wasn't ready. */
-			async function attempt(): Promise<{ run: RunResult; notReady: boolean }> {
+			/** One `claude` process. `stoppedFor` when it was stopped because its init line showed no connector, or one not ready. */
+			async function attempt(): Promise<{ run: RunResult; stoppedFor: Connector | null }> {
 				const own = new AbortController();
 				const stop = () => own.abort();
 				const uses = new Map<string, { tool: string; input: Record<string, unknown> }>();
 				const made = new Map<Batch, Made>();
 				const uploads: Promise<void>[] = [];
-				let notReady = false;
+				let stoppedFor: Connector | null = null;
 
 				if (controller.signal.aborted) stop();
 				else controller.signal.addEventListener('abort', stop, { once: true });
@@ -372,10 +381,10 @@ export function createFigmaPlacer({
 				function onLine(line: string) {
 					if (controller.signal.aborted || own.signal.aborted) return;
 
-					const ready = notReady ? null : connectorReady(line, prefixes);
+					const state = stoppedFor ? null : connectorState(line, prefixes);
 
-					if (ready === false) {
-						notReady = true;
+					if (state === 'absent' || state === 'not-ready') {
+						stoppedFor = state;
 
 						return stop();
 					}
@@ -393,13 +402,15 @@ export function createFigmaPlacer({
 					// A denied tool under a name not tried yet is remembered for the next run.
 					await figma.learn(prefixesFromDenials(run.stdout), offered);
 
-					return { run, notReady };
+					return { run, stoppedFor };
 				} finally {
 					controller.signal.removeEventListener('abort', stop);
 				}
 			}
 
 			let last: RunResult | null = null;
+			/** The run's init line showed no Figma connector: nothing to place with, not a failure. */
+			let missing = false;
 
 			for (let tries = 0; tries < 2; tries += 1) {
 				if (tries > 0) {
@@ -415,7 +426,12 @@ export function createFigmaPlacer({
 
 				last = done.run;
 
-				if (!done.notReady) break;
+				if (done.stoppedFor === 'absent') {
+					missing = true;
+
+					break;
+				}
+				if (!done.stoppedFor) break;
 				if (tries === 1) failure ??= notReadyFailure;
 			}
 
@@ -425,6 +441,7 @@ export function createFigmaPlacer({
 			let ended: FigmaPlacementResult;
 
 			if (failure) ended = result('failed', tally, failure);
+			else if (missing) ended = result('skipped', tally, skipReason);
 			else if (stopped) ended = result(stopped.state, tally, stopped.message);
 			else if (controller.signal.aborted) ended = result('cancelled', tally, null);
 			else if (last && !last.ok) ended = result('failed', tally, claudeFailure(last, 'place the screenshots in Figma'));
@@ -492,8 +509,6 @@ export function createFigmaPlacer({
 				tally.total = work.total;
 				// The total is known now: the window can show it before the first picture is placed (and when it is skipped).
 				input.progress(0, work.total);
-
-				if ((await figma.check()).state !== 'connected') return result('skipped', tally, skipReason);
 
 				return await placeWork(work, input, tally);
 			} catch {

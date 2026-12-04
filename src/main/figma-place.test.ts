@@ -671,16 +671,23 @@ test('placer: a script that throws leaves its pictures out', async (t) => {
 	assertEnded(await s.place(), { state: 'failed', placed: 0, total: 2, reason: "Figma couldn't make the frames" });
 });
 
-test('placer: not connected is skipped without a Claude run', async (t) => {
-	const hub = memoryHub();
-	const checks: FigmaCheck[] = [
-		{ state: 'not-connected', server: 'claude.ai Figma' },
-		{ state: 'missing' },
-		{ state: 'unknown' },
+test('placer: a run whose init shows no claude.ai Figma server is skipped, without a retry', async (t) => {
+	const inits = [
+		initLine({ servers: [], tools: [] }),
+		// Another server called Figma is not the connector the app places through.
+		initLine({ servers: [{ name: 'plugin:figma:figma', status: 'needs-auth' }], tools: [] }),
 	];
 
-	for (const check of checks) {
-		const s = await setup(t, { check, usage: hub.hub });
+	for (const init of inits) {
+		const s = await setup(t, {
+			play: async (call) => {
+				call.line(init);
+				// Claude would carry on, but the run was stopped at its first line.
+				uploadFrames(call, makeFrames(call, 0));
+
+				return call.signal.aborted ? stopped : ok;
+			},
+		});
 
 		assertEnded(await s.place(), {
 			state: 'skipped',
@@ -688,12 +695,27 @@ test('placer: not connected is skipped without a Claude run', async (t) => {
 			total: 2,
 			reason: 'Not placed in Figma: connect Figma to Claude (claude.ai, Settings, Connectors).',
 		});
-		assert.equal(s.calls.length, 0);
+		assert.equal(s.calls.length, 1);
+		assert.equal(s.posted.length, 0);
+		assert.deepEqual(await stored(s), {});
 		assert.deepEqual(s.progress, [[0, 2]], 'the total is reported even when nothing is placed');
-		assert.ok(await gone(path.join(s.dataDir, 'runs')));
+		assert.ok(await gone(s.calls[0].cwd));
 	}
+});
 
-	assert.equal(hub.lines.length, 0);
+test('placer: what claude mcp list says does not stop a run whose init shows the connector connected', async (t) => {
+	const checks: FigmaCheck[] = [
+		{ state: 'not-connected', server: 'plugin:figma:figma' },
+		{ state: 'missing' },
+		{ state: 'unknown' },
+	];
+
+	for (const check of checks) {
+		const s = await setup(t, { check });
+
+		assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+		assert.equal(s.calls.length, 1);
+	}
 });
 
 test('placer: nothing new to place gives null', async (t) => {
