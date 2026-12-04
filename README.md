@@ -76,6 +76,31 @@ Two changes restart change detection, because the files the app compares are no 
 - Changing the screenshot folder. The old files stay in the old folder.
 - Changing the project's widths, themes or languages. The variants are renamed, and with them the files.
 
+## Screenshots in Figma
+
+When a run ends and the project has a Figma page, the app puts the new and changed screenshots on that page. You don't open Figma or run a plugin. The pictures are there when the run ends. The screenshot folder stays the record, with or without a Figma page.
+
+- **Where they go.** Each flow gets a section named after the flow. In it, each screen is a row, in the flow's order, and each variant is a frame in that row. A frame is named `NN Screen name · variant`, where NN is the screen's place in its flow, as in the screenshot folder.
+- **Side by side.** A screen linked to a design frame in the same Figma file gets its compared variant right of the design frame instead, so the two sit together on the canvas. A design frame in another file gets no side-by-side. A screen first placed before it was linked stays in its section.
+- **Taking a screen again.** The new picture replaces the one in the frame. The frame keeps its id, its place and anything you did to it. Move or resize it, and it stays as you left it.
+- **What is placed.** Screens of the run's own scope (the project, the flow or the screen it started for) whose picture is new or changed since it was last placed. A screen whose earlier placement failed or was cancelled is tried again. The first run after you set a Figma page places the screenshots you already have in that scope.
+
+Claude does the placing through your own Figma connector, so the connector must be connected for your Claude login (claude.ai, Settings, Connectors). When it isn't, the summary says so and nothing is placed. You need edit access to the file.
+
+Claude never writes its own Figma code and never sees the pictures. The app owns the script and sends the PNGs itself, to addresses Figma's connector hands out. The placing run has no file or shell tools. A check runs before every Figma call and allows only these:
+
+- `create_session` for the project's file.
+- `use_figma` with a batch name. The app swaps the name for its own script, which finds or makes the sections and frames and returns their ids.
+- `upload_assets` for exactly the frames that script returned.
+
+The check drops any parameter the app didn't plan. If Claude tries anything else, or the check itself fails, the call is blocked and the placing stops. Nothing is deleted or moved: the app never deletes a frame or section, never moves one it didn't just make, and a screen you delete in the app keeps its frame in Figma.
+
+While it places, the capture status shows "Placing in Figma" with its progress, a usage meter and **Cancel**, which stops placing and keeps the screenshots. No other capture starts until placing ends. The run summary then says "Placed 12 screenshots in Figma." or why some were left out, which the next run in that scope tries again. A failed placing never fails the run. **Open page** opens the project's Figma page. In the flow editor, a placed screen's ⋯ menu and the screenshot viewer have **Open in Figma**, which opens that variant's frame.
+
+**Compare linked screens (N)** appears in the summary when N screens this placement placed are linked to a design. It runs the comparison from Design vs build for each, one after another. It runs only when you click it, and **Cancel** stops the rest.
+
+The frame ids are in `figma/<project id>.json`, next to `projects.json`. They stay on this Mac: no share carries them. Changing the project's Figma page starts fresh, and a second Mac finds the frames by name instead of making copies.
+
 ## Keeping screenshots up to date
 
 After each run, the screens that were taken again show how they compare with their earlier screenshot:
@@ -133,7 +158,7 @@ The code holds the test address, the flow names and the test data in recipes, so
 
 ## Claude models and usage
 
-Scanning, taking screenshots and comparing with a design all run Claude on your own plan. The **Settings** page, at the bottom of the sidebar, sets which model each job uses and when the app warns you. The settings are for this Mac and apply to every project.
+Scanning, taking screenshots, placing them in Figma and comparing with a design all run Claude on your own plan. The **Settings** page, at the bottom of the sidebar, sets which model each job uses and when the app warns you. The settings are for this Mac and apply to every project.
 
 | Job                 | Default model |
 | ------------------- | ------------- |
@@ -141,6 +166,7 @@ Scanning, taking screenshots and comparing with a design all run Claude on your 
 | Screenshots         | Sonnet        |
 | Explain changes     | Haiku         |
 | Compare with design | Sonnet        |
+| Place in Figma      | Haiku         |
 
 Each job can run on Haiku, Sonnet or Opus. Opus reaches more screens and uses more of your plan.
 
@@ -152,6 +178,8 @@ Each job can run on Haiku, Sonnet or Opus. Opus reaches more screens and uses mo
 The three numbers are whole percentages from 1 to 100, and the stop must be above the run warning. When the window is in the background, a warning also comes as a notification. When your plan's limit is reached, the run ends and the message says when the limit resets.
 
 While a job runs, a line next to its Cancel button shows what it has used so far, such as "1.2M tokens · 6% of 5-hour limit". A finished screenshot run adds a line to its summary, such as "Sonnet + Opus · 38 turns · 1.2M tokens · ≈ $0.84 at API prices". A run that was cancelled or stopped shows its tokens only: Claude reports the turns and the price when it finishes.
+
+Placing in Figma is a job of its own, called **Place in Figma** on the Settings page and **Figma** on the Usage page. Haiku is enough, because Claude only calls the app's script and no picture passes through it. Its meter, warnings and stop work like the others', and its Cancel stops the placing only.
 
 The **Usage** page shows how full the 5-hour and the weekly limit were when a run last reported them. Below that are the totals of the last 7 or 30 days by job, by project and by model, and a list of the runs.
 
