@@ -100,3 +100,41 @@ test('linked compare: a cancel with nothing running does nothing to the next bat
 	await run;
 	assert.equal(fake.started.length, 2);
 });
+
+test('linked compare: cancelProject during the second review keeps the third from starting', async () => {
+	const fake = fakeReviews();
+	const linked = createLinkedCompare({ reviews: fake.reviews });
+	const run = linked.start('p', refs);
+
+	await fake.reached(1);
+	fake.finish();
+	await fake.reached(2);
+	linked.cancelProject('p');
+	// The caller stops the running comparison itself, as a delete does through the review manager.
+	fake.finish();
+	await run;
+
+	assert.equal(fake.started.length, 2, 'the third never starts');
+});
+
+test('linked compare: cancelProject for another project changes nothing, and does nothing when idle', async () => {
+	const fake = fakeReviews();
+	const linked = createLinkedCompare({ reviews: fake.reviews });
+
+	linked.cancelProject('p');
+
+	const run = linked.start('p', refs);
+
+	await fake.reached(1);
+	linked.cancelProject('other');
+	fake.finish();
+	await fake.reached(2);
+	linked.cancelProject('other');
+	fake.finish();
+	await fake.reached(3);
+	fake.finish();
+	await run;
+
+	assert.equal(fake.started.length, 3);
+	assert.equal(fake.cancels(), 0);
+});

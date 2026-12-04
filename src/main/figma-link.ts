@@ -1,6 +1,7 @@
 import { screenStoreKey } from '../shared/screen-key.ts';
-import type { FigmaPlacements, ScreenRef } from '../shared/types.ts';
-import { figmaPageOf, figmaUrl } from './design-link.ts';
+import type { FigmaPlacements, ScreenRef, Variants } from '../shared/types.ts';
+import { variantList } from '../shared/variants.ts';
+import { figmaPageOf } from './design-link.ts';
 import { isFigmaPage } from './projects.ts';
 
 /**
@@ -13,11 +14,32 @@ const nodeIdPattern = /^(\d+):(\d+)$/;
 const own = <T>(record: Record<string, T>, key: string): T | undefined =>
 	Object.hasOwn(record, key) ? record[key] : undefined;
 
-/** The project's Figma page as an address to open, or null when it has none or it isn't a Figma design link. */
-export function pageAddress(figmaPage: string | null): string | null {
-	if (!figmaPage || !isFigmaPage(figmaPage)) return null;
+/** Whether `name` is the name of one of the project's variants. */
+export function isProjectVariant(variants: Variants, name: string): boolean {
+	return variantList(variants).some((variant) => variant.name === name);
+}
 
-	return figmaUrl(figmaPage)?.href ?? null;
+/** `/design/<fileKey>/`, with `node-id=1-2` when there is a node: built from the checked parts, nothing else kept. */
+function designAddress(fileKey: string, nodeId: string | null): string | null {
+	const node = nodeId === null ? null : nodeIdPattern.exec(nodeId);
+	const url = new URL('https://www.figma.com');
+
+	if (nodeId !== null && !node) return null;
+
+	url.pathname = `/design/${fileKey}/`;
+	if (node) url.searchParams.set('node-id', `${node[1]}-${node[2]}`);
+
+	return url.href;
+}
+
+/**
+ * The project's Figma page as an address to open, or null when it has none or it isn't a Figma design link. Built
+ * from the page's file key and node id; any other path or query the stored link has is dropped.
+ */
+export function pageAddress(figmaPage: string | null): string | null {
+	const page = figmaPage && isFigmaPage(figmaPage) ? figmaPageOf(figmaPage) : null;
+
+	return page && designAddress(page.fileKey, page.nodeId);
 }
 
 /**
@@ -34,14 +56,8 @@ export function frameAddress(
 	const page = figmaPage ? figmaPageOf(figmaPage) : null;
 	const stored = page && own(frames, screenStoreKey(ref.flowId, ref.screenId));
 	const frame = stored ? own(stored, variant) : undefined;
-	const node = frame && nodeIdPattern.exec(frame.nodeId);
 
-	if (!page || !frame || frame.fileKey !== page.fileKey || !node) return null;
+	if (!page || !frame || frame.fileKey !== page.fileKey) return null;
 
-	const url = new URL('https://www.figma.com');
-
-	url.pathname = `/design/${page.fileKey}/`;
-	url.searchParams.set('node-id', `${node[1]}-${node[2]}`);
-
-	return url.href;
+	return designAddress(page.fileKey, frame.nodeId);
 }

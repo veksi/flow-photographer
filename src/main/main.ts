@@ -12,7 +12,7 @@ import { figmaPageOf, parseDesignLink } from './design-link.ts';
 import { createDesignReviewManager, isLiveScreen } from './design-review.ts';
 import { createDesignStore } from './design-store.ts';
 import { devUrl } from './dev-url.ts';
-import { frameAddress, pageAddress } from './figma-link.ts';
+import { frameAddress, isProjectVariant, pageAddress } from './figma-link.ts';
 import { createFigmaPlacer } from './figma-place.ts';
 import { createFigmaStore } from './figma-store.ts';
 import { createFigmaTools } from './figma-tools.ts';
@@ -255,6 +255,8 @@ function registerProjectHandlers() {
 	ipcMain.handle(channels.deleteProject, async (_event, id) => {
 		if (login.activeProjectId() === projectId(id)) await login.cancel();
 		if (scan.runningProjectId() === projectId(id)) scan.cancel();
+		// The batch first: the comparison it ends with must not be followed by the next.
+		linked.cancelProject(projectId(id));
 		reviews.cancelProject(projectId(id));
 		if (capture.runningProjectId() === projectId(id)) {
 			capture.cancel();
@@ -403,6 +405,7 @@ function registerProjectHandlers() {
 		const name = variant === null ? null : variantName(variant);
 
 		if (!project || !isLiveScreen(await flows.get(project.id), ref)) return false;
+		if (name !== null && !isProjectVariant(project.variants, name)) return false;
 
 		// `null` is the variant a comparison uses.
 		const chosen = name ?? (await reviews.view(project.id, ref)).variant;

@@ -13,20 +13,20 @@ export function createLinkedCompare({
 		cancel(): void;
 	};
 }) {
-	let current: AbortController | null = null;
+	let current: { projectId: string; controller: AbortController } | null = null;
 
 	return {
 		async start(projectId: string, refs: ScreenRef[]): Promise<void> {
 			// One batch at a time: the review manager runs one comparison at a time too.
 			if (current) return;
 
-			const own = new AbortController();
+			const own = { projectId, controller: new AbortController() };
 
 			current = own;
 
 			try {
 				for (const ref of refs) {
-					if (own.signal.aborted) break;
+					if (own.controller.signal.aborted) break;
 					await reviews.start(projectId, ref);
 				}
 			} finally {
@@ -36,8 +36,13 @@ export function createLinkedCompare({
 
 		/** Stops the comparison that runs now and the ones after it. */
 		cancel() {
-			current?.abort();
+			current?.controller.abort();
 			reviews.cancel();
+		},
+
+		/** Stops the batch when it is this project's, as when the project is deleted. The caller stops the running comparison. */
+		cancelProject(projectId: string) {
+			if (current?.projectId === projectId) current.controller.abort();
 		},
 	};
 }
