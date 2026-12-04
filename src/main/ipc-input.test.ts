@@ -12,6 +12,7 @@ import {
 	itemId,
 	linkText,
 	projectId,
+	screenRefs,
 	importMode,
 	projectInput,
 	shareChoiceMap,
@@ -424,4 +425,42 @@ test('settings input: models must name the figma job too', () => {
 
 	assert.throws(() => appSettingsInput({ ...defaultSettings, models: withoutFigma }), /Not settings/);
 	assert.doesNotThrow(() => appSettingsInput({ ...defaultSettings, models: { ...withoutFigma, figma: 'haiku' } }));
+});
+
+test('ipc input: screen refs must be objects with two ids', () => {
+	const ref = { flowId: 'a', screenId: 'x' };
+
+	assert.deepEqual(screenRefs([], 3), []);
+	assert.deepEqual(screenRefs([ref, { flowId: 'b', screenId: 'y' }], 2), [ref, { flowId: 'b', screenId: 'y' }]);
+
+	const bad: unknown[] = [
+		null,
+		undefined,
+		'a',
+		ref,
+		[null],
+		[[]],
+		['a'],
+		[{ flowId: 'a' }],
+		[{ screenId: 'x' }],
+		[{ flowId: '', screenId: 'x' }],
+		[{ flowId: 'a', screenId: '' }],
+		[{ flowId: 1, screenId: 'x' }],
+		[{ flowId: 'a', screenId: ['x'] }],
+		[{ flowId: 'a', screenId: 'x', extra: true }],
+		[{ flowId: 'a', screenId: 'x', variant: 'default' }],
+		[{ flowId: 'a'.repeat(1000), screenId: 'x' }],
+		[ref, null],
+	];
+
+	for (const value of bad) assert.throws(() => screenRefs(value, 5), /Not screens/, JSON.stringify(value));
+});
+
+test('ipc input: screen refs are at most the screen count', () => {
+	const ref = { flowId: 'a', screenId: 'x' };
+
+	assert.doesNotThrow(() => screenRefs([ref, ref], 2));
+	assert.throws(() => screenRefs([ref, ref, ref], 2), /Not screens/);
+	assert.throws(() => screenRefs([ref], 0), /Not screens/);
+	assert.doesNotThrow(() => screenRefs([], 0));
 });

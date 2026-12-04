@@ -362,6 +362,8 @@ export interface RunSummary {
 	newScreens: number;
 	/** Whether Claude explained the changes: `off` when not asked, cancelled, or nothing changed. */
 	explain: ExplainState;
+	/** How placing the screenshots in Figma ended. Left out when there was nothing to place, or no Figma page. */
+	figma?: FigmaPlacementResult;
 	/** What the run used of Claude, over all its flows and the explanation. Left out when it needed no Claude, and in runs from before the app measured it. */
 	usage?: RunUsage;
 }
@@ -469,8 +471,10 @@ export type CaptureScope =
 
 export interface CaptureEvent {
 	projectId: string;
-	state: 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
+	state: 'starting' | 'running' | 'placing' | 'done' | 'failed' | 'cancelled';
 	message?: string;
+	/** With `placing`: the screenshots put in Figma so far, once the count is known. */
+	placing?: { placed: number; total: number };
 	/** With `done`, and with `cancelled` or `failed` (a reached plan limit) once the browser started; a run ended before that has none. */
 	summary?: RunSummary;
 }

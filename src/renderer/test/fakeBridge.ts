@@ -193,6 +193,11 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 
 			return () => void usageWarningListeners.delete(callback);
 		}),
+		getFigmaFrames: vi.fn(async () => ({})),
+		openFigmaFrame: vi.fn(async () => true),
+		openFigmaPage: vi.fn(async () => true),
+		cancelFigmaPlacement: vi.fn(async () => {}),
+		compareLinked: vi.fn(async () => {}),
 		...overrides,
 	};
 

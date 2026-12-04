@@ -125,3 +125,13 @@ test("a run's warning goes when the run ends, so its Cancel can't cancel a later
 	expect(screen.getByText('Beta warning.')).toBeInTheDocument();
 	expect(screen.getByText('Stopped.')).toBeInTheDocument();
 });
+
+test('Cancel on a Figma warning stops the placement of its project, not the capture', async () => {
+	const { bridge, user } = renderWithApp(<UsageWarnings />);
+
+	await act(async () => bridge.emitUsageWarning(runWarning({ id: 'run-4:run', job: 'figma', text: 'Figma warning.' })));
+	await user.click((await item('Figma warning.')).getByRole('button', { name: 'Cancel' }));
+
+	expect(bridge.cancelFigmaPlacement).toHaveBeenCalledExactlyOnceWith('alpha');
+	expect(bridge.cancelCapture).not.toHaveBeenCalled();
+});

@@ -13,12 +13,14 @@ export function UsageWarnings() {
 	const bridge = useBridge();
 	const client = useQueryClient();
 	const { data: warnings = [] } = useUsageWarnings();
-	const cancels: Record<RunJob, () => Promise<void>> = {
+	const cancels: Record<RunJob, (projectId: string | null) => Promise<void>> = {
 		scan: () => bridge.cancelScan(),
 		capture: () => bridge.cancelCapture(),
 		review: () => bridge.cancelDesignReview(),
-		// Placing runs inside a capture run; Task 10 gives it its own cancel.
-		figma: () => bridge.cancelCapture(),
+		// Placing runs inside a capture run, and stops on its own: the screenshots stay.
+		figma: async (projectId) => {
+			if (projectId) await bridge.cancelFigmaPlacement(projectId);
+		},
 	};
 
 	if (!warnings.length) return null;
@@ -28,7 +30,7 @@ export function UsageWarnings() {
 
 	return (
 		<ul className="m-0 grid max-w-[920px] list-none gap-2 p-0">
-			{warnings.map(({ id, kind, job, text }) => (
+			{warnings.map(({ id, kind, job, projectId, text }) => (
 				<li
 					key={id}
 					role="status"
@@ -37,7 +39,7 @@ export function UsageWarnings() {
 					<p className="m-0 min-w-0 flex-1 text-warn-ink">{text}</p>
 					<div className="flex items-center gap-1">
 						{kind === 'run' && job && (
-							<Button variant="secondary" size="small" onClick={() => void cancels[job]()}>
+							<Button variant="secondary" size="small" onClick={() => void cancels[job](projectId)}>
 								Cancel
 							</Button>
 						)}

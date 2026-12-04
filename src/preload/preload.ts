@@ -72,6 +72,12 @@ const bridge: FlowBridge = {
 	getUsage: (days) => ipcRenderer.invoke(channels.getUsage, days),
 	onUsageState: (callback) => subscribe(channels.onUsageState, callback),
 	onUsageWarning: (callback) => subscribe(channels.onUsageWarning, callback),
+	getFigmaFrames: (projectId) => ipcRenderer.invoke(channels.getFigmaFrames, projectId),
+	openFigmaFrame: (projectId, flowId, screenId, variant) =>
+		ipcRenderer.invoke(channels.openFigmaFrame, projectId, flowId, screenId, variant),
+	openFigmaPage: (projectId) => ipcRenderer.invoke(channels.openFigmaPage, projectId),
+	cancelFigmaPlacement: (projectId) => ipcRenderer.invoke(channels.cancelFigmaPlacement, projectId),
+	compareLinked: (projectId, screens) => ipcRenderer.invoke(channels.compareLinked, projectId, screens),
 };
 
 contextBridge.exposeInMainWorld('flow', bridge);

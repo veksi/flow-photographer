@@ -224,6 +224,16 @@ export function captureScope(value: unknown): CaptureScope {
 	throw new Error('Not a scope.');
 }
 
+/**
+ * The screens a comparison is asked for: a list of `{ flowId, screenId }` with nothing else in it, at most `limit` long
+ * (the project's screen count). The handler checks that the screens exist and are linked.
+ */
+export function screenRefs(value: unknown, limit: number): ScreenRef[] {
+	if (!isListOf(value, isScreenRef) || value.length > limit) throw new Error('Not screens.');
+
+	return value;
+}
+
 /** The variants a run is asked to take: the shape of `Variants`, of sane size, and at least one variant. The manager checks it against the project's. */
 export function variantsChoice(value: unknown): Variants {
 	if (!isVariants(value) || JSON.stringify(value).length > maxSettingLength || !variantList(value).length) {

@@ -2,15 +2,19 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
+import { screenStoreKey } from '../shared/screen-key.ts';
 import type { LinkDesignResult } from '../shared/types.ts';
 import { installBrowser } from './browser.ts';
 import { createCaptureManager } from './capture.ts';
 import { createCaptureStore } from './captures.ts';
 import { buildingPage, ensureBuilt, forgetBuild } from './build-check.ts';
-import { parseDesignLink } from './design-link.ts';
+import { figmaPageOf, parseDesignLink } from './design-link.ts';
 import { createDesignReviewManager, isLiveScreen } from './design-review.ts';
 import { createDesignStore } from './design-store.ts';
 import { devUrl } from './dev-url.ts';
+import { frameAddress, pageAddress } from './figma-link.ts';
+import { createFigmaPlacer } from './figma-place.ts';
+import { createFigmaStore } from './figma-store.ts';
 import { createFigmaTools } from './figma-tools.ts';
 import { createFlowStore } from './flows.ts';
 import { git } from './git.ts';
@@ -27,12 +31,14 @@ import {
 	linkText,
 	projectId,
 	projectInput,
+	screenRefs,
 	shareChoiceMap,
 	shareText,
 	usageDays,
 	variantName,
 	variantsChoice,
 } from './ipc-input.ts';
+import { createLinkedCompare } from './linked-compare.ts';
 import { createLoginManager } from './login.ts';
 import { checkOutdated } from './outdated.ts';
 import { createProjectStore } from './projects.ts';
@@ -187,6 +193,17 @@ function registerProjectHandlers() {
 		settings: () => settings.get(),
 		usage,
 	});
+	const linked = createLinkedCompare({ reviews });
+	const figmaStore = createFigmaStore({ dataDir });
+	const placer = createFigmaPlacer({
+		captures,
+		design,
+		store: figmaStore,
+		figma,
+		dataDir,
+		settings: () => settings.get(),
+		usage,
+	});
 	const scan = createScanManager({
 		projects: store,
 		flows,
@@ -211,6 +228,7 @@ function registerProjectHandlers() {
 		checkSession: (id) => login.check(id),
 		settings: () => settings.get(),
 		usage,
+		place: (input) => placer.place(input),
 	});
 
 	const share = createShareManager({
@@ -248,6 +266,7 @@ function registerProjectHandlers() {
 		await recipes.remove(projectId(id));
 		await captures.remove(projectId(id));
 		await design.remove(projectId(id));
+		await figmaStore.remove(projectId(id));
 	});
 	ipcMain.handle(channels.pickFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
@@ -348,8 +367,63 @@ function registerProjectHandlers() {
 		(_event, id, flowId, screenId) =>
 			void reviews.start(projectId(id), { flowId: itemId(flowId), screenId: itemId(screenId) })
 	);
-	ipcMain.handle(channels.cancelDesignReview, () => reviews.cancel());
+	ipcMain.handle(channels.cancelDesignReview, () => {
+		linked.cancel();
+		reviews.cancel();
+	});
 	ipcMain.handle(channels.getRunningDesignReview, (_event, id) => reviews.running(projectId(id)));
+	// Not awaited: each comparison reports its progress through design:state events.
+	ipcMain.handle(channels.compareLinked, async (_event, id, screens) => {
+		const checkedId = projectId(id);
+
+		if (!(await store.get(checkedId))) return;
+
+		const list = await flows.get(checkedId);
+		const count = list.flows.reduce((sum, flow) => sum + flow.screens.length, 0);
+		const refs = screenRefs(screens, count);
+		const links = (await design.get(checkedId)).links;
+
+		for (const ref of refs) {
+			if (!isLiveScreen(list, ref) || !Object.hasOwn(links, screenStoreKey(ref.flowId, ref.screenId))) {
+				throw new Error('Not a linked screen.');
+			}
+		}
+
+		void linked.start(checkedId, refs).catch(() => undefined);
+	});
+	ipcMain.handle(channels.getFigmaFrames, async (_event, id) => {
+		const project = await store.get(projectId(id));
+		const page = project?.figmaPage ? figmaPageOf(project.figmaPage) : null;
+
+		return page ? figmaStore.frames(projectId(id), page.fileKey) : {};
+	});
+	ipcMain.handle(channels.openFigmaFrame, async (_event, id, flowId, screenId, variant) => {
+		const project = await store.get(projectId(id));
+		const ref = { flowId: itemId(flowId), screenId: itemId(screenId) };
+		const name = variant === null ? null : variantName(variant);
+
+		if (!project || !isLiveScreen(await flows.get(project.id), ref)) return false;
+
+		// `null` is the variant a comparison uses.
+		const chosen = name ?? (await reviews.view(project.id, ref)).variant;
+		const address = chosen && frameAddress(project.figmaPage, (await figmaStore.get(project.id)).frames, ref, chosen);
+
+		if (!address) return false;
+		await shell.openExternal(address);
+
+		return true;
+	});
+	ipcMain.handle(channels.openFigmaPage, async (_event, id) => {
+		const address = pageAddress((await store.get(projectId(id)))?.figmaPage ?? null);
+
+		if (!address) return false;
+		await shell.openExternal(address);
+
+		return true;
+	});
+	ipcMain.handle(channels.cancelFigmaPlacement, (_event, id) => {
+		if (capture.runningProjectId() === projectId(id)) capture.cancelPlacement();
+	});
 	ipcMain.handle(channels.copyShareCode, async (_event, id) => {
 		const code = await share.code(projectId(id));
 

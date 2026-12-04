@@ -12,6 +12,7 @@ import type {
 	AppSettings,
 	CaptureEvent,
 	CaptureScope,
+	FigmaPlacementResult,
 	Flow,
 	FlowList,
 	MaskReport,
@@ -26,6 +27,7 @@ import { expiredReason, takeFlow } from './capture-flow.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import { captureFile, createCaptureStore } from './captures.ts';
 import type { RunClaude } from './claude.ts';
+import type { FigmaPlacer } from './figma-place.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
@@ -134,6 +136,8 @@ async function setup(
 		/** The app's settings; by default the manager's own defaults. */
 		settings?: () => Promise<AppSettings>;
 		usage?: UsageHub;
+		/** What the Figma placer does; by default no placer is given. */
+		place?: FigmaPlacer['place'];
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
@@ -219,6 +223,7 @@ async function setup(
 		now: () => '2026-11-30T12:00:00.000Z',
 		settings: options.settings ?? (async () => defaultSettings),
 		usage: options.usage ?? noUsage,
+		...(options.place ? { place: options.place } : {}),
 	});
 
 	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
@@ -1343,4 +1348,221 @@ test('a capture passes the Opus retry switch and its stop to the flows', async (
 
 	await plain.manager.start(plain.projectId, project, oneVariant);
 	assert.deepEqual([plain.deps[0]?.retryOnOpus, plain.deps[0]?.stopped()], [true, false]);
+});
+
+const placedResult = (overrides: Partial<FigmaPlacementResult> = {}): FigmaPlacementResult => ({
+	state: 'placed',
+	placed: 2,
+	total: 2,
+	reason: null,
+	linked: [],
+	...overrides,
+});
+
+/** A `place` that resolves when `finish` is called, and keeps what it was given. */
+function pendingPlace(result: FigmaPlacementResult = placedResult()) {
+	const calls: Parameters<FigmaPlacer['place']>[0][] = [];
+	let finish = () => {};
+	const place: FigmaPlacer['place'] = (input) => {
+		calls.push(input);
+
+		return new Promise((resolve) => (finish = () => resolve(result)));
+	};
+	const asked = async () => {
+		for (let waited = 0; !calls.length; waited += 5) {
+			assert.ok(waited < 3000, 'place was never called');
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+	};
+
+	return { place, calls, asked, finish: () => finish() };
+}
+
+test('capture: a finished run places its screenshots before it lets go of the lock', async (t) => {
+	const placing = pendingPlace(placedResult({ linked: [{ flowId: 'a', screenId: 'x' }] }));
+	const s = await setup(t, some, { handlers: { a: () => ({ taken: 1, images: 1 }) }, place: placing.place });
+	const first = s.manager.start(s.projectId, project, oneVariant);
+
+	await placing.asked();
+	assert.equal(s.manager.runningProjectId(), s.projectId, 'the lock is still held');
+	assert.equal(last(s)?.state, 'placing');
+	assert.equal(last(s)?.message, 'Placing in Figma…');
+
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.equal(last(s)?.state, 'failed', 'a second start meanwhile is refused');
+	assert.equal(last(s)?.message, 'Screenshots are already being taken. Wait for them or cancel.');
+
+	const input = placing.calls[0];
+
+	assert.equal(input?.project.id, s.projectId);
+	assert.deepEqual(input?.scope, project);
+	assert.deepEqual(
+		input?.flows.map((flow) => flow.id),
+		['a']
+	);
+
+	input?.progress(1, 2);
+	assert.deepEqual(last(s), {
+		projectId: s.projectId,
+		state: 'placing',
+		message: 'Placing in Figma…',
+		placing: { placed: 1, total: 2 },
+	});
+
+	placing.finish();
+	await first;
+
+	const states = s.events.map((event) => event.state);
+
+	assert.deepEqual(states.filter((state) => state !== 'failed').slice(-3), ['placing', 'placing', 'done']);
+	assert.equal(last(s)?.summary?.figma?.state, 'placed');
+	assert.deepEqual(last(s)?.summary?.figma?.linked, [{ flowId: 'a', screenId: 'x' }]);
+	assert.equal(s.manager.runningProjectId(), null);
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.figma?.placed, 2, 'the stored summary has it too');
+	assert.equal(s.stats.browserClosed, 1, 'the browser is not kept open for the placing');
+});
+
+test('capture: a run with nothing to place has no figma in its summary', async (t) => {
+	const s = await setup(t, some, { place: async () => null });
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.summary?.figma, undefined);
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.figma, undefined);
+});
+
+test('capture: a cancelled run places nothing', async (t) => {
+	let calls = 0;
+	let started = () => {};
+	const reached = new Promise<void>((resolve) => (started = resolve));
+	const s = await setup(t, some, {
+		handlers: {
+			a: async (job) => {
+				started();
+				await new Promise((resolve) => job.signal.addEventListener('abort', resolve, { once: true }));
+
+				return { taken: 1 };
+			},
+		},
+		place: async () => {
+			calls += 1;
+
+			return placedResult();
+		},
+	});
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await reached;
+	s.manager.cancel();
+	await run;
+
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.equal(calls, 0);
+	assert.ok(!s.events.some((event) => event.state === 'placing'));
+});
+
+test('capture: a run stopped at the limit places nothing', async (t) => {
+	let calls = 0;
+	const { hub } = memoryHub();
+	const s = await changeSetup(t, {
+		usage: hub,
+		runClaude: streaming(() => [0, 0.5]),
+		handlers: { a: withClaude(changeHandlers.a), c: withClaude(changeHandlers.c) },
+		place: async () => {
+			calls += 1;
+
+			return placedResult();
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant, true);
+
+	assert.equal(last(s)?.state, 'cancelled');
+	assert.equal(calls, 0);
+	assert.ok(!s.events.some((event) => event.state === 'placing'));
+});
+
+test('capture: cancel while placing stops placing only, and the run still ends done', async (t) => {
+	const placing = pendingPlace();
+	const s = await setup(t, some, { handlers: { a: () => ({ taken: 1 }) }, place: placing.place });
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await placing.asked();
+
+	const signal = placing.calls[0]?.signal;
+
+	assert.equal(signal?.aborted, false);
+	s.manager.cancel();
+	assert.equal(signal?.aborted, true, 'the placement is told to stop');
+	placing.finish();
+	await run;
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.summary?.cancelled, false);
+	assert.equal(last(s)?.summary?.taken, 1);
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+test('capture: cancelPlacement stops placing only, and does nothing while screens are taken', async (t) => {
+	const placing = pendingPlace();
+	let release = () => {};
+	const s = await setup(t, some, {
+		handlers: { a: () => new Promise((resolve) => (release = () => resolve({ taken: 1 }))) },
+		place: placing.place,
+	});
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	while (!s.jobs.length) await new Promise((resolve) => setTimeout(resolve, 5));
+	s.manager.cancelPlacement();
+	assert.equal(s.jobs[0]?.signal.aborted, false, 'the flows go on');
+	release();
+	await placing.asked();
+	s.manager.cancelPlacement();
+	assert.equal(placing.calls[0]?.signal.aborted, true);
+	placing.finish();
+	await run;
+	assert.equal(last(s)?.state, 'done');
+});
+
+test('capture: a failed placement leaves the run done with its screenshots', async (t) => {
+	const s = await setup(t, some, {
+		handlers: { a: () => ({ taken: 1, images: 1 }) },
+		place: async () => placedResult({ state: 'failed', placed: 0, reason: "Couldn't place the screenshots in Figma." }),
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.summary?.figma?.state, 'failed');
+	assert.equal(last(s)?.summary?.taken, 1);
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.taken, 1, 'the run is kept');
+	assert.equal((await s.captures.get(s.projectId)).lastRun?.figma?.state, 'failed');
+});
+
+test('capture: a placer that throws still leaves the run done', async (t) => {
+	const s = await setup(t, some, {
+		handlers: { a: () => ({ taken: 1 }) },
+		place: async () => {
+			throw new Error('boom');
+		},
+	});
+
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.equal(last(s)?.state, 'done');
+	assert.equal(last(s)?.summary?.taken, 1);
+	assert.equal(last(s)?.summary?.figma, undefined);
+});
+
+test('capture: runningProjectId stays set while placing, so a delete waits for it', async (t) => {
+	const placing = pendingPlace();
+	const s = await setup(t, some, { handlers: { a: () => ({ taken: 1 }) }, place: placing.place });
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await placing.asked();
+	assert.equal(s.manager.runningProjectId(), s.projectId);
+	placing.finish();
+	await run;
+	assert.equal(s.manager.runningProjectId(), null);
 });

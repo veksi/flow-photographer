@@ -26,6 +26,7 @@ import { runClaude as defaultRunClaude } from './claude.ts';
 import type { RunClaude } from './claude.ts';
 import { explainChanges, maxExplained } from './explain.ts';
 import type { ExplainItem } from './explain.ts';
+import type { FigmaPlacer } from './figma-place.ts';
 import type { FlowStore } from './flows.ts';
 import { comparedCommit } from './git.ts';
 import { firstLine } from './probe.ts';
@@ -44,6 +45,7 @@ export { doneMessage };
  */
 
 const flowTimeoutMs = 10 * 60_000;
+const placingMessage = 'Placing in Figma…';
 const unreachable = "The test address can't be reached. Check the address, and whether it needs VPN.";
 
 type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
@@ -91,6 +93,7 @@ export function createCaptureManager({
 	now = () => new Date().toISOString(),
 	settings: readSettings,
 	usage: usageHub,
+	place,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -115,8 +118,11 @@ export function createCaptureManager({
 	settings: () => Promise<AppSettings>;
 	/** Follows what a run uses of the designer's Claude plan, and can stop it. */
 	usage: UsageHub;
+	/** Places the finished run's screenshots in Figma; without it nothing is placed. */
+	place?: FigmaPlacer['place'];
 }) {
-	let running: { projectId: string; controller: AbortController } | null = null;
+	/** `placing` is the placement's own controller while the run places: a cancel then stops only that. */
+	let running: { projectId: string; controller: AbortController; placing: AbortController | null } | null = null;
 
 	/**
 	 * The default variant of each screen the run took at or after `startedAt` that changed. Its images are read only
@@ -366,6 +372,50 @@ export function createCaptureManager({
 		return total;
 	}
 
+	/**
+	 * Places the run's screenshots in Figma, still under the run's lock. Its own cancel stops only the placement; what
+	 * the placement did goes into the summary. A placement that goes wrong leaves the run as it was.
+	 */
+	async function placeScreenshots(
+		placeIn: FigmaPlacer['place'],
+		project: Project,
+		flowList: Flow[],
+		scope: CaptureScope,
+		summary: RunSummary
+	): Promise<RunSummary> {
+		const projectId = project.id;
+		const placing = new AbortController();
+
+		if (running) running.placing = placing;
+
+		emit({ projectId, state: 'placing', message: placingMessage });
+
+		try {
+			// What the designer saved since the run began (the Figma page, say) is what counts.
+			const stored = (await projects.get(projectId)) ?? project;
+			const figma = await placeIn({
+				project: stored,
+				flows: flowList,
+				scope,
+				signal: placing.signal,
+				progress: (placed, total) =>
+					emit({ projectId, state: 'placing', message: placingMessage, placing: { placed, total } }),
+			});
+
+			if (!figma) return summary;
+
+			const placed = { ...summary, figma };
+
+			await captures.setLastRun(projectId, placed);
+
+			return placed;
+		} catch {
+			return summary;
+		} finally {
+			if (running) running.placing = null;
+		}
+	}
+
 	/** Claude explains the changes only when `explain` is true: it costs the designer tokens. */
 	async function start(projectId: string, scope: CaptureScope, choice: Variants, explain = false): Promise<void> {
 		if (running) {
@@ -385,7 +435,7 @@ export function createCaptureManager({
 		};
 		let usage: HubRun | null = null;
 
-		running = { projectId, controller };
+		running = { projectId, controller, placing: null };
 
 		try {
 			const project = await projects.get(projectId);
@@ -405,7 +455,8 @@ export function createCaptureManager({
 				return emit({ projectId, state: 'failed', message: "Pick variants from the project's settings." });
 			}
 
-			const jobs = jobsOf(project, (await flows.get(projectId)).flows, scope);
+			const flowList = (await flows.get(projectId)).flows;
+			const jobs = jobsOf(project, flowList, scope);
 
 			if (!jobs.length) return emit({ projectId, state: 'failed', message: 'Nothing to take.' });
 			if (!(await browserInstalled())) {
@@ -450,6 +501,7 @@ export function createCaptureManager({
 			if (signal.aborted) return emit({ projectId, state: 'cancelled', message: 'Cancelled. No screens taken.' });
 
 			const server = await launchServer();
+			let summary: RunSummary;
 
 			try {
 				endpoint = server.wsEndpoint();
@@ -457,7 +509,7 @@ export function createCaptureManager({
 				const browser = await connect(endpoint);
 
 				try {
-					const summary = await runFlows({
+					summary = await runFlows({
 						project,
 						jobs,
 						variants,
@@ -471,25 +523,29 @@ export function createCaptureManager({
 						signal,
 						plain,
 					});
-					// Stopped by the app for what it used, not by the designer: the message says so, and a reached limit is a failure.
-					const end = stoppedEnd(usage);
-
-					emit(
-						signal.aborted
-							? {
-									projectId,
-									state: end?.state ?? 'cancelled',
-									message: `${end?.message ?? 'Cancelled.'} ${doneMessage(summary)}`,
-									summary,
-								}
-							: { projectId, state: 'done', message: doneMessage(summary), summary }
-					);
 				} finally {
 					await browser.close().catch(() => undefined);
 				}
 			} finally {
 				await server.close().catch(() => undefined);
 			}
+
+			// Stopped by the app for what it used, not by the designer: the message says so, and a reached limit is a failure.
+			const end = stoppedEnd(usage);
+
+			if (signal.aborted) {
+				return emit({
+					projectId,
+					state: end?.state ?? 'cancelled',
+					message: `${end?.message ?? 'Cancelled.'} ${doneMessage(summary)}`,
+					summary,
+				});
+			}
+
+			// A run the app stopped places nothing either.
+			if (place && !end) summary = await placeScreenshots(place, project, flowList, scope, summary);
+
+			emit({ projectId, state: 'done', message: doneMessage(summary), summary });
 		} catch (error) {
 			// A browser launch error carries its whole call log; the first line says what happened.
 			emit({ projectId, state: 'failed', message: firstLine(plain(error)) });
@@ -503,8 +559,15 @@ export function createCaptureManager({
 	return {
 		start,
 
+		/** Stops the run; while it places, only the placement: the screenshots are taken and stay. */
 		cancel() {
-			running?.controller.abort();
+			if (running?.placing) running.placing.abort();
+			else running?.controller.abort();
+		},
+
+		/** Stops the placement and nothing else. */
+		cancelPlacement() {
+			running?.placing?.abort();
 		},
 
 		runningProjectId() {

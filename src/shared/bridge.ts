@@ -12,6 +12,7 @@ import type {
 	DesignReviewEvent,
 	DesignReviewView,
 	DifferencesResult,
+	FigmaFrames,
 	FlowEdit,
 	FlowList,
 	ImageKind,
@@ -96,6 +97,11 @@ export const channels = {
 	getUsage: 'usage:get',
 	onUsageState: 'usage:state',
 	onUsageWarning: 'usage:warning',
+	getFigmaFrames: 'figma:frames',
+	openFigmaFrame: 'figma:open-frame',
+	openFigmaPage: 'figma:open-page',
+	cancelFigmaPlacement: 'figma:cancel',
+	compareLinked: 'design:compare-linked',
 } as const satisfies Record<keyof FlowBridge, string>;
 
 /** The window's only way to the Mac: the functions `dist/preload.cjs` (from `src/preload/preload.ts`) exposes as `window.flow`. */
@@ -183,4 +189,17 @@ export interface FlowBridge {
 	onUsageState: (callback: (event: UsageLive) => void) => () => void;
 	/** A notice that a run or the plan uses a lot. */
 	onUsageWarning: (callback: (event: UsageWarning) => void) => () => void;
+	/** The variants of each screen that have a frame in the project's Figma file, by screen key. */
+	getFigmaFrames: (projectId: string) => Promise<FigmaFrames>;
+	/**
+	 * Opens the screen's frame in Figma; main builds the address from what it stored. `variant: null` is the variant
+	 * a comparison uses. False when there is no such frame.
+	 */
+	openFigmaFrame: (projectId: string, flowId: string, screenId: string, variant: string | null) => Promise<boolean>;
+	/** Opens the project's Figma page; false when the project has none. */
+	openFigmaPage: (projectId: string) => Promise<boolean>;
+	/** Stops placing the project's screenshots in Figma; the screenshots stay. */
+	cancelFigmaPlacement: (projectId: string) => Promise<void>;
+	/** Compares each of these linked screens with its frame, one after another; progress comes through `onDesignReviewState`. */
+	compareLinked: (projectId: string, screens: ScreenRef[]) => Promise<void>;
 }

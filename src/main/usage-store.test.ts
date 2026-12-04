@@ -307,3 +307,14 @@ test("a log that can't be read is never written over, and the report says so", a
 	await assert.rejects(store.latestPlan());
 	assert.equal((await stat(file)).isDirectory(), true);
 });
+
+test('usage store: a log line for the figma job is kept', async () => {
+	const { store } = await setup();
+
+	await store.append(line({ job: 'figma', models: { haiku: used(500, 100, 0.02) } }));
+
+	const report = await store.report(7);
+
+	assert.deepEqual(report.byJob.figma, { runs: 1, tokens: 600, costUsd: 0.02 });
+	assert.equal(report.runs[0]?.job, 'figma');
+});
