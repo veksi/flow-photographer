@@ -127,29 +127,28 @@ export function checkSetup(): Promise<SetupItem[]> {
 }
 
 /**
- * The hint that Figma is connected to Claude. It is optional and never blocks anything: `claude mcp list` can't see
- * every claude.ai connector, so "not listed" is a hint, not a fact, and a comparison that worked counts as connected.
- * It runs apart from `checkSetup` because the list starts the designer's MCP servers and can take many seconds.
+ * The hint that Figma is connected to Claude. It is optional and never blocks anything. It reads the `init` line of a
+ * zero-token `claude` run, which lists the claude.ai connectors, so what it shows is a fact: an old successful
+ * comparison only stands in when the check itself can't run. It runs apart from `checkSetup` because starting the
+ * connectors takes seconds.
  */
 export async function figmaItem(figma: FigmaTools): Promise<SetupItem> {
 	const name = 'Figma connected to Claude';
-	const [check, workedAt] = await Promise.all([figma.check(), figma.workedAt()]);
+	const check = await figma.check();
+	const item = { id: 'figma', name, optional: true } as const;
 
-	if (check.state === 'connected') return { id: 'figma', name, ok: true, optional: true, detail: check.server };
-	if (check.state === 'unknown') {
-		return { id: 'figma', name, ok: false, optional: true, detail: "Couldn't check", fix: connectMessage };
+	switch (check.state) {
+		case 'connected':
+			return { ...item, ok: true, detail: check.server };
+		case 'connecting':
+			return { ...item, ok: false, detail: `${check.server} is still connecting`, fix: 'Check again in a moment.' };
+		case 'not-connected':
+			return { ...item, ok: false, detail: `${check.server} needs signing in`, fix: connectMessage };
+		case 'missing':
+			return { ...item, ok: false, detail: 'Not connected', fix: connectMessage };
+		case 'unknown':
+			return (await figma.workedAt())
+				? { ...item, ok: true, detail: 'Worked in the last comparison' }
+				: { ...item, ok: false, detail: "Couldn't check", fix: connectMessage };
 	}
-	if (workedAt) return { id: 'figma', name, ok: true, optional: true, detail: 'Worked in the last comparison' };
-
-	return {
-		id: 'figma',
-		name,
-		ok: false,
-		optional: true,
-		detail:
-			check.state === 'not-connected'
-				? `${check.server} needs signing in`
-				: "Not in Claude Code's list (claude.ai connectors may not show there)",
-		fix: connectMessage,
-	};
 }

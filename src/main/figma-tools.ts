@@ -1,15 +1,17 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { run } from './run.ts';
+import { denyRules } from './claude.ts';
+import { run, runStreaming } from './run.ts';
 import type { RunResult } from './run.ts';
 import { createQueue, readStored, writeAtomic } from './storage.ts';
 
 /**
- * Which tools of the designer's Figma connector a comparison may call, found without using any Claude tokens.
- * `claude mcp list` names the servers Claude Code knows (it does not always show claude.ai connectors), a run's
- * `permission_denials` name the tools it was refused, and one conventional prefix is always tried. Only the
- * `figmaCompareTools` of a server whose name contains `figma` are ever allowed.
+ * Whether the designer's Figma connector is connected, and which of its tools a comparison may call, both found
+ * without using any Claude tokens. The Settings check reads the `init` line of a zero-token `claude` run, which
+ * lists the claude.ai connectors too. The tools a comparison may call come from `claude mcp list` (it does not always
+ * show claude.ai connectors), a run's `permission_denials` name the tools it was refused, and one conventional prefix
+ * is always tried. Only the `figmaCompareTools` of a server whose name contains `figma` are ever allowed.
  */
 
 /**
@@ -89,12 +91,17 @@ export interface McpServerLine {
 
 export type FigmaCheck =
 	| { state: 'connected'; server: string }
+	| { state: 'connecting'; server: string }
 	| { state: 'not-connected'; server: string }
 	| { state: 'missing' }
 	| { state: 'unknown' };
 
 export interface FigmaTools {
-	/** Runs `claude mcp list`. `missing` only means the list shows no Figma server, not that there is none. */
+	/**
+	 * Reads the `init` line of a zero-token `claude` run (see `checkArgs`) and stops the run there. `missing` means the
+	 * line shows no claude.ai Figma connector; `unknown` means no init line came (not installed, not signed in, slow).
+	 * Never throws.
+	 */
 	check(): Promise<FigmaCheck>;
 	/**
 	 * The tool names to allow: the tools `names` (default `figmaCompareTools`) of every Figma server listed or
@@ -117,6 +124,18 @@ type RunCommand = (
 	options?: { cwd?: string; timeoutMs?: number }
 ) => Promise<RunResult>;
 
+interface CheckRunOptions {
+	cwd: string;
+	signal: AbortSignal;
+	timeoutMs: number;
+	onLine: (line: string) => void;
+}
+
+type RunCheck = (args: string[], options: CheckRunOptions) => Promise<RunResult>;
+
+/** How long the check waits for the init line: the connectors start first, which takes about 8 seconds. */
+const checkTimeoutMs = 30_000;
+
 const prefixPattern = /^mcp__[A-Za-z0-9_-]+__$/;
 const statusPattern = / - \S*\s*(Connected|Needs authentication|Failed to connect)\s*$/;
 const statuses: Record<string, McpServerLine['status']> = {
@@ -124,6 +143,67 @@ const statuses: Record<string, McpServerLine['status']> = {
 	'Needs authentication': 'needs-auth',
 	'Failed to connect': 'failed',
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The `claude` arguments of the Settings check: a run of `/cost`, a local command that makes no model call and spends
+ * no tokens, only to get Claude Code to print its `init` line with the connectors' status. The run is stopped at that
+ * line: its `result` line holds the designer's account usage, which must never be kept. No `--strict-mcp-config`: it
+ * would drop the claude.ai connector. `--setting-sources user` keeps a repo's own settings and hooks out.
+ */
+export function checkArgs(): string[] {
+	return [
+		'-p',
+		'/cost',
+		'--output-format',
+		'stream-json',
+		'--verbose',
+		'--tools',
+		'',
+		'--permission-mode',
+		'dontAsk',
+		'--settings',
+		JSON.stringify({ permissions: { deny: denyRules([]) } }),
+		'--setting-sources',
+		'user',
+		'--no-session-persistence',
+	];
+}
+
+/**
+ * What a run's `system`/`init` line says about Figma, or null when the line is not that line. Only the claude.ai
+ * connectors (`source: 'claudeai'`) whose name contains `figma` count: a plugin's Figma server or a local one is not
+ * the connector the app places with. A connected one wins over one that needs signing in.
+ */
+export function figmaInInit(line: string): FigmaCheck | null {
+	if (!line.includes('"init"')) return null;
+
+	let parsed: unknown;
+
+	try {
+		parsed = JSON.parse(line);
+	} catch {
+		return null;
+	}
+
+	if (!isRecord(parsed) || parsed.type !== 'system' || parsed.subtype !== 'init') return null;
+
+	const servers = Array.isArray(parsed.mcp_servers) ? parsed.mcp_servers : [];
+	const ours = servers.flatMap((server: unknown) =>
+		isRecord(server) && server.source === 'claudeai' && typeof server.name === 'string' && /figma/i.test(server.name)
+			? [{ name: server.name, status: server.status }]
+			: []
+	);
+	const connected = ours.find(({ status }) => status === 'connected');
+	const pending = ours.find(({ status }) => status === 'pending');
+
+	if (connected) return { state: 'connected', server: connected.name };
+	if (pending) return { state: 'connecting', server: pending.name };
+
+	return ours.length ? { state: 'not-connected', server: ours[0].name } : { state: 'missing' };
+}
 
 const isFigmaPrefix = (prefix: string) => prefixPattern.test(prefix) && /figma/i.test(prefix);
 
@@ -239,12 +319,14 @@ function checkedStored(value: unknown): Stored | null {
 
 /**
  * `<dataDir>/figma-tools.json` keeps the prefixes learned from denials and when a comparison last worked.
- * `claude mcp list` runs in an empty temporary folder, so no project's own MCP servers are read or started.
+ * `claude mcp list` and the check run in an empty temporary folder, so no project's own MCP servers are read or started.
  */
 export function createFigmaTools(options: {
 	dataDir: string;
 	runList?: () => Promise<RunResult>;
 	runCommand?: RunCommand;
+	/** Runs `claude` for the check; the default streams its output line by line and keeps no line. */
+	runCheck?: RunCheck;
 }): FigmaTools {
 	const file = path.join(options.dataDir, 'figma-tools.json');
 	const queue = createQueue();
@@ -261,6 +343,10 @@ export function createFigmaTools(options: {
 			}
 		});
 
+	// `keep` keeps no line: the run's `result` line holds the designer's account usage.
+	const runCheck: RunCheck =
+		options.runCheck ?? ((args, runOptions) => runStreaming('claude', args, { ...runOptions, keep: () => false }));
+
 	const read = () => readStored(file, checkedStored, () => ({ prefixes: [], workedAt: null }));
 	const write = (stored: Stored) => writeAtomic(file, JSON.stringify(stored, null, 2) + '\n', 0o600);
 
@@ -273,15 +359,32 @@ export function createFigmaTools(options: {
 
 	return {
 		async check() {
-			const servers = await listedServers();
+			const controller = new AbortController();
+			let answer: FigmaCheck | null = null;
+			let folder: string | null = null;
 
-			if (!servers) return { state: 'unknown' };
+			try {
+				folder = await mkdtemp(path.join(tmpdir(), 'flow-figma-check-'));
+				await runCheck(checkArgs(), {
+					cwd: folder,
+					signal: controller.signal,
+					timeoutMs: checkTimeoutMs,
+					onLine: (line) => {
+						if (answer) return;
 
-			const connected = servers.find((server) => server.status === 'connected');
+						answer = figmaInInit(line);
 
-			if (connected) return { state: 'connected', server: connected.name };
+						// The init line is all that is needed; the rest of the run would only print the usage.
+						if (answer) controller.abort();
+					},
+				});
+			} catch {
+				// Never throws: an answer already read still stands, otherwise it is unknown.
+			} finally {
+				if (folder) await rm(folder, { recursive: true, force: true });
+			}
 
-			return servers.length ? { state: 'not-connected', server: servers[0].name } : { state: 'missing' };
+			return answer ?? { state: 'unknown' };
 		},
 		async allowed(names = figmaCompareTools, { list = true } = {}) {
 			const [servers, stored] = await Promise.all([list ? listedServers() : null, read()]);

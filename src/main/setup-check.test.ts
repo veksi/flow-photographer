@@ -51,34 +51,58 @@ test('figmaItem is a hint that is never missing: it names the connected server',
 	});
 });
 
-test('figmaItem does not call a Figma that the list cannot see not connected', async () => {
-	const item = await figmaItem(figmaTools({ state: 'missing' }));
-
-	assert.equal(item.ok, false);
-	assert.equal(item.optional, true);
-	assert.equal(item.fix, 'Connect Figma to Claude: claude.ai, Settings, Connectors');
-	assert.doesNotMatch(item.detail, /^Not connected/i);
-	assert.match(item.detail, /claude\.ai connectors may not show/);
+test('figmaItem says a connector that is still starting is not ready yet', async () => {
+	assert.deepEqual(await figmaItem(figmaTools({ state: 'connecting', server: 'claude.ai Figma' })), {
+		id: 'figma',
+		name: 'Figma connected to Claude',
+		ok: false,
+		optional: true,
+		detail: 'claude.ai Figma is still connecting',
+		fix: 'Check again in a moment.',
+	});
 });
 
-test('figmaItem reads ok once a comparison worked, even when the list shows nothing', async () => {
+test('figmaItem says Figma is not connected when the init line shows none', async () => {
+	assert.deepEqual(await figmaItem(figmaTools({ state: 'missing' })), {
+		id: 'figma',
+		name: 'Figma connected to Claude',
+		ok: false,
+		optional: true,
+		detail: 'Not connected',
+		fix: 'Connect Figma to Claude: claude.ai, Settings, Connectors',
+	});
+});
+
+test('figmaItem says a server that is there needs signing in', async () => {
+	assert.deepEqual(await figmaItem(figmaTools({ state: 'not-connected', server: 'claude.ai Figma' })), {
+		id: 'figma',
+		name: 'Figma connected to Claude',
+		ok: false,
+		optional: true,
+		detail: 'claude.ai Figma needs signing in',
+		fix: 'Connect Figma to Claude: claude.ai, Settings, Connectors',
+	});
+});
+
+test('figmaItem: an old successful comparison does not beat what the init line shows', async () => {
 	for (const check of [
 		{ state: 'missing' },
-		{ state: 'not-connected', server: 'plugin:figma:figma' },
+		{ state: 'not-connected', server: 'claude.ai Figma' },
+		{ state: 'connecting', server: 'claude.ai Figma' },
 	] as FigmaCheck[]) {
 		const item = await figmaItem(figmaTools(check, '2026-11-30T10:00:00.000Z'));
 
-		assert.equal(item.ok, true);
+		assert.equal(item.ok, false);
 		assert.equal(item.optional, true);
-		assert.equal(item.detail, 'Worked in the last comparison');
 	}
 });
 
-test('figmaItem says a listed server needs signing in', async () => {
-	const item = await figmaItem(figmaTools({ state: 'not-connected', server: 'plugin:figma:figma' }));
+test('figmaItem falls back to a comparison that worked when the check itself cannot run', async () => {
+	const item = await figmaItem(figmaTools({ state: 'unknown' }, '2026-11-30T10:00:00.000Z'));
 
-	assert.equal(item.ok, false);
-	assert.equal(item.detail, 'plugin:figma:figma needs signing in');
+	assert.equal(item.ok, true);
+	assert.equal(item.optional, true);
+	assert.equal(item.detail, 'Worked in the last comparison');
 });
 
 test('figmaItem says when it could not check', async () => {
@@ -87,4 +111,5 @@ test('figmaItem says when it could not check', async () => {
 	assert.equal(item.ok, false);
 	assert.equal(item.optional, true);
 	assert.equal(item.detail, "Couldn't check");
+	assert.equal(item.fix, 'Connect Figma to Claude: claude.ai, Settings, Connectors');
 });

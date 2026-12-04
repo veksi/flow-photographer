@@ -3,19 +3,23 @@ import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { denyRules } from './claude.ts';
 import {
+	checkArgs,
 	connectMessage,
 	createFigmaTools,
 	fallbackPrefix,
 	figmaCompareTools,
 	figmaDeniedTools,
 	figmaDenyRules,
+	figmaInInit,
 	figmaPlaceTools,
 	parseMcpList,
 	prefixesFromDenials,
 	toolPrefix,
 } from './figma-tools.ts';
 import type { RunResult } from './run.ts';
+import { hookLine, initLine } from './testing/streams.ts';
 
 const listOf = (...lines: string[]): RunResult => ({ ok: true, stdout: lines.join('\n'), stderr: '', code: 0 });
 const failed: RunResult = { ok: false, stdout: '', stderr: '', code: null };
@@ -106,7 +110,6 @@ test('a failed or slow list still allows the fallback', async () => {
 	const figma = createFigmaTools({ dataDir: await freshDir(), runList: async () => failed });
 
 	assert.deepEqual(await figma.allowed(), toolsOf(fallbackPrefix));
-	assert.deepEqual(await figma.check(), { state: 'unknown' });
 });
 
 test('learned prefixes are kept and used', async () => {
@@ -160,42 +163,125 @@ test('workedAt is null until a comparison worked', async () => {
 	assert.equal(await figma.workedAt(), null);
 });
 
-test('check names the connected server', async () => {
-	const dir = await freshDir();
-	const checkOf = (...lines: string[]) =>
-		createFigmaTools({ dataDir: dir, runList: async () => listOf(...lines) }).check();
+const initOf = (...servers: { name: string; status: string; source?: string }[]) =>
+	initLine({ servers, tools: ['Read'] });
+const claudeaiFigma = (status: string, name = 'claude.ai Figma') => ({ name, status, source: 'claudeai' });
 
-	assert.deepEqual(await checkOf(figmaLine, pluginLine), { state: 'connected', server: 'claude.ai Figma' });
-	assert.deepEqual(await checkOf(pluginLine), { state: 'not-connected', server: 'plugin:figma:figma' });
-	assert.deepEqual(await checkOf(notesLine), { state: 'missing' });
+test('figmaInInit gives null for a line that is not an init line', () => {
+	assert.equal(figmaInInit(JSON.stringify({ type: 'system', subtype: 'hook_started', hook: 'init' })), null);
+	assert.equal(figmaInInit(JSON.stringify({ type: 'result', subtype: 'success', result: 'init' })), null);
+	assert.equal(figmaInInit('not JSON, but it says "init"'), null);
+	assert.equal(figmaInInit('init'), null);
+	assert.equal(figmaInInit('null "init"'), null);
 });
 
-test('the list never spends tokens, and runs in an empty folder that is gone afterwards', async () => {
-	const calls: { command: string; args: string[]; cwd?: string; timeoutMs?: number; empty: boolean }[] = [];
+test('figmaInInit reads the state of the claude.ai Figma connector', () => {
+	assert.deepEqual(figmaInInit(initOf(claudeaiFigma('connected'))), { state: 'connected', server: 'claude.ai Figma' });
+	assert.deepEqual(figmaInInit(initOf(claudeaiFigma('pending'))), { state: 'connecting', server: 'claude.ai Figma' });
+	assert.deepEqual(figmaInInit(initOf(claudeaiFigma('needs-auth'))), {
+		state: 'not-connected',
+		server: 'claude.ai Figma',
+	});
+	assert.deepEqual(figmaInInit(initOf(claudeaiFigma('failed'))), { state: 'not-connected', server: 'claude.ai Figma' });
+});
+
+test('figmaInInit does not count a Figma server that is not a claude.ai connector', () => {
+	const missing = { state: 'missing' };
+
+	assert.deepEqual(figmaInInit(initOf({ name: 'plugin:figma:figma', status: 'connected', source: 'plugin' })), missing);
+	assert.deepEqual(figmaInInit(initOf({ name: 'figma-local', status: 'connected', source: 'local' })), missing);
+	assert.deepEqual(figmaInInit(initLine({ tools: ['Read'] })), missing);
+	assert.deepEqual(figmaInInit(initOf(claudeaiFigma('connected', 'claude.ai Notes'))), missing);
+	assert.deepEqual(figmaInInit(initOf()), missing);
+	assert.deepEqual(figmaInInit(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: 'none' })), missing);
+	assert.deepEqual(
+		figmaInInit(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [null, 7, {}] })),
+		missing
+	);
+});
+
+test('figmaInInit lets a connected Figma connector win, whichever comes first', () => {
+	const other = claudeaiFigma('needs-auth', 'claude.ai Figma Dev');
+	const mine = claudeaiFigma('connected');
+
+	assert.deepEqual(figmaInInit(initOf(other, mine)), { state: 'connected', server: 'claude.ai Figma' });
+	assert.deepEqual(figmaInInit(initOf(mine, other)), { state: 'connected', server: 'claude.ai Figma' });
+	assert.deepEqual(figmaInInit(initOf(other, claudeaiFigma('pending'))), {
+		state: 'connecting',
+		server: 'claude.ai Figma',
+	});
+});
+
+test('checkArgs runs a local command: no model, no tokens, the designer settings only', () => {
+	const args = checkArgs();
+
+	assert.equal(args[args.indexOf('-p') + 1], '/cost');
+	assert.equal(args[args.indexOf('--setting-sources') + 1], 'user');
+	assert.equal(args[args.indexOf('--tools') + 1], '');
+	assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+	assert.ok(args.includes('--verbose'));
+	assert.ok(args.includes('--no-session-persistence'));
+	assert.ok(!args.includes('--strict-mcp-config'));
+	assert.ok(!args.includes('--model'));
+	assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]), { permissions: { deny: denyRules([]) } });
+});
+
+test('check reads the init line, stops the run there, and leaves no folder behind', async () => {
+	const seen: { args: string[]; cwd: string; signal: AbortSignal; timeoutMs: number; empty: boolean }[] = [];
+	let abortedAtInit: boolean | null = null;
 	const figma = createFigmaTools({
 		dataDir: await freshDir(),
-		runCommand: async (command, args, options = {}) => {
+		runCheck: async (args, { cwd, signal, timeoutMs, onLine }) => {
 			const { readdir } = await import('node:fs/promises');
 
-			calls.push({
-				command,
-				args,
-				cwd: options.cwd,
-				timeoutMs: options.timeoutMs,
-				empty: (await readdir(options.cwd ?? '/nonexistent')).length === 0,
-			});
+			seen.push({ args, cwd, signal, timeoutMs, empty: (await readdir(cwd)).length === 0 });
+			onLine(hookLine);
+			assert.equal(signal.aborted, false);
+			onLine(initOf(claudeaiFigma('connected')));
+			abortedAtInit = signal.aborted;
 
-			return listOf(figmaLine);
+			return { ok: false, stdout: '', stderr: '', code: null };
 		},
 	});
 
 	assert.deepEqual(await figma.check(), { state: 'connected', server: 'claude.ai Figma' });
-	assert.equal(calls.length, 1);
-	assert.equal(calls[0].command, 'claude');
-	assert.deepEqual(calls[0].args, ['mcp', 'list']);
-	assert.equal(calls[0].timeoutMs, 20_000);
-	assert.equal(calls[0].empty, true);
-	await assert.rejects(stat(calls[0].cwd ?? ''));
+	assert.equal(seen.length, 1);
+	assert.deepEqual(seen[0].args, checkArgs());
+	assert.equal(seen[0].timeoutMs, 30_000);
+	assert.equal(seen[0].empty, true);
+	assert.equal(abortedAtInit, true);
+	assert.equal(seen[0].signal.aborted, true);
+	await assert.rejects(stat(seen[0].cwd));
+});
+
+test('check is unknown when the run ends without an init line', async () => {
+	for (const result of [
+		{ ok: true, stdout: '', stderr: '', code: 0 },
+		{ ok: false, stdout: '', stderr: 'not signed in', code: 1 },
+		failed,
+	] as RunResult[]) {
+		const figma = createFigmaTools({
+			dataDir: await freshDir(),
+			runCheck: async (_args, { onLine }) => {
+				onLine(hookLine);
+
+				return result;
+			},
+		});
+
+		assert.deepEqual(await figma.check(), { state: 'unknown' });
+	}
+});
+
+test('check never throws, even when the run does', async () => {
+	const figma = createFigmaTools({
+		dataDir: await freshDir(),
+		runCheck: async () => {
+			throw new Error('boom');
+		},
+	});
+
+	assert.deepEqual(await figma.check(), { state: 'unknown' });
 });
 
 test('figmaDenyRules: placing allows the three tools and denies get_screenshot and get_metadata', () => {
