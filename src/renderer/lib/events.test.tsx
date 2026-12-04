@@ -5,7 +5,16 @@ import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
 import { renderWithApp } from '../test/render.tsx';
 import { ProjectNavItem } from '../app/ProjectNavItem.tsx';
 import { useDesignReview } from '../features/design/useDesignReview.ts';
-import { keys, useCaptures, useFlows, useOutdated, useProjects, useSession, useUsage } from './queries.ts';
+import {
+	keys,
+	useCaptures,
+	useFigmaFrames,
+	useFlows,
+	useOutdated,
+	useProjects,
+	useSession,
+	useUsage,
+} from './queries.ts';
 
 /** Mounts the queries the project page mounts, so the events have something to update. */
 function Probe({ id }: { id: string }) {
@@ -14,6 +23,12 @@ function Probe({ id }: { id: string }) {
 	useFlows(id);
 	useCaptures(id);
 	useOutdated(id, false);
+
+	return null;
+}
+
+function FramesProbe({ id }: { id: string }) {
+	useFigmaFrames(id);
 
 	return null;
 }
@@ -297,4 +312,18 @@ test('usage events land in the query cache', async () => {
 	expect(client.getQueryData(keys.usageWarnings)).toEqual([]);
 	// The finished run is in the log now, so an open usage page reads it again.
 	await waitFor(() => expect(bridge.getUsage).toHaveBeenCalledTimes(2));
+});
+
+test("a done capture event reads the project's Figma frames again, and a running one does not", async () => {
+	const { bridge } = renderWithApp(<FramesProbe id="alpha" />);
+
+	await waitFor(() => expect(bridge.getFigmaFrames).toHaveBeenCalledTimes(1));
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'placing', placing: { placed: 1, total: 2 } }));
+	await act(async () => bridge.emitCapture({ projectId: 'beta', state: 'done' }));
+
+	expect(bridge.getFigmaFrames).toHaveBeenCalledTimes(1);
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done' }));
+
+	await waitFor(() => expect(bridge.getFigmaFrames).toHaveBeenCalledTimes(2));
 });

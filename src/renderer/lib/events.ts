@@ -55,6 +55,8 @@ function onCaptureEvent(client: QueryClient, event: CaptureEvent) {
 	if (event.state === 'done' || event.state === 'cancelled') {
 		void client.invalidateQueries({ queryKey: keys.outdated(event.projectId) });
 	}
+	// Placing in Figma ends the run, so the screens that now have a frame are known once it is done.
+	if (event.state === 'done') void client.invalidateQueries({ queryKey: keys.figmaFrames(event.projectId) });
 }
 
 function onDesignReviewEvent(client: QueryClient, event: DesignReviewEvent) {

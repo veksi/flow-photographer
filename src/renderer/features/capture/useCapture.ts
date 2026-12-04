@@ -20,7 +20,7 @@ export function useCapture(project: Project): {
 	const { id } = project;
 	const event = useCaptureEvent(id).data ?? null;
 	const { data: record } = useCaptures(id);
-	const running = event?.state === 'starting' || event?.state === 'running';
+	const running = event?.state === 'starting' || event?.state === 'running' || event?.state === 'placing';
 
 	const setEvent = (state: CaptureEvent['state'], message: string) =>
 		client.setQueryData<CaptureEvent>(keys.capture(id), { projectId: id, state, message });

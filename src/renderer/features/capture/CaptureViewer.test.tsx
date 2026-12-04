@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type {
@@ -292,4 +292,33 @@ describe('CaptureViewer', () => {
 		await user.click(screen.getByText('Offers'));
 		expect(onClose).toHaveBeenCalledTimes(3);
 	});
+});
+
+test('viewer: Open in Figma opens the shown variant', async () => {
+	const key = screenStoreKey('offers', 'new-offer');
+	const { bridge, user } = open({ getFigmaFrames: vi.fn(async () => ({ [key]: ['1440', '390'] })) });
+
+	await screen.findByRole('img', { name: 'New offer, 1440' });
+	await user.click(await screen.findByRole('button', { name: 'Open in Figma' }));
+
+	expect(bridge.openFigmaFrame).toHaveBeenLastCalledWith('alpha', 'offers', 'new-offer', '1440');
+
+	await user.click(screen.getByRole('radio', { name: '390' }));
+	await user.click(screen.getByRole('button', { name: 'Open in Figma' }));
+
+	expect(bridge.openFigmaFrame).toHaveBeenLastCalledWith('alpha', 'offers', 'new-offer', '390');
+});
+
+test('viewer: no Open in Figma for a variant that was not placed', async () => {
+	const key = screenStoreKey('offers', 'new-offer');
+	const { bridge, user } = open({ getFigmaFrames: vi.fn(async () => ({ [key]: ['1440'] })) });
+
+	await screen.findByRole('img', { name: 'New offer, 1440' });
+	await waitFor(() => expect(bridge.getFigmaFrames).toHaveBeenCalled());
+	expect(await screen.findByRole('button', { name: 'Open in Figma' })).toBeInTheDocument();
+
+	await user.click(screen.getByRole('radio', { name: '390' }));
+	await screen.findByRole('img', { name: 'New offer, 390' });
+
+	expect(screen.queryByRole('button', { name: 'Open in Figma' })).not.toBeInTheDocument();
 });

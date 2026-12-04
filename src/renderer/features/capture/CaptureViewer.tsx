@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { Flow, Project, Screen } from '../../../shared/types.ts';
 import { variantList } from '../../../shared/variants.ts';
-import { useCaptures } from '../../lib/queries.ts';
+import { useBridge } from '../../lib/bridge.tsx';
+import { useCaptures, useFigmaFrames } from '../../lib/queries.ts';
 import { timeAgo } from '../../lib/text.ts';
+import { Button } from '../../ui/Button.tsx';
 import { Caption } from '../../ui/Caption.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
 import { IconButton } from '../../ui/IconButton.tsx';
@@ -18,7 +20,7 @@ import { TriedSteps } from './TriedSteps.tsx';
 /**
  * A screen's last screenshot on a canvas, in a modal dialog: one picture per variant, the covered areas outlined on request,
  * when it was taken and from which commit, the recipe that reaches the screen (which can be cleared), and, for a screen the
- * last run didn't reach, why and what Claude tried. Escape, the Close button and a click on the backdrop close it.
+ * last run didn't reach, why and what Claude tried. A variant the app placed in Figma can be opened there. Escape, the Close button and a click on the backdrop close it.
  */
 export function CaptureViewer({
 	project,
@@ -31,7 +33,9 @@ export function CaptureViewer({
 	screen: Screen;
 	onClose: () => void;
 }) {
+	const bridge = useBridge();
 	const record = useCaptures(project.id).data;
+	const frames = useFigmaFrames(project.id).data;
 	const own = record?.screens[screenStoreKey(flow.id, screen.id)];
 	const status = captureStatus(record, { flowId: flow.id, screenId: screen.id });
 	const [picked, setPicked] = useState<string | null>(null);
@@ -47,6 +51,7 @@ export function CaptureViewer({
 	];
 	const variant = picked !== null && names.includes(picked) ? picked : names[0];
 	const entry = variant === undefined ? undefined : own?.captures[variant];
+	const inFigma = variant !== undefined && (frames?.[screenStoreKey(flow.id, screen.id)] ?? []).includes(variant);
 	const failed = own?.last?.outcome === 'couldnt' || own?.last?.outcome === 'recipe-broke';
 
 	return (
@@ -101,6 +106,17 @@ export function CaptureViewer({
 							<div className="grid gap-2">
 								<p className="m-0 text-[13px]">{`Taken ${timeAgo(entry.takenAt)}`}</p>
 								{entry.commit && <p className="m-0 text-[13px] text-muted">{`Commit ${entry.commit.slice(0, 7)}`}</p>}
+								{inFigma && (
+									<div>
+										<Button
+											variant="secondary"
+											size="small"
+											onClick={() => void bridge.openFigmaFrame(project.id, flow.id, screen.id, variant)}
+										>
+											Open in Figma
+										</Button>
+									</div>
+								)}
 								<Checkbox
 									label="Show covered areas"
 									hint={

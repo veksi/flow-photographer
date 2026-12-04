@@ -5,7 +5,7 @@ import { screenStoreKey } from '../../../shared/screen-key.ts';
 import { variantList } from '../../../shared/variants.ts';
 import type { Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
-import { keys, useDesignLinks } from '../../lib/queries.ts';
+import { keys, useDesignLinks, useFigmaFrames } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { IconButton } from '../../ui/IconButton.tsx';
 import { Menu } from '../../ui/Menu.tsx';
@@ -13,8 +13,9 @@ import { useCapture } from '../capture/useCapture.ts';
 import { LinkDesignDialog } from './LinkDesignDialog.tsx';
 
 /**
- * The design actions at the end of a saved screen's row: a ⋯ menu to link or unlink its Figma frame, and, once the screen
- * has a link and a screenshot to compare, a Compare with design button. Nothing about designs shows until the menu is
+ * The design actions at the end of a saved screen's row: a ⋯ menu to link or unlink its Figma frame (and to open the
+ * frame the app placed its screenshot in), and, once the screen has a link and a screenshot to compare, a Compare with
+ * design button. Nothing about designs shows until the menu is
  * opened or a link exists.
  *
  * @param onCompare Open the comparison of this screen.
@@ -37,6 +38,7 @@ export function ScreenDesignActions({
 	const [failure, setFailure] = useState('');
 	const key = screenStoreKey(flowId, screenId);
 	const link = useDesignLinks(project.id).data?.[key] ?? null;
+	const placed = (useFigmaFrames(project.id).data?.[key]?.length ?? 0) > 0;
 	const { record } = useCapture(project);
 	// The frame's width isn't known here; the comparison picks the variant by it when it runs.
 	const captured = compareVariant(variantList(project.variants), record?.screens[key]?.captures, null) !== null;
@@ -52,6 +54,17 @@ export function ScreenDesignActions({
 			client.invalidateQueries({ queryKey: keys.designLinks(project.id) }),
 			client.invalidateQueries({ queryKey: keys.designReviews(project.id) }),
 		]);
+	}
+
+	async function openInFigma() {
+		setFailure('');
+		try {
+			if (!(await bridge.openFigmaFrame(project.id, flowId, screenId, null))) {
+				setFailure("Couldn't open the frame in Figma.");
+			}
+		} catch (error) {
+			setFailure(`Couldn't open the frame in Figma: ${errorText(error)}`);
+		}
 	}
 
 	return (
@@ -75,6 +88,7 @@ export function ScreenDesignActions({
 						},
 					},
 					...(link ? [{ label: 'Unlink design frame', onSelect: () => void unlink() }] : []),
+					...(placed ? [{ label: 'Open in Figma', onSelect: () => void openInFigma() }] : []),
 				]}
 			/>
 			{linking && (

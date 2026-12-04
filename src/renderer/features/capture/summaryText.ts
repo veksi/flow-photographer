@@ -1,6 +1,6 @@
 import { guardSentences } from '../../../shared/guard-sentences.ts';
 import { doneMessage, explainFailed } from '../../../shared/run-summary.ts';
-import type { RunSummary, RunUsage } from '../../../shared/types.ts';
+import type { FigmaPlacementResult, RunSummary, RunUsage } from '../../../shared/types.ts';
 import { modelsText, percentText, priceText, tokensText } from '../usage/usageText.ts';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -40,6 +40,27 @@ function usageLine(usage: RunUsage | undefined): string[] {
 }
 
 /**
+ * How placing the screenshots in Figma ended, as one line. The reasons from main end in a full stop, except a partial
+ * placement's, which is a fragment.
+ */
+export function figmaLine({ state, placed, total, reason }: FigmaPlacementResult): string {
+	switch (state) {
+		case 'placed':
+			return `Placed ${plural(placed, 'screenshot')} in Figma.`;
+		case 'partial':
+			return reason ? `Placed ${placed} of ${total} in Figma: ${reason}.` : `Placed ${placed} of ${total} in Figma.`;
+		case 'cancelled':
+			return `Placing in Figma cancelled: placed ${placed} of ${total}.`;
+		case 'skipped':
+			return reason ?? 'Not placed in Figma.';
+		case 'failed':
+			if (!reason) return 'Not placed in Figma.';
+
+			return reason.startsWith('Not placed') ? reason : `Not placed in Figma: ${reason}`;
+	}
+}
+
+/**
  * What a run did, one sentence per line: the result first, then what the designer should know about. A run the app
  * itself stopped (for what it used, or at the plan's limit) starts with `message`, the run's last event message, which
  * says why; the designer did not cancel it.
@@ -51,6 +72,7 @@ export function summaryLines(summary: RunSummary, message?: string): string[] {
 
 	return [
 		stoppedByApp ? message : summary.cancelled ? `Cancelled. ${first}` : first,
+		...(summary.figma ? [figmaLine(summary.figma)] : []),
 		...(summary.explain === 'failed' ? [explainFailed] : []),
 		...missedLine(summary.missedImages),
 		...(blocked

@@ -178,3 +178,47 @@ describe('ScreenDesignActions', () => {
 		expect(menuButton()).toBeInTheDocument();
 	});
 });
+
+test('menu: Open in Figma only for a placed screen', async () => {
+	const placed = renderWithApp(
+		<ScreenDesignActions project={project} flowId="offers" screenId="summary" onCompare={vi.fn()} />,
+		{ bridge: fakeBridge({ getFigmaFrames: vi.fn(async () => ({ [key]: ['default'] })) }) }
+	);
+
+	await waitFor(() => expect(placed.bridge.getFigmaFrames).toHaveBeenCalledWith('alpha'));
+	await placed.user.click(menuButton());
+	await placed.user.click(await screen.findByRole('menuitem', { name: 'Open in Figma' }));
+
+	expect(placed.bridge.openFigmaFrame).toHaveBeenCalledWith('alpha', 'offers', 'summary', null);
+	placed.unmount();
+
+	const other = renderWithApp(
+		<ScreenDesignActions project={project} flowId="offers" screenId="summary" onCompare={vi.fn()} />,
+		{
+			bridge: fakeBridge({ getFigmaFrames: vi.fn(async () => ({ [screenStoreKey('offers', 'other')]: ['default'] })) }),
+		}
+	);
+
+	await waitFor(() => expect(other.bridge.getFigmaFrames).toHaveBeenCalled());
+	await other.user.click(menuButton());
+
+	expect(screen.getByRole('menuitem', { name: 'Link design frame…' })).toBeInTheDocument();
+	expect(screen.queryByRole('menuitem', { name: 'Open in Figma' })).not.toBeInTheDocument();
+});
+
+test('menu: says so when Figma could not be opened', async () => {
+	const { user } = renderWithApp(
+		<ScreenDesignActions project={project} flowId="offers" screenId="summary" onCompare={vi.fn()} />,
+		{
+			bridge: fakeBridge({
+				getFigmaFrames: vi.fn(async () => ({ [key]: ['default'] })),
+				openFigmaFrame: vi.fn(async () => false),
+			}),
+		}
+	);
+
+	await user.click(menuButton());
+	await user.click(await screen.findByRole('menuitem', { name: 'Open in Figma' }));
+
+	expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't open the frame in Figma.");
+});

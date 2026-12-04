@@ -30,6 +30,8 @@ export const keys = {
 	outdated: (id: string) => ['outdated', id],
 	recipes: (id: string) => ['recipes', id],
 	designLinks: (id: string) => ['designLinks', id],
+	// The variants of each screen that have a frame in the project's Figma file.
+	figmaFrames: (id: string) => ['figmaFrames', id],
 	// Every design-review query of a project: the prefix of `designReview`, so they can be read again together.
 	designReviews: (projectId: string) => ['designReview', projectId],
 	// A screen's design link, last comparison and picture. Starts with `keys.designReviews(projectId)`.
@@ -59,6 +61,7 @@ export function projectQueryKeys(projectId: string): QueryKey[] {
 		keys.outdated(projectId),
 		keys.recipes(projectId),
 		keys.designLinks(projectId),
+		keys.figmaFrames(projectId),
 		keys.designReviewRunning(projectId),
 		keys.designReviews(projectId),
 		['designReviewRun', projectId],
@@ -213,6 +216,13 @@ export function useDesignLinks(id: string) {
 	const bridge = useBridge();
 
 	return useQuery({ queryKey: keys.designLinks(id), queryFn: () => bridge.getDesignLinks(id) });
+}
+
+/** Which variants of which screens the app has placed in the project's Figma file, by screen key. */
+export function useFigmaFrames(id: string) {
+	const bridge = useBridge();
+
+	return useQuery({ queryKey: keys.figmaFrames(id), queryFn: () => bridge.getFigmaFrames(id) });
 }
 
 /**

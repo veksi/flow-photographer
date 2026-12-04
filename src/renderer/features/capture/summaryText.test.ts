@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { RunSummary, RunUsage } from '../../../shared/types.ts';
-import { summaryLines } from './summaryText.ts';
+import type { FigmaPlacementResult, RunSummary, RunUsage } from '../../../shared/types.ts';
+import { figmaLine, summaryLines } from './summaryText.ts';
 
 const summary = (overrides: Partial<RunSummary> = {}): RunSummary => ({
 	finishedAt: '2026-11-30T12:00:00.000Z',
@@ -186,4 +186,45 @@ test('leaves out the turns and the price when a Claude process ended without rep
 	expect(
 		summaryLines(summary({ cancelled: true, usage: usage({ partial: true, share: 40.3, stopped: 'share' }) })).at(-1)
 	).toBe('Sonnet + Opus · 1.2M tokens · stopped at 40% of the 5-hour limit');
+});
+
+const figma = (overrides: Partial<FigmaPlacementResult> = {}): FigmaPlacementResult => ({
+	state: 'placed',
+	placed: 12,
+	total: 12,
+	reason: null,
+	linked: [],
+	...overrides,
+});
+
+test('figmaLine: placed, partial and cancelled', () => {
+	expect(figmaLine(figma())).toBe('Placed 12 screenshots in Figma.');
+	expect(figmaLine(figma({ placed: 1, total: 1 }))).toBe('Placed 1 screenshot in Figma.');
+	expect(figmaLine(figma({ state: 'partial', placed: 10, reason: "2 files couldn't be read" }))).toBe(
+		"Placed 10 of 12 in Figma: 2 files couldn't be read."
+	);
+	expect(figmaLine(figma({ state: 'cancelled', placed: 4 }))).toBe('Placing in Figma cancelled: placed 4 of 12.');
+});
+
+test('figmaLine: skipped and failed keep the reason as it is, with no second full stop', () => {
+	const skip = 'Not placed in Figma: connect Figma to Claude (claude.ai, Settings, Connectors).';
+	const denied = "Claude tried a Figma call the app didn't plan; nothing more was placed.";
+
+	expect(figmaLine(figma({ state: 'skipped', placed: 0, reason: skip }))).toBe(skip);
+	expect(figmaLine(figma({ state: 'skipped', placed: 0, reason: 'The project has no Figma page.' }))).toBe(
+		'The project has no Figma page.'
+	);
+	expect(figmaLine(figma({ state: 'failed', placed: 0, reason: denied }))).toBe(`Not placed in Figma: ${denied}`);
+	expect(figmaLine(figma({ state: 'failed', placed: 2, reason: skip }))).toBe(skip);
+});
+
+test('summaryLines puts the Figma line right after the first line', () => {
+	const lines = summaryLines(summary({ missedImages: ['Offer at 390-dark'], figma: figma() }));
+
+	expect(lines.slice(0, 3)).toEqual([
+		"14 screens taken: nothing changed. 2 couldn't be reached.",
+		'Placed 12 screenshots in Figma.',
+		"1 image couldn't be taken: Offer at 390-dark.",
+	]);
+	expect(summaryLines(summary())).toHaveLength(1);
 });

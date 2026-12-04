@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import { keys, projectQueryKeys } from './queries.ts';
 
 describe('keys.designReviews', () => {
@@ -10,4 +10,9 @@ describe('keys.designReviews', () => {
 		expect(one.slice(0, all.length)).toEqual(all);
 		expect(projectQueryKeys('p1')).toContainEqual(all);
 	});
+});
+
+test('the Figma frames are one of the keys a project owns', () => {
+	expect(keys.figmaFrames('p1')).toEqual(['figmaFrames', 'p1']);
+	expect(projectQueryKeys('p1')).toContainEqual(keys.figmaFrames('p1'));
 });
