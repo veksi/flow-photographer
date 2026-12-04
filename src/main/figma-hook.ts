@@ -7,7 +7,7 @@ import { checkedResult } from './figma-script.ts';
 import { writeAtomic } from './storage.ts';
 
 /**
- * The hook `figma-hook-entry.ts` runs (`node figma-hook-entry.ts <runDir>`) around every Figma call of a placing run, so Claude keeps to
+ * The hook `figma-hook-entry.ts` runs (`ELECTRON_RUN_AS_NODE=1 <the app's runtime> figma-hook-entry.ts <runDir>`) around every Figma call of a placing run, so Claude keeps to
  * the app's plan. Before a call (PreToolUse) it swaps each batch name in `use_figma`'s `code` for the batch's real script,
  * and allows `upload_assets` only with the frame ids that batch's script returned. After a `use_figma` call
  * (PostToolUse) it writes what the script ran and returned to `<runDir>/returned.json`, which the next `upload_assets`

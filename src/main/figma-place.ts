@@ -45,13 +45,12 @@ const notReadyFailure = "The Figma connector wasn't ready. The next capture run 
 const unexpectedFailure = "Couldn't place the screenshots in Figma.";
 
 const noAddress = 'Figma gave no upload address';
-const tooBig = 'over 10 MB';
-const fileGone = 'a screenshot file was gone';
+const tooBig = 'a screenshot is over 10 MB';
+const fileGone = 'a screenshot file is missing';
 const postFailed = 'the upload failed';
-const scriptFailed = "Figma couldn't make the frames";
 const notSaved = "the frames couldn't be saved";
 const notRecorded = "the placement couldn't be recorded";
-const unreached = 'Claude stopped before placing them';
+const unreached = 'Claude ended before placing the rest';
 
 export type FigmaPlacer = ReturnType<typeof createFigmaPlacer>;
 
@@ -75,8 +74,10 @@ type Connector = 'absent' | 'not-ready' | 'ready';
 /**
  * What a run's `system`/`init` line says of the Figma connector. The connector is a server the line lists with
  * `source: 'claudeai'` and a tool prefix the run was offered (`prefixes`); any other server, a plugin's included, never
- * counts. `absent` when there is none, `ready` when it is `connected` and has all three place tools, `not-ready`
- * otherwise, and also when the line lists no servers at all. Null for any other line.
+ * counts. `ready` when it is `connected` and has all three place tools. `not-ready`, worth one more try, only when it
+ * is still `pending` or is connected without its tools, and also when the line lists no servers at all. `absent` for
+ * everything else: no such server, or one that needs sign-in, failed or is in any other state, which a second try
+ * would not change. Null for any other line.
  */
 export function connectorState(line: string, prefixes: string[]): Connector | null {
 	if (!line.includes('"init"')) return null;
@@ -98,22 +99,25 @@ export function connectorState(line: string, prefixes: string[]): Connector | nu
 		server.source === 'claudeai' &&
 		typeof server.name === 'string' &&
 		prefixes.includes(toolPrefix(server.name))
-			? [{ prefix: toolPrefix(server.name), connected: server.status === 'connected' }]
+			? [{ prefix: toolPrefix(server.name), status: server.status }]
 			: []
 	);
+	const hasTools = (prefix: string) => figmaPlaceTools.every((tool) => tools.includes(prefix + tool));
 
-	if (!ours.length) return 'absent';
+	if (ours.some(({ prefix, status }) => status === 'connected' && hasTools(prefix))) return 'ready';
 
-	return ours.some(
-		({ prefix, connected }) => connected && figmaPlaceTools.every((tool) => tools.includes(prefix + tool))
-	)
-		? 'ready'
-		: 'not-ready';
+	return ours.some(({ prefix, status }) => status === 'pending' || (status === 'connected' && !hasTools(prefix)))
+		? 'not-ready'
+		: 'absent';
 }
 
-/** An error's text shortened to its first sentence, at most 120 characters. */
+/** An error's text shortened to its first sentence, at most 120 characters, without a Figma debug id after it. */
 function firstSentence(text: string): string {
-	const first = text.trim().split(/(?<=[.!?])\s|\n/)[0] ?? '';
+	const first =
+		text
+			.replace(/\s*Figma Debug UUID[\s\S]*$/, '')
+			.trim()
+			.split(/(?<=[.!?])\s|\n/)[0] ?? '';
 
 	return first.slice(0, 120) || "Figma couldn't open the file.";
 }
@@ -140,6 +144,7 @@ export function createFigmaPlacer({
 	store,
 	figma,
 	dataDir,
+	execPath,
 	settings,
 	usage,
 	runClaude = defaultRunClaude,
@@ -154,6 +159,8 @@ export function createFigmaPlacer({
 	figma: FigmaTools;
 	/** The app's own data folder: each run's folder is made inside `runs/`. */
 	dataDir: string;
+	/** The runtime the hook runs on: `process.execPath` in the app. */
+	execPath: string;
 	settings: () => Promise<AppSettings>;
 	usage: UsageHub;
 	runClaude?: RunClaude;
@@ -208,7 +215,7 @@ export function createFigmaPlacer({
 		try {
 			await mkdir(runDir, { recursive: true, mode: 0o700 });
 
-			const offered = await figma.allowed(figmaPlaceTools);
+			const offered = await figma.allowed(figmaPlaceTools, { list: false });
 			const prefixes = [...new Set(offered.map((name) => name.slice(0, name.length - bareTool(name).length)))];
 			const plan: HookPlan = {
 				fileKey: work.fileKey,
@@ -226,6 +233,7 @@ export function createFigmaPlacer({
 					batches: work.batches.map(({ name, pictures }) => ({ name, count: pictures.length })),
 				}),
 				runDir,
+				execPath,
 				tools: offered,
 				prefixes,
 				allowRules: await allowRules(),
@@ -374,7 +382,7 @@ export function createFigmaPlacer({
 
 						const batch = work.batches.find((candidate) => candidate.name === use.input.code);
 
-						return batch ? leave(batch.pictures, scriptFailed) : undefined;
+						return batch ? leave(batch.pictures, firstSentence(answer.text)) : undefined;
 					}
 
 					// An address counts only from the connector's own answer to its own `upload_assets` call.
@@ -448,11 +456,16 @@ export function createFigmaPlacer({
 			const stopped = stoppedEnd(followed);
 			let ended: FigmaPlacementResult;
 
-			if (failure) ended = result('failed', tally, failure);
+			/** A failure that came after pictures were placed leaves those placed: partial, with the failure as its reason. */
+			const failed = (reason: string) =>
+				result(tally.placed.length > 0 && tally.placed.length < work.total ? 'partial' : 'failed', tally, reason);
+
+			if (failure) ended = failed(failure);
 			else if (missing) ended = result('skipped', tally, skipReason);
-			else if (stopped) ended = result(stopped.state, tally, stopped.message);
+			else if (stopped)
+				ended = stopped.state === 'failed' ? failed(stopped.message) : result(stopped.state, tally, stopped.message);
 			else if (controller.signal.aborted) ended = result('cancelled', tally, null);
-			else if (last && !last.ok) ended = result('failed', tally, claudeFailure(last, 'place the screenshots in Figma'));
+			else if (last && !last.ok) ended = failed(claudeFailure(last, 'place the screenshots in Figma'));
 			else {
 				const placed = new Set(tally.placed);
 

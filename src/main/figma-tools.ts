@@ -98,9 +98,10 @@ export interface FigmaTools {
 	check(): Promise<FigmaCheck>;
 	/**
 	 * The tool names to allow: the tools `names` (default `figmaCompareTools`) of every Figma server listed or
-	 * learned, and of the fallback.
+	 * learned, and of the fallback. `{ list: false }` skips `claude mcp list` and offers the fallback and the learned
+	 * ones only: a placing run learns from its own init line and denials, and must not wait for the list.
 	 */
-	allowed(names?: readonly string[]): Promise<string[]>;
+	allowed(names?: readonly string[], options?: { list?: boolean }): Promise<string[]>;
 	/**
 	 * Keeps the Figma prefixes among `prefixes`. True when one was new: neither learned before nor among the tool
 	 * names `offered` (what `allowed()` gave the run), so another run would have different tools.
@@ -282,8 +283,8 @@ export function createFigmaTools(options: {
 
 			return servers.length ? { state: 'not-connected', server: servers[0].name } : { state: 'missing' };
 		},
-		async allowed(names = figmaCompareTools) {
-			const [servers, stored] = await Promise.all([listedServers(), read()]);
+		async allowed(names = figmaCompareTools, { list = true } = {}) {
+			const [servers, stored] = await Promise.all([list ? listedServers() : null, read()]);
 			const prefixes = new Set([
 				fallbackPrefix,
 				...stored.prefixes,

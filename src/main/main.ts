@@ -52,6 +52,7 @@ import { maxShareBytes, shareMessages } from './share-format.ts';
 import { loadShellPath } from './shell-path.ts';
 import { claimSingleInstance, showOrCreateWindow } from './single-instance.ts';
 import { snapshotHash } from './snapshot-hash.ts';
+import { removeStaleRuns } from './stale-runs.ts';
 import { appRoot, createUpdater } from './updater.ts';
 import { createUsageHub } from './usage.ts';
 import { createUsageStore } from './usage-store.ts';
@@ -201,6 +202,7 @@ function registerProjectHandlers() {
 		store: figmaStore,
 		figma,
 		dataDir,
+		execPath: process.execPath,
 		settings: () => settings.get(),
 		usage,
 	});
@@ -563,6 +565,8 @@ async function launch() {
 	await app.whenReady();
 	// Before anything runs a command: Finder and the Dock start apps with a minimal PATH.
 	await loadShellPath();
+	// This copy is the only one running, so a run folder left by a quit or a crash is stale.
+	await removeStaleRuns(app.getPath('userData'));
 
 	// In dev (`FLOW_DEV_URL`) the window comes from the Vite dev server, so there is nothing to build.
 	const dev = devUrl();

@@ -594,7 +594,7 @@ export interface FigmaPlacementResult {
 	total: number;
 	/** Why some or all weren't placed; null when all were. */
 	reason: string | null;
-	/** Screens with a design link in the page's file that this placement placed. */
+	/** Screens with a design link that this placement placed. */
 	linked: ScreenRef[];
 }
 

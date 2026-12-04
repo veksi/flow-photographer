@@ -128,27 +128,31 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 	const used = new Set<string>();
 
 	for (const flow of data.flows) {
-		let section: FigmaSectionSubset | null = null;
-		let how: 'made' | 'found' | 'reused' = 'reused';
+		let home: FigmaSectionSubset | null = null;
+		let how: 'found' | 'reused' = 'reused';
+		const fresh = { section: false };
 		if (flow.sectionId !== null) {
 			const node = await figma.getNodeByIdAsync(flow.sectionId);
-			if (node && node.type === 'SECTION' && pageOf(node)?.id === page.id) section = node as FigmaSectionSubset;
+			if (node && node.type === 'SECTION' && pageOf(node)?.id === page.id) home = node as FigmaSectionSubset;
 		}
-		if (!section) {
+		if (!home) {
 			how = 'found';
-			section = (page.children.find((node) => node.type === 'SECTION' && node.name === flow.name) ??
+			home = (page.children.find((node) => node.type === 'SECTION' && node.name === flow.name) ??
 				null) as FigmaSectionSubset | null;
 		}
-		if (!section) {
-			how = 'made';
-			const y = await nextSectionY();
-			section = figma.createSection();
-			section.name = flow.name;
-			section.x = 0;
-			section.y = y;
-			madeSections.push(section);
-		}
-		const home = section;
+		// A new section is made when the first frame goes into it, never for a flow whose frames all go beside designs.
+		const homeOf = async (): Promise<FigmaSectionSubset> => {
+			if (!home) {
+				fresh.section = true;
+				const y = await nextSectionY();
+				home = figma.createSection();
+				home.name = flow.name;
+				home.x = 0;
+				home.y = y;
+				madeSections.push(home);
+			}
+			return home;
+		};
 
 		const placed = new Map<ScriptFrame, FigmaNodeSubset>();
 		const madeHere: FigmaNodeSubset[] = [];
@@ -157,13 +161,13 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 			// What exists comes first, so what is missing goes after the last frame of the row.
 			for (const frame of screen.frames) {
 				const design = frame.designId !== null ? await designFrame(frame.designId) : null;
-				const inside: FigmaParentSubset = design?.parent ?? home;
+				const inside: FigmaParentSubset | null = design?.parent ?? home;
 				let found: FigmaNodeSubset | null = null;
 				if (frame.knownId !== null) {
 					const node = await figma.getNodeByIdAsync(frame.knownId);
 					if (node && node.type === 'FRAME' && !used.has(node.id)) found = node;
 				}
-				if (!found) {
+				if (!found && inside) {
 					found =
 						inside.children.find((node) => node.type === 'FRAME' && node.name === frame.name && !used.has(node.id)) ??
 						null;
@@ -176,7 +180,7 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 			for (const frame of screen.frames) {
 				if (placed.has(frame)) continue;
 				const design = frame.designId !== null ? await designFrame(frame.designId) : null;
-				const inside: FigmaParentSubset = design?.parent ?? home;
+				const inside: FigmaParentSubset = design?.parent ?? (await homeOf());
 				const row: FigmaNodeSubset[] = screen.frames
 					.map((other) => placed.get(other))
 					.filter((node): node is FigmaNodeSubset => !!node && node.parent?.id === inside.id);
@@ -197,18 +201,18 @@ export async function placeFrames(figma: FigmaSubset, data: ScriptData): Promise
 				made.y = y;
 				used.add(made.id);
 				placed.set(frame, made);
-				if (inside.id === home.id) madeHere.push(made);
+				if (inside.id === home?.id) madeHere.push(made);
 			}
 		}
 
-		if (how === 'made' || madeHere.length > 0) {
+		if (home && (fresh.section || madeHere.length > 0)) {
 			const right = Math.max(PADDING, ...madeHere.map((node) => node.x + node.width)) + PADDING;
 			const bottom = Math.max(PADDING, ...madeHere.map((node) => node.y + node.height)) + PADDING;
-			if (how === 'made') home.resizeWithoutConstraints(right, bottom);
+			if (fresh.section) home.resizeWithoutConstraints(right, bottom);
 			else home.resizeWithoutConstraints(Math.max(home.width, right), Math.max(home.height, bottom));
 		}
 
-		result.sections.push({ flowId: flow.id, nodeId: home.id, how });
+		if (home) result.sections.push({ flowId: flow.id, nodeId: home.id, how: fresh.section ? 'made' : how });
 		for (const screen of flow.screens) {
 			for (const frame of screen.frames) {
 				const node = placed.get(frame);
@@ -238,7 +242,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isNodeId = (value: unknown): value is string => typeof value === 'string' && nodeIdPattern.test(value);
 const hows = new Set(['made', 'found', 'reused']);
 
-/** What main accepts back: one frame per asked screen and variant, ids in `123:456` form, nothing else. Null otherwise. */
+/**
+ * What main accepts back: one frame per asked screen and variant, ids in `123:456` form, and a section for each flow
+ * that has a frame without a design to go beside. Nothing else. Null otherwise.
+ */
 export function checkedResult(data: ScriptData, value: unknown): ScriptResult | null {
 	if (!isRecord(value) || !Array.isArray(value.sections) || !Array.isArray(value.frames)) return null;
 	const nodeIds = new Set<string>();
@@ -266,8 +273,9 @@ export function checkedResult(data: ScriptData, value: unknown): ScriptResult | 
 	const checked: ScriptResult = { sections: [], frames: [] };
 	for (const flow of data.flows) {
 		const section = sections.get(flow.id);
-		if (!section) return null;
-		checked.sections.push(section);
+		// A flow whose frames all go beside designs may have no section: the script makes one only for a frame in it.
+		if (section) checked.sections.push(section);
+		else if (flow.screens.some((screen) => screen.frames.some((frame) => frame.designId === null))) return null;
 		for (const screen of flow.screens) {
 			for (const frame of screen.frames) {
 				const asked = frames.get(keyOf(flow.id, screen.id, frame.variant));

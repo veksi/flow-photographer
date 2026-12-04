@@ -1,7 +1,7 @@
 import { deniedMessage } from './figma-hook-plan.ts';
 
 /**
- * What `claude` runs for every Figma call of a placing run: `node figma-hook-entry.ts <runDir>`. Claude Code lets a call
+ * What `claude` runs for every Figma call of a placing run: `ELECTRON_RUN_AS_NODE=1 <the app's runtime> figma-hook-entry.ts <runDir>`. Claude Code lets a call
  * go on when a hook fails in any way but exit code 2 (a crash, a module that won't load, a closed pipe), so this entry
  * is the one place that turns every failure into exit 2, which blocks the call, with `deniedMessage` on stderr. The
  * hook itself loads only after the handlers are set. The only import that runs before them is `figma-hook-plan.ts`,

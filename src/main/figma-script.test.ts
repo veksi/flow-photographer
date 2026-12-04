@@ -463,3 +463,57 @@ test('checkedResult: a missing, extra or malformed id is refused', () => {
 		assert.equal(checkedResult(asked(), value), null);
 	}
 });
+
+test('script: a flow whose frames all go beside their designs makes no section', async () => {
+	const fake = fakeFigma();
+	const board = fake.add(fake.page('Shots'), 'FRAME', { name: 'Board', width: 9000, height: 3000 });
+	const home = fake.add(board, 'FRAME', { name: 'Home', x: 10, y: 20, width: 1440, height: 800 });
+	const profile = fake.add(board, 'FRAME', { name: 'Profile', x: 10, y: 1200, width: 1440, height: 800 });
+	fake.changes.length = 0;
+
+	const result = await runScript(
+		fake,
+		dataOf([
+			flowOf([
+				screenOf('s1', 1, 'Home', { designId: home.id }),
+				screenOf('s2', 2, 'Profile', { designId: profile.id }),
+			]),
+		])
+	);
+
+	assert.deepEqual(result.sections, []);
+	assert.equal(result.frames.length, 4);
+	assert.ok(result.frames.every((frame) => fake.node(frame.nodeId)?.parent?.id === board.id));
+	assert.deepEqual(
+		fake
+			.page('Shots')
+			.children.filter((node) => node.type === 'SECTION')
+			.map((node) => node.name),
+		[]
+	);
+});
+
+test('script: a flow with one frame beside its design and one not makes its section for the one', async () => {
+	const fake = fakeFigma();
+	const board = fake.add(fake.page('Shots'), 'FRAME', { name: 'Board', width: 9000, height: 3000 });
+	const home = fake.add(board, 'FRAME', { name: 'Home', x: 10, y: 20, width: 1440, height: 800 });
+
+	const result = await runScript(
+		fake,
+		dataOf([flowOf([screenOf('s1', 1, 'Home', { designId: home.id }), screenOf('s2', 2, 'Profile')])])
+	);
+
+	const sections = fake.page('Shots').children.filter((node) => node.type === 'SECTION');
+	assert.equal(sections.length, 1);
+	assert.deepEqual(result.sections, [{ flowId: 'f1', nodeId: sections[0].id, how: 'made' }]);
+	assert.equal(sections[0].children.length, 2);
+	assert.equal(board.children.length, 3);
+});
+
+test('checkedResult: a flow with every frame beside a design may come back with no section, any other may not', () => {
+	const beside = dataOf([flowOf([screenOf('s1', 1, 'Home', { designId: '1:9' })])]);
+	const noSection = { ...answer(), sections: [] };
+
+	assert.deepEqual(checkedResult(beside, noSection), noSection);
+	assert.equal(checkedResult(asked(), noSection), null);
+});

@@ -112,7 +112,6 @@ export function placementWork({
 			const taken = captures[key]?.captures;
 			const stored = Object.hasOwn(placed.frames, key) ? placed.frames[key] : undefined;
 			const link = Object.hasOwn(links, key) ? links[key] : undefined;
-			const designLink = link?.fileKey === fileKey ? link : null;
 			const compared = compareVariant(variants, taken, null);
 			const row = String(place).padStart(2, '0');
 			const frames: ScriptScreen['frames'] = [];
@@ -128,7 +127,8 @@ export function placementWork({
 
 				if (known && known.sha256 === entry.sha256) continue;
 
-				const linked = designLink !== null && variant.name === compared?.name;
+				// Linked whatever file the design is in; only a design in this file can have its frame beside it.
+				const linked = link !== undefined && variant.name === compared?.name;
 
 				frames.push({
 					variant: variant.name,
@@ -136,7 +136,7 @@ export function placementWork({
 					width: entry.width,
 					height: entry.height,
 					knownId: known?.nodeId ?? null,
-					designId: linked ? designLink.nodeId : null,
+					designId: linked && link.fileKey === fileKey ? link.nodeId : null,
 				});
 				planned.push({
 					ref: { flowId: flow.id, screenId: screen.id },

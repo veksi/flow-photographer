@@ -39,24 +39,31 @@ function usageLine(usage: RunUsage | undefined): string[] {
 	return [parts.join(' · ')];
 }
 
+/** `text` ending in exactly one full stop. */
+const sentence = (text: string) => `${text.replace(/\.+$/, '')}.`;
+
 /**
- * How placing the screenshots in Figma ended, as one line. The reasons from main end in a full stop, except a partial
- * placement's, which is a fragment.
+ * How placing the screenshots in Figma ended, as one line ending in one full stop, whatever the reason ends with. A
+ * placement the app stopped carries the reason it gives, and says how far it got.
  */
 export function figmaLine({ state, placed, total, reason }: FigmaPlacementResult): string {
 	switch (state) {
 		case 'placed':
 			return `Placed ${plural(placed, 'screenshot')} in Figma.`;
 		case 'partial':
-			return reason ? `Placed ${placed} of ${total} in Figma: ${reason}.` : `Placed ${placed} of ${total} in Figma.`;
+			return reason
+				? `Placed ${placed} of ${total} in Figma: ${sentence(reason)}`
+				: `Placed ${placed} of ${total} in Figma.`;
 		case 'cancelled':
-			return `Placing in Figma cancelled: placed ${placed} of ${total}.`;
+			return reason
+				? `${sentence(reason)} Placed ${placed} of ${total} in Figma.`
+				: `Placing in Figma cancelled: placed ${placed} of ${total}.`;
 		case 'skipped':
-			return reason ?? 'Not placed in Figma.';
+			return reason ? sentence(reason) : 'Not placed in Figma.';
 		case 'failed':
 			if (!reason) return 'Not placed in Figma.';
 
-			return reason.startsWith('Not placed') ? reason : `Not placed in Figma: ${reason}`;
+			return reason.startsWith('Not placed') ? sentence(reason) : `Not placed in Figma: ${sentence(reason)}`;
 	}
 }
 

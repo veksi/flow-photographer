@@ -322,12 +322,12 @@ test('placementWork: the page id is the link node id, or null for a link with no
 	);
 });
 
-test('placementWork: a design link in another file gets no side-by-side', () => {
+test('placementWork: a design link in another file gets no side-by-side, but its picture is linked', () => {
 	const flows = [flowOf('f1', [screenOf('s1')])];
 	const work = plan(flows, { links: { [key('f1', 's1')]: link('9:9', oldKey) } });
 
 	assert.equal(dataOfBatch(work!.batches[0]!.code).flows[0]?.screens[0]?.frames[0]?.designId, null);
-	assert.equal(work!.batches[0]!.pictures[0]!.linked, false);
+	assert.equal(work!.batches[0]!.pictures[0]!.linked, true);
 });
 
 test('placementWork: only the compared variant goes beside the design frame', () => {

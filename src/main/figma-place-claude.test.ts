@@ -6,14 +6,23 @@ import { fallbackPrefix, figmaPlaceTools } from './figma-tools.ts';
 const prefixes = [fallbackPrefix, 'mcp__plugin_figma_figma__'];
 const tools = prefixes.flatMap((prefix) => figmaPlaceTools.map((tool) => prefix + tool));
 const argsFor = (options: Partial<Parameters<typeof placeArgs>[0]> = {}) =>
-	placeArgs({ prompt: 'p', runDir: '/tmp/run x', tools, prefixes, allowRules: [], model: 'haiku', ...options });
+	placeArgs({
+		prompt: 'p',
+		runDir: '/tmp/run x',
+		execPath: '/usr/bin/node',
+		tools,
+		prefixes,
+		allowRules: [],
+		model: 'haiku',
+		...options,
+	});
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 const settingsOf = (args: string[]) => JSON.parse(valueAfter(args, '--settings'));
 
 test('placeArgs: only the three tools, no built-ins, user sources, the hook from the app folder', () => {
 	const args = argsFor();
 	const settings = settingsOf(args);
-	const command = `node ${shellQuote(hookPath)} '/tmp/run x'`;
+	const command = `ELECTRON_RUN_AS_NODE=1 '/usr/bin/node' ${shellQuote(hookPath)} '/tmp/run x'`;
 
 	assert.deepEqual(args.slice(0, 2), ['-p', 'p']);
 	assert.equal(valueAfter(args, '--model'), 'haiku');
@@ -84,4 +93,14 @@ test('placePrompt: holds the file key, batch names and counts, never screen or f
 	assert.match(prompt, /code set to exactly "flow-photographer batch 1"[^\n]*count 4,/);
 	assert.match(prompt, /code set to exactly "flow-photographer batch 2"[^\n]*count 1,/);
 	assert.doesNotMatch(prompt, /Home|Onboarding/);
+});
+
+test("placeArgs: the hook runs on the app's own runtime, with every part single-quoted", () => {
+	const command = settingsOf(argsFor({ execPath: "/Apps/Flow Photographer's/Electron", runDir: "/tmp/it's here" }))
+		.hooks.PreToolUse[0].hooks[0].command;
+
+	assert.equal(
+		command,
+		`ELECTRON_RUN_AS_NODE=1 '/Apps/Flow Photographer'\\''s/Electron' ${shellQuote(hookPath)} '/tmp/it'\\''s here'`
+	);
 });

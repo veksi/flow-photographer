@@ -228,3 +228,36 @@ test('summaryLines puts the Figma line right after the first line', () => {
 	]);
 	expect(summaryLines(summary())).toHaveLength(1);
 });
+
+test('figmaLine: every line ends with exactly one full stop, whatever the reason ends with', () => {
+	const denied = "Claude tried a Figma call the app didn't plan; nothing more was placed.";
+
+	expect(figmaLine(figma({ state: 'partial', placed: 3, reason: denied }))).toBe(`Placed 3 of 12 in Figma: ${denied}`);
+	expect(figmaLine(figma({ state: 'partial', placed: 3, reason: 'the upload failed..' }))).toBe(
+		'Placed 3 of 12 in Figma: the upload failed.'
+	);
+	expect(figmaLine(figma({ state: 'failed', placed: 0, reason: 'Figma said no' }))).toBe(
+		'Not placed in Figma: Figma said no.'
+	);
+	expect(figmaLine(figma({ state: 'failed', placed: 0, reason: 'Figma said no.' }))).toBe(
+		'Not placed in Figma: Figma said no.'
+	);
+	expect(figmaLine(figma({ state: 'failed', placed: 0, reason: 'Not placed in Figma: it broke' }))).toBe(
+		'Not placed in Figma: it broke.'
+	);
+	expect(figmaLine(figma({ state: 'skipped', placed: 0, reason: 'The project has no Figma page' }))).toBe(
+		'The project has no Figma page.'
+	);
+	expect(figmaLine(figma({ state: 'skipped', placed: 0, reason: 'Nothing to do..' }))).toBe('Nothing to do.');
+});
+
+test('figmaLine: a placement the app stopped shows why, with how far it got', () => {
+	const stopped = 'Your Claude use rose by 40% of the 5-hour limit during this run, so it was stopped.';
+
+	expect(figmaLine(figma({ state: 'cancelled', placed: 4, reason: stopped }))).toBe(
+		`${stopped} Placed 4 of 12 in Figma.`
+	);
+	expect(figmaLine(figma({ state: 'cancelled', placed: 0, reason: null }))).toBe(
+		'Placing in Figma cancelled: placed 0 of 12.'
+	);
+});

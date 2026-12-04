@@ -236,9 +236,14 @@ async function setup(t: TestContext, options: Options = {}) {
 
 	const learned: { prefixes: string[]; offered: string[] }[] = [];
 	const worked: string[] = [];
+	const allowedCalls: ({ list?: boolean } | undefined)[] = [];
 	const figma: FigmaTools = {
 		check: async () => options.check ?? { state: 'connected', server: 'claude.ai Figma' },
-		allowed: async (names = ['create_session']) => offeredTools(names),
+		allowed: async (names = ['create_session'], listOptions) => {
+			allowedCalls.push(listOptions);
+
+			return offeredTools(names);
+		},
 		learn: async (prefixes, offered) => {
 			learned.push({ prefixes, offered });
 
@@ -289,6 +294,7 @@ async function setup(t: TestContext, options: Options = {}) {
 		store,
 		figma,
 		dataDir,
+		execPath: process.execPath,
 		settings: async () => defaultSettings,
 		usage: options.usage ?? noUsage,
 		runClaude,
@@ -320,6 +326,7 @@ async function setup(t: TestContext, options: Options = {}) {
 		design,
 		captures,
 		learned,
+		allowedCalls,
 		worked,
 		calls,
 		posted,
@@ -527,7 +534,7 @@ test('placer: a screenshot over 10 MB is left out, the rest placed', async (t) =
 
 	await writeFile(s.files[0], Buffer.alloc(maxImageBytes + 1));
 
-	assertEnded(await s.place(), { state: 'partial', placed: 1, total: 2, reason: 'over 10 MB' });
+	assertEnded(await s.place(), { state: 'partial', placed: 1, total: 2, reason: 'a screenshot is over 10 MB' });
 	assert.deepEqual(
 		s.posted.map(({ bytes }) => sha256(bytes)),
 		[sha256(s.pngs[1])]
@@ -553,7 +560,7 @@ test('placer: a screenshot gone from the folder is left out, the rest placed', a
 
 	await rm(s.files[1]);
 
-	assertEnded(await s.place(), { state: 'partial', placed: 1, total: 2, reason: 'a screenshot file was gone' });
+	assertEnded(await s.place(), { state: 'partial', placed: 1, total: 2, reason: 'a screenshot file is missing' });
 	assert.deepEqual(Object.values(await stored(s)), [sha256(s.pngs[0]), null]);
 });
 
@@ -672,7 +679,34 @@ test('placer: a script that throws leaves its pictures out', async (t) => {
 		},
 	});
 
-	assertEnded(await s.place(), { state: 'failed', placed: 0, total: 2, reason: "Figma couldn't make the frames" });
+	assertEnded(await s.place(), { state: 'failed', placed: 0, total: 2, reason: 'Error: the script failed' });
+});
+
+test('placer: a script error is shortened to its first sentence, without a stack or a Figma debug id', async (t) => {
+	const cases: [string, string][] = [
+		[
+			'Error: boom\n    at <anonymous> (made-up-source:1:1)\n\nFigma Debug UUID: 00000000-0000-0000-0000-000000000000',
+			'Error: boom',
+		],
+		['Error: boom Figma Debug UUID: 00000000-0000-0000-0000-000000000000', 'Error: boom'],
+		[`Error: ${'x'.repeat(300)}`, `Error: ${'x'.repeat(113)}`],
+	];
+
+	for (const [text, reason] of cases) {
+		const s = await setup(t, {
+			play: async (call) => {
+				call.line(connectedInit);
+				call.say('use_figma', { sessionId: 's-1', fileKey, code: call.plan.batches[0].name }, text, {
+					isError: true,
+					asString: true,
+				});
+
+				return ok;
+			},
+		});
+
+		assertEnded(await s.place(), { state: 'failed', placed: 0, total: 2, reason });
+	}
 });
 
 const pluginTools = ['create_session', 'use_figma', 'upload_assets'].map((name) => pluginPrefix + name);
@@ -715,6 +749,29 @@ test('placer: a run whose init shows no claude.ai connector is skipped, without 
 		assert.deepEqual(hub.lines, []);
 		// The meter is closed, so the window doesn't wait for a run that is over.
 		assert.ok(hub.live.length === 0 || hub.live.at(-1)?.done === true);
+	}
+});
+
+test('placer: a connector that needs sign-in or failed is skipped like an absent one, without a retry or usage', async (t) => {
+	for (const status of ['needs-auth', 'failed', 'disabled']) {
+		const hub = memoryHub();
+		const s = await setup(t, {
+			usage: hub.hub,
+			play: async (call) => {
+				call.line(initLine({ servers: [{ name: 'claude.ai Figma', status }], tools: [] }));
+
+				return call.signal.aborted ? stopped : ok;
+			},
+		});
+
+		assertEnded(await s.place(), {
+			state: 'skipped',
+			placed: 0,
+			total: 2,
+			reason: 'Not placed in Figma: connect Figma to Claude (claude.ai, Settings, Connectors).',
+		});
+		assert.equal(s.calls.length, 1, status);
+		assert.deepEqual(hub.lines, [], status);
 	}
 });
 
@@ -766,8 +823,10 @@ test('connectorState: absent, not ready and ready from an init line', () => {
 
 	assert.equal(connectorState(ai('connected'), prefixes), 'ready');
 	assert.equal(connectorState(ai('pending'), prefixes), 'not-ready');
-	assert.equal(connectorState(ai('needs-auth'), prefixes), 'not-ready');
-	assert.equal(connectorState(ai('failed'), prefixes), 'not-ready');
+	// Signed out, failed or anything else: trying again cannot help, so it counts as no connector.
+	assert.equal(connectorState(ai('needs-auth'), prefixes), 'absent');
+	assert.equal(connectorState(ai('failed'), prefixes), 'absent');
+	assert.equal(connectorState(ai('disabled'), prefixes), 'absent');
 	// Connected, but a place tool is missing.
 	assert.equal(connectorState(ai('connected', placeTools.slice(1).map(tool)), prefixes), 'not-ready');
 	// No claude.ai connector among the servers.
@@ -901,7 +960,7 @@ test('placer: a good run logs one done row', async (t) => {
 	);
 });
 
-test('placer: linked lists the placed screens with a design link in this file', async (t) => {
+test('placer: linked lists the placed screens with a design link', async (t) => {
 	const s = await setup(t, { linked: true });
 	const result = await s.place();
 
@@ -919,14 +978,14 @@ test('placer: linked lists the placed screens with a design link in this file', 
 	assert.deepEqual(partial?.linked, []);
 });
 
-test('placer: a design link in another file does not count', async (t) => {
+test('placer: a design link in another file still counts as linked', async (t) => {
 	const s = await setup(t);
 	const parsed = parseDesignLink(`https://www.figma.com/design/${otherFileKey}/Other?node-id=1-2`);
 
 	assert.ok(parsed.ok);
 	await s.design.link(s.project.id, s.refs[0], parsed.link);
 
-	assert.deepEqual((await s.place())?.linked, []);
+	assert.deepEqual((await s.place())?.linked, [s.refs[0]]);
 });
 
 test('placer: the run folder holds only the plan, is private, and is removed afterwards', async (t) => {
@@ -1020,7 +1079,7 @@ test('placer: a run that ends without placing everything is partial, naming what
 		state: 'failed',
 		placed: 0,
 		total: 2,
-		reason: 'Claude stopped before placing them',
+		reason: 'Claude ended before placing the rest',
 	});
 	// The frames were made and kept: the next run puts the pictures in them.
 	assert.deepEqual(Object.values(await stored(s)), [null, null]);
@@ -1212,4 +1271,101 @@ test('placer: the total is reported as (0, total) before Claude runs', async (t)
 
 	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
 	assert.deepEqual(seenBeforeRun, [[0, 2]]);
+});
+
+test('placer: the tools are asked for without claude mcp list', async (t) => {
+	const s = await setup(t);
+
+	await s.place();
+
+	assert.deepEqual(s.allowedCalls, [{ list: false }]);
+});
+
+/** 31 screens in two widths are 62 pictures: two batches, 60 and 2. */
+const twoBatches: Options = {
+	screens: 31,
+	variants: { widths: [1440, 390], themes: ['light'], languages: [] },
+};
+
+/** Waits until the placement has reported `count` pictures placed: Claude's next call comes seconds later. */
+async function untilPlaced(s: { progress: [number, number][] }, count: number) {
+	while ((s.progress.at(-1)?.[0] ?? 0) < count) await new Promise((resolve) => setTimeout(resolve, 2));
+}
+
+test('placer: a denial after the first batch was placed is partial, with the denial as its reason', async (t) => {
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		...twoBatches,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(s, 60);
+			call.say(
+				'use_figma',
+				{ sessionId: 's-1', fileKey, code: 'figma.root.remove()' },
+				`PreToolUse:${tool('use_figma')} hook error: ${deniedMessage}`,
+				{ isError: true, asString: true }
+			);
+
+			return call.signal.aborted ? stopped : ok;
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'partial', placed: 60, total: 62, reason: deniedMessage });
+});
+
+test('placer: a mismatch or a crash after pictures were placed is partial', async (t) => {
+	const mismatch: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		...twoBatches,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(mismatch, 60);
+			makeFrames(call, 1, { sections: [], frames: [] });
+
+			return call.signal.aborted ? stopped : ok;
+		},
+	});
+
+	assertEnded(await mismatch.place(), {
+		state: 'partial',
+		placed: 60,
+		total: 62,
+		reason: "Figma's answer didn't match what the app asked for.",
+	});
+
+	const crashed: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		...twoBatches,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(crashed, 60);
+
+			return { ok: false, code: 1, stdout: '', stderr: 'Error: boom\n' };
+		},
+	});
+
+	assertEnded(await crashed.place(), {
+		state: 'partial',
+		placed: 60,
+		total: 62,
+		reason: "Claude couldn't place the screenshots in Figma: Error: boom",
+	});
+});
+
+test('placer: a failure with nothing placed is still failed', async (t) => {
+	const s = await setup(t, {
+		...twoBatches,
+		play: async (call) => {
+			call.line(connectedInit);
+
+			return { ok: false, code: 1, stdout: '', stderr: 'Error: boom\n' };
+		},
+	});
+
+	assertEnded(await s.place(), {
+		state: 'failed',
+		placed: 0,
+		total: 62,
+		reason: "Claude couldn't place the screenshots in Figma: Error: boom",
+	});
 });

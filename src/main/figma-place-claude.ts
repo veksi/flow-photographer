@@ -42,6 +42,7 @@ Call no other tool. If a call is refused or fails, stop and say so. When every c
 export function placeArgs({
 	prompt,
 	runDir,
+	execPath,
 	tools,
 	prefixes,
 	allowRules,
@@ -50,6 +51,8 @@ export function placeArgs({
 	prompt: string;
 	/** The temporary folder that holds the hook's plan; the hook is told only this path. */
 	runDir: string;
+	/** The runtime the hook runs on: the app's own (`process.execPath`), so it needs no `node` on the PATH. */
+	execPath: string;
 	/** Every allowed full tool name. */
 	tools: string[];
 	prefixes: string[];
@@ -57,7 +60,8 @@ export function placeArgs({
 	allowRules: string[];
 	model: ModelChoice;
 }): string[] {
-	const command = `node ${shellQuote(hookPath)} ${shellQuote(runDir)}`;
+	// Electron's binary runs the hook as plain node with this variable; a plain node ignores it.
+	const command = `ELECTRON_RUN_AS_NODE=1 ${shellQuote(execPath)} ${shellQuote(hookPath)} ${shellQuote(runDir)}`;
 	const hooks = [{ type: 'command', command }];
 	const useFigma = tools.filter((tool) => bareTool(tool) === 'use_figma');
 	const deny = [...new Set(figmaDenyRules({ prefixes, allowed: figmaPlaceTools, allowRules }))];

@@ -242,3 +242,31 @@ test('allowed: the place tools under every known prefix', async () => {
 		'mcp__plugin_figma_figma__use_figma',
 	]);
 });
+
+test('allowed without the list never runs claude mcp list, and offers the fallback and the learned prefixes', async () => {
+	let listed = 0;
+	const figma = createFigmaTools({
+		dataDir: await freshDir(),
+		runList: async () => {
+			listed += 1;
+
+			return listOf(pluginLine);
+		},
+	});
+
+	assert.deepEqual(await figma.allowed(figmaPlaceTools, { list: false }), [
+		`${fallbackPrefix}create_session`,
+		`${fallbackPrefix}upload_assets`,
+		`${fallbackPrefix}use_figma`,
+	]);
+
+	await figma.learn(['mcp__team_Figma__'], []);
+
+	assert.deepEqual(
+		await figma.allowed(figmaPlaceTools, { list: false }),
+		[fallbackPrefix, 'mcp__team_Figma__'].flatMap((prefix) => figmaPlaceTools.map((tool) => prefix + tool)).sort()
+	);
+	assert.equal(listed, 0);
+	assert.ok((await figma.allowed(figmaPlaceTools)).includes('mcp__plugin_figma_figma__use_figma'));
+	assert.equal(listed, 1);
+});
