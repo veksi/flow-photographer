@@ -78,7 +78,7 @@ Two changes restart change detection, because the files the app compares are no 
 
 ## Screenshots in Figma
 
-When a run ends and the project has a Figma page, the app puts the new and changed screenshots on that page. You don't open Figma or run a plugin. The pictures are there when the run ends. The screenshot folder stays the record, with or without a Figma page.
+When a run ends and the project has a Figma page, the app puts the new and changed screenshots on that page. A run you cancel, or one the app stops at the usage limit, places nothing. You don't open Figma or run a plugin. The pictures are there when the run ends. The screenshot folder stays the record, with or without a Figma page.
 
 - **Where they go.** Each flow gets a section named after the flow. In it, each screen is a row, in the flow's order, and each variant is a frame in that row. A frame is named `NN Screen name · variant`, where NN is the screen's place in its flow, as in the screenshot folder.
 - **Side by side.** A screen linked to a design frame in the same Figma file gets its compared variant right of the design frame instead, so the two sit together on the canvas. A design frame in another file gets no side-by-side. A screen first placed before it was linked stays in its section.
@@ -95,11 +95,11 @@ Claude never writes its own Figma code and never sees the pictures. The app owns
 
 The check drops any parameter the app didn't plan. If Claude tries anything else, or the check itself fails, the call is blocked and the placing stops. Nothing is deleted or moved: the app never deletes a frame or section, never moves one it didn't just make, and a screen you delete in the app keeps its frame in Figma.
 
-While it places, the capture status shows "Placing in Figma" with its progress, a usage meter and **Cancel**, which stops placing and keeps the screenshots. No other capture starts until placing ends. The run summary then says "Placed 12 screenshots in Figma." or why some were left out, which the next run in that scope tries again. A failed placing never fails the run. **Open page** opens the project's Figma page. In the flow editor, a placed screen's ⋯ menu and the screenshot viewer have **Open in Figma**, which opens that variant's frame.
+While it places, the capture status shows "Placing in Figma" with its progress, a usage meter and **Cancel**, which stops placing and keeps the screenshots. No other capture starts until placing ends. The run summary then says "Placed 12 screenshots in Figma." or why some were left out, which the next run in that scope tries again. A failed placing never fails the run. **Open page** opens the project's Figma page, and it appears only when something was placed. A placed screen has **Open in Figma** in its ⋯ menu in the flow editor, which opens the frame of the variant a comparison uses. The screenshot viewer has the same button, and it opens the frame of the variant it shows.
 
 **Compare linked screens (N)** appears in the summary when N screens this placement placed are linked to a design. It runs the comparison from Design vs build for each, one after another. It runs only when you click it, and **Cancel** stops the rest.
 
-The frame ids are in `figma/<project id>.json`, next to `projects.json`. They stay on this Mac: no share carries them. Changing the project's Figma page starts fresh, and a second Mac finds the frames by name instead of making copies.
+The frame ids are in `figma/<project id>.json`, next to `projects.json`. They stay on this Mac: no share carries them. Changing the project's Figma file starts fresh, and a second Mac finds the frames by name instead of making copies.
 
 ## Keeping screenshots up to date
 
