@@ -1369,3 +1369,72 @@ test('placer: a failure with nothing placed is still failed', async (t) => {
 		reason: "Claude couldn't place the screenshots in Figma: Error: boom",
 	});
 });
+
+test('placer: a denial after every picture was placed is still placed', async (t) => {
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(s, 2);
+			call.say(
+				'use_figma',
+				{ sessionId: 's-1', fileKey, code: 'figma.root.remove()' },
+				`PreToolUse:${tool('use_figma')} hook error: ${deniedMessage}`,
+				{ isError: true, asString: true }
+			);
+
+			return call.signal.aborted ? stopped : ok;
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+});
+
+test('placer: Claude failing to run after every picture was placed is still placed, and logs a done row', async (t) => {
+	const hub = memoryHub();
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		usage: hub.hub,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(s, 2);
+
+			return { ok: false, code: 1, stdout: '', stderr: 'Error: boom\n' };
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+	assert.equal(hub.lines[0]?.outcome, 'done');
+});
+
+test('placer: an unexpected error after some pictures were placed is partial, after all of them placed', async (t) => {
+	const some: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		...twoBatches,
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(some, 60);
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	assertEnded(await some.place(), {
+		state: 'partial',
+		placed: 60,
+		total: 62,
+		reason: "Couldn't place the screenshots in Figma.",
+	});
+
+	const all: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			await untilPlaced(all, 2);
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	assertEnded(await all.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+});

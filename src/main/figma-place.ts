@@ -179,6 +179,16 @@ export function createFigmaPlacer({
 		linked: tally.placed.filter((picture) => picture.linked).map((picture) => picture.ref),
 	});
 
+	/**
+	 * How a failure ends: everything placed is `placed` (nothing is left out), some is `partial` with the failure as its
+	 * reason, none is `failed`.
+	 */
+	const failedResult = (tally: Tally, reason: string): FigmaPlacementResult => {
+		if (tally.total > 0 && tally.placed.length >= tally.total) return result('placed', tally, null);
+
+		return result(tally.placed.length > 0 ? 'partial' : 'failed', tally, reason);
+	};
+
 	async function placeWork(
 		work: PlacementWork,
 		{
@@ -456,9 +466,7 @@ export function createFigmaPlacer({
 			const stopped = stoppedEnd(followed);
 			let ended: FigmaPlacementResult;
 
-			/** A failure that came after pictures were placed leaves those placed: partial, with the failure as its reason. */
-			const failed = (reason: string) =>
-				result(tally.placed.length > 0 && tally.placed.length < work.total ? 'partial' : 'failed', tally, reason);
+			const failed = (reason: string) => failedResult(tally, reason);
 
 			if (failure) ended = failed(failure);
 			else if (missing) ended = result('skipped', tally, skipReason);
@@ -533,7 +541,7 @@ export function createFigmaPlacer({
 
 				return await placeWork(work, input, tally);
 			} catch {
-				return result('failed', tally, unexpectedFailure);
+				return failedResult(tally, unexpectedFailure);
 			}
 		},
 	};
