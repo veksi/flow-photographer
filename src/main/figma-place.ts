@@ -430,6 +430,12 @@ export function createFigmaPlacer({
 					await figma.learn(prefixesFromDenials(run.stdout), offered);
 
 					return { run, stoppedFor };
+				} catch (error) {
+					// The run erred: stop the uploads under way, and wait for them, so nothing is placed after this returns.
+					controller.abort();
+					await Promise.allSettled(uploads);
+
+					throw error;
 				} finally {
 					controller.signal.removeEventListener('abort', stop);
 				}

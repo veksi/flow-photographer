@@ -1523,3 +1523,57 @@ test('placer: a write of when Figma last worked that fails does not spoil a plac
 		['done']
 	);
 });
+
+test('placer: a run that errs aborts its pending upload and waits for it, so nothing is placed after place() returns', async (t) => {
+	const hub = memoryHub();
+	let release = (_sent: boolean) => {};
+	let pendingPosts = 0;
+	let postedCount = 0;
+	let abortedAtPost: boolean | null = null;
+	const s: Awaited<ReturnType<typeof setup>> = await setup(t, {
+		usage: hub.hub,
+		// The first picture is posted at once; the second post waits until the test releases it, or for an abort.
+		post: async (_url, _bytes, signal) => {
+			postedCount += 1;
+			if (postedCount === 1) return true;
+
+			pendingPosts += 1;
+
+			const sent = await new Promise<boolean>((resolve) => {
+				release = resolve;
+				signal.addEventListener('abort', () => resolve(false), { once: true });
+			});
+
+			abortedAtPost = signal.aborted;
+
+			return sent;
+		},
+		play: async (call) => {
+			call.line(connectedInit);
+			uploadFrames(call, makeFrames(call, 0));
+			// The second picture's post is in flight; the run dies under it.
+			while (pendingPosts === 0) await new Promise((resolve) => setTimeout(resolve, 2));
+
+			throw new Error('spawn failed');
+		},
+	});
+
+	const result = await s.place();
+	const progressAtReturn = s.progress.length;
+	const storedAtReturn = await stored(s);
+
+	// Whatever is still pending now would be placed after the result was taken.
+	release(true);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+
+	// Only the picture whose post succeeded before the throw counts, and the error is not a cancel.
+	assertEnded(result, { state: 'partial', placed: 1, total: 2, reason: "Couldn't place the screenshots in Figma." });
+	assert.equal(abortedAtPost, true);
+	assert.equal(s.progress.length, progressAtReturn);
+	assert.deepEqual(await stored(s), storedAtReturn);
+	assert.equal(Object.values(storedAtReturn).filter(Boolean).length, 1);
+	assert.deepEqual(
+		hub.lines.map((line) => line.outcome),
+		['done']
+	);
+});
