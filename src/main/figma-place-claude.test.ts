@@ -24,7 +24,8 @@ test('placeArgs: only the three tools, no built-ins, user sources, the hook from
 	assert.equal(valueAfter(args, '--setting-sources'), 'user');
 	assert.ok(args.includes('--no-session-persistence'));
 	assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', hooks: [{ type: 'command', command }] }]);
-	assert.match(hookPath, /\/src\/main\/figma-hook\.ts$/);
+	assert.equal(settings.disableAllHooks, false);
+	assert.match(hookPath, /\/src\/main\/figma-hook-entry\.ts$/);
 });
 
 test('placeArgs: the result of use_figma is recorded by a PostToolUse hook on its names only', () => {

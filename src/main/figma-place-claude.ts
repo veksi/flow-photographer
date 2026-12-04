@@ -1,9 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import type { ModelChoice } from '../shared/types.ts';
 import { effortFor, streamArgs } from './claude.ts';
-import { figmaDenyRules, figmaPlaceTools } from './figma-tools.ts';
-import type { ScriptData } from './figma-script.ts';
 import { bareTool } from './figma-stream.ts';
+import { figmaDenyRules, figmaPlaceTools } from './figma-tools.ts';
 
 /**
  * Claude's part of placing screenshots in Figma: the arguments for `claude -p`, the prompt, and what the hook that
@@ -12,20 +11,7 @@ import { bareTool } from './figma-stream.ts';
  * the file key, the batch names and the picture counts, and nothing else.
  */
 
-/** What the hook reads from the run folder: written by main only, before the run starts. */
-export interface HookPlan {
-	fileKey: string;
-	/** Full tool names allowed, by bare name. */
-	tools: Record<(typeof figmaPlaceTools)[number], string[]>;
-	batches: { name: string; code: string; data: ScriptData }[];
-}
-
-export const hookPlanFile = 'plan.json';
-
-/** What the placement fails with. A hook's refusal reaches the stream as `PreToolUse:<tool> hook error: <this>`. */
-export const deniedMessage = "Claude tried a Figma call the app didn't plan; nothing more was placed.";
-
-export const hookPath = fileURLToPath(new URL('./figma-hook.ts', import.meta.url));
+export const hookPath = fileURLToPath(new URL('./figma-hook-entry.ts', import.meta.url));
 
 /** Single-quoted for the shell `claude` runs hooks with. */
 export function shellQuote(text: string): string {
@@ -89,6 +75,8 @@ export function placeArgs({
 		'--settings',
 		JSON.stringify({
 			permissions: { deny },
+			// The designer's own settings could switch every hook off, and the run would go unchecked.
+			disableAllHooks: false,
 			hooks: {
 				// Every call is checked; the result of a script is recorded for the upload that follows it.
 				PreToolUse: [{ matcher: '*', hooks }],

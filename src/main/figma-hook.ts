@@ -1,19 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isRecord } from '../shared/is-record.ts';
-import { deniedMessage, hookPlanFile } from './figma-place-claude.ts';
-import type { HookPlan } from './figma-place-claude.ts';
+import { deniedMessage, figmaPlaceTools, hookPlanFile } from './figma-hook-plan.ts';
+import type { HookPlan } from './figma-hook-plan.ts';
 import { checkedResult } from './figma-script.ts';
-import { figmaPlaceTools } from './figma-tools.ts';
 import { writeAtomic } from './storage.ts';
 
 /**
- * The hook `claude` runs (`node figma-hook.ts <runDir>`) around every Figma call of a placing run, so Claude keeps to
+ * The hook `figma-hook-entry.ts` runs (`node figma-hook-entry.ts <runDir>`) around every Figma call of a placing run, so Claude keeps to
  * the app's plan. Before a call (PreToolUse) it swaps each batch name in `use_figma`'s `code` for the batch's real script,
  * and allows `upload_assets` only with the frame ids that batch's script returned. After a `use_figma` call
  * (PostToolUse) it writes what the script ran and returned to `<runDir>/returned.json`, which the next `upload_assets`
  * check reads: the run keeps no transcript (`--no-session-persistence`). It reads `plan.json` and `returned.json` from
- * the run folder and nothing else, and loads no Electron module.
+ * the run folder and nothing else. Its imports are `node:` modules, `figma-hook-plan.ts`, `figma-script.ts` and
+ * `storage.ts`: never Electron, `claude.ts`, `run.ts` or `figma-tools.ts`. Every call it allows is answered with
+ * `updatedInput` holding only the planned keys, so a parameter the app didn't plan never reaches the connector.
  */
 
 export type HookAnswer =
@@ -53,6 +54,23 @@ function sameIds(asked: unknown, returned: string[]): boolean {
 	return Array.isArray(asked) && asked.length === returned.length && asked.every((id, index) => id === returned[index]);
 }
 
+/**
+ * The planned keys of an input and nothing else. `sessionId` (when `needsSession`) and `fileKey` must be strings and
+ * `description` a string when present; null otherwise.
+ */
+function plannedKeys(input: Record<string, unknown>, needsSession: boolean): Record<string, unknown> | null {
+	const { sessionId, fileKey, description } = input;
+
+	if (typeof fileKey !== 'string' || (description !== undefined && typeof description !== 'string')) return null;
+	if (needsSession && typeof sessionId !== 'string') return null;
+
+	return {
+		...(needsSession ? { sessionId } : {}),
+		fileKey,
+		...(description === undefined ? {} : { description }),
+	};
+}
+
 /** One PreToolUse decision. `returned` is what the last `use_figma` call returned, if any ran. */
 export function decide(
 	plan: HookPlan,
@@ -65,13 +83,17 @@ export function decide(
 
 	if (!tool || !isRecord(toolInput) || toolInput.fileKey !== plan.fileKey) return deny();
 
-	if (tool === 'create_session') return { decision: 'allow' };
+	// `updatedInput` replaces the whole input: the planned keys only, so an extra parameter is dropped.
+	const kept = plannedKeys(toolInput, tool !== 'create_session');
+
+	if (!kept) return deny();
+
+	if (tool === 'create_session') return { decision: 'allow', updatedInput: kept };
 
 	if (tool === 'use_figma') {
 		const batch = plan.batches.find((candidate) => candidate.name === toolInput.code);
 
-		// `updatedInput` replaces the whole input, so the other fields are copied.
-		return batch ? { decision: 'allow', updatedInput: { ...toolInput, code: batch.code } } : deny();
+		return batch ? { decision: 'allow', updatedInput: { ...kept, code: batch.code } } : deny();
 	}
 
 	if (!returned) return deny();
@@ -92,7 +114,12 @@ export function decide(
 
 	const ids = result.frames.map((frame) => frame.nodeId);
 
-	return sameIds(toolInput.nodeIds, ids) && toolInput.count === ids.length ? { decision: 'allow' } : deny();
+	// `upload_assets` takes no description.
+	const { sessionId, fileKey } = kept;
+
+	return sameIds(toolInput.nodeIds, ids) && toolInput.count === ids.length
+		? { decision: 'allow', updatedInput: { sessionId, fileKey, count: ids.length, nodeIds: ids } }
+		: deny();
 }
 
 const preToolUse = (answer: HookAnswer) =>
@@ -165,6 +192,14 @@ async function readStdin(): Promise<string> {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
-if (import.meta.main) {
-	process.stdout.write((await answerFor(process.argv[2] ?? '', await readStdin())) + '\n');
+/**
+ * The hook: reads the call from stdin and prints the answer. Resolves once the answer is written, and rejects when it
+ * can't be, so the entry can block the call instead of leaving it unchecked.
+ */
+export async function main(runDir: string): Promise<void> {
+	const answer = await answerFor(runDir, await readStdin());
+
+	await new Promise<void>((resolve, reject) => {
+		process.stdout.write(answer + '\n', (error) => (error ? reject(error) : resolve()));
+	});
 }

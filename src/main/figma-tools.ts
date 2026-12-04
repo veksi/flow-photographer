@@ -18,11 +18,7 @@ import { createQueue, readStored, writeAtomic } from './storage.ts';
  */
 export const figmaCompareTools = ['create_session', 'get_screenshot', 'get_metadata'] as const;
 
-/**
- * The connector's tools placing screenshots calls: `create_session` opens the file, `use_figma` makes the frames and
- * `upload_assets` takes the pictures.
- */
-export const figmaPlaceTools = ['create_session', 'use_figma', 'upload_assets'] as const;
+export { figmaPlaceTools } from './figma-hook-plan.ts';
 
 /**
  * Every other tool of the claude.ai Figma connector. A run denies them all but its own, so a Figma server the designer
