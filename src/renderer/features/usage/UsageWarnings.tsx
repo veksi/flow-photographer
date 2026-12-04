@@ -17,6 +17,8 @@ export function UsageWarnings() {
 		scan: () => bridge.cancelScan(),
 		capture: () => bridge.cancelCapture(),
 		review: () => bridge.cancelDesignReview(),
+		// Placing runs inside a capture run; Task 10 gives it its own cancel.
+		figma: () => bridge.cancelCapture(),
 	};
 
 	if (!warnings.length) return null;

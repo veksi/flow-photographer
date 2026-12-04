@@ -170,3 +170,13 @@ export function uploadsText(entries: { url: string; nodeId: string }[]): string 
 		instructions: 'Upload each picture by POSTing it to its address. Each address is used once.',
 	});
 }
+
+/** The `system`/`init` line that opens a run: the MCP servers and their status, and the tools Claude has. */
+export function initLine({ servers, tools }: { servers: { name: string; status: string }[]; tools: string[] }): string {
+	return JSON.stringify({
+		type: 'system',
+		subtype: 'init',
+		tools,
+		mcp_servers: servers.map(({ name, status }) => ({ name, status, source: 'claudeai' })),
+	});
+}

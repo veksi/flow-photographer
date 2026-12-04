@@ -581,6 +581,19 @@ export interface FigmaPlacements {
 	sections: Record<string, { fileKey: string; nodeId: string }>;
 }
 
+/** How a placement in Figma ended. */
+export const placementStates = ['placed', 'partial', 'failed', 'skipped', 'cancelled'] as const;
+
+export interface FigmaPlacementResult {
+	state: (typeof placementStates)[number];
+	placed: number;
+	total: number;
+	/** Why some or all weren't placed; null when all were. */
+	reason: string | null;
+	/** Screens with a design link in the page's file that this placement placed. */
+	linked: ScreenRef[];
+}
+
 /** What the window may know: which variants of which screens have a frame in the current file. By `screenStoreKey`. */
 export type FigmaFrames = Record<string, string[]>;
 
@@ -743,7 +756,7 @@ export interface ModelTokens {
 }
 
 /** What the designer starts that runs Claude. Explaining changes runs inside a capture. */
-export const runJobs = ['scan', 'capture', 'review'] as const;
+export const runJobs = ['scan', 'capture', 'review', 'figma'] as const;
 export type RunJob = (typeof runJobs)[number];
 
 /** How a run ended: `stopped` by the app at the stop percent, `limit` when the plan's limit was reached. */

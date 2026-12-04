@@ -1,7 +1,12 @@
 import type { ModelTokens, RunJob } from './types.ts';
 
 /** A run's job as the usage page, the warnings and the meter name it. */
-export const jobLabels: Record<RunJob, string> = { scan: 'Scan', capture: 'Screenshots', review: 'Comparison' };
+export const jobLabels: Record<RunJob, string> = {
+	scan: 'Scan',
+	capture: 'Screenshots',
+	review: 'Comparison',
+	figma: 'Figma',
+};
 
 /**
  * The tokens the usage numbers count: input, output and cache creation. Cache reads are left out: they

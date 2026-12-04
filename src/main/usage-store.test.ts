@@ -63,6 +63,7 @@ test('append then report totals by job, project and model', async () => {
 		scan: { runs: 2, tokens: 2115, costUsd: 0.26 },
 		capture: { runs: 1, tokens: 1650, costUsd: 1.75 },
 		review: { runs: 0, tokens: 0, costUsd: 0 },
+		figma: { runs: 0, tokens: 0, costUsd: 0 },
 	});
 	assert.deepEqual(report.byProject, [
 		{ projectId: 'project-b', totals: { runs: 1, tokens: 2100, costUsd: 0.25 } },

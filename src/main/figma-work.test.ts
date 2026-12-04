@@ -536,3 +536,11 @@ test('placementWork: appSectionNames lists every project flow name, suffixed, in
 		assert.deepEqual(dataOfBatch(batch.code).appSectionNames, ['Checkout', 'Checkout (2)', 'Other', 'Hidden']);
 	}
 });
+
+test('placementWork: a batch carries the data its code was built from', () => {
+	const work = plan([flowOf('f1', [screenOf('a'), screenOf('b')])]);
+	const [batch] = work?.batches ?? [];
+
+	assert.ok(batch);
+	assert.deepEqual(batch.data, dataOfBatch(batch.code));
+});

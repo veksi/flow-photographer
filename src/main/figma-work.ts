@@ -34,6 +34,8 @@ export interface Batch {
 	/** `flow-photographer batch <n>`, from 1. */
 	name: string;
 	code: string;
+	/** What `code` was built from: what main checks the script's answer against. */
+	data: ScriptData;
 	/** In the order the script returns its frames, which is the order of `upload_assets`' nodeIds. */
 	pictures: PlannedPicture[];
 }
@@ -226,11 +228,16 @@ export function placementWork({
 
 	return {
 		fileKey,
-		batches: batches.map((batch, index) => ({
-			name: batchName(index + 1),
-			code: scriptFor(dataOf(batch)),
-			pictures: batch.flatMap((part) => part.pictures.flat()),
-		})),
+		batches: batches.map((batch, index) => {
+			const data = dataOf(batch);
+
+			return {
+				name: batchName(index + 1),
+				code: scriptFor(data),
+				data,
+				pictures: batch.flatMap((part) => part.pictures.flat()),
+			};
+		}),
 		total: batches.reduce((sum, batch) => sum + size(batch), 0),
 	};
 }

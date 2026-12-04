@@ -85,6 +85,7 @@ export const emptyUsage = (days: 7 | 30 = 7): UsageReport => ({
 		scan: { runs: 0, tokens: 0, costUsd: 0 },
 		capture: { runs: 0, tokens: 0, costUsd: 0 },
 		review: { runs: 0, tokens: 0, costUsd: 0 },
+		figma: { runs: 0, tokens: 0, costUsd: 0 },
 	},
 	byProject: [],
 	byModel: {},

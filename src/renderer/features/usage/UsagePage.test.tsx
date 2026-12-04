@@ -33,6 +33,7 @@ function report(days: 7 | 30 = 7): UsageReport {
 			scan: { runs: 1, tokens: 12_400, costUsd: 0.05 },
 			capture: { runs: 1, tokens: 1_200_000, costUsd: 0.84 },
 			review: { runs: 0, tokens: 0, costUsd: 0 },
+			figma: { runs: 0, tokens: 0, costUsd: 0 },
 		},
 		byProject: [
 			{ projectId: 'alpha', totals: { runs: 1, tokens: 1_200_000, costUsd: 0.84 } },
@@ -160,6 +161,7 @@ test('totals by job, by project and by model, with a deleted project named so', 
 		'Scan1 run12.4k tokens≈ $0.05 at API prices',
 		'Screenshots1 run1.2M tokens≈ $0.84 at API prices',
 		'Comparison0 runs0 tokens≈ $0.00 at API prices',
+		'Figma0 runs0 tokens≈ $0.00 at API prices',
 	]);
 	expect(rows('By project')).toEqual([
 		'Alpha1 run1.2M tokens≈ $0.84 at API prices',
