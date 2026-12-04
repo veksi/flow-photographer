@@ -1,7 +1,7 @@
 import { act, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { FigmaPlacementResult, RunSummary, ScreenRef } from '../../../shared/types.ts';
-import { projectFixture } from '../../test/fakeBridge.ts';
+import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { CaptureStatus } from './CaptureStatus.tsx';
 
@@ -170,4 +170,33 @@ test('summary: the Compare button comes back after a new run places screens', as
 	await done('2026-12-03T13:00:00.000Z');
 
 	expect(await screen.findByRole('button', { name: 'Compare linked screens (2)' })).toBeInTheDocument();
+});
+
+test('summary: a Compare that main refuses brings the button back and says why', async () => {
+	const { bridge, user } = renderWithApp(<CaptureStatus project={project} />, {
+		bridge: fakeBridge({
+			compareLinked: vi.fn(async () => {
+				throw new Error("Error invoking remote method 'design:compare-linked': Error: Not a linked screen.");
+			}),
+		}),
+	});
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done', summary: summary(placedAll()) }));
+	await user.click(await screen.findByRole('button', { name: 'Compare linked screens (2)' }));
+
+	expect(await screen.findByRole('alert')).toHaveTextContent(
+		"Couldn't compare the linked screens: Not a linked screen."
+	);
+	expect(screen.getByRole('button', { name: 'Compare linked screens (2)' })).toBeInTheDocument();
+});
+
+test('summary: Open page says so when the page could not be opened', async () => {
+	const { bridge, user } = renderWithApp(<CaptureStatus project={project} />, {
+		bridge: fakeBridge({ openFigmaPage: vi.fn(async () => false) }),
+	});
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'done', summary: summary(placedAll()) }));
+	await user.click(await screen.findByRole('button', { name: 'Open page' }));
+
+	expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't open the Figma page.");
 });

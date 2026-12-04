@@ -322,3 +322,15 @@ test('viewer: no Open in Figma for a variant that was not placed', async () => {
 
 	expect(screen.queryByRole('button', { name: 'Open in Figma' })).not.toBeInTheDocument();
 });
+
+test('viewer: says so when the frame could not be opened', async () => {
+	const key = screenStoreKey('offers', 'new-offer');
+	const { user } = open({
+		getFigmaFrames: vi.fn(async () => ({ [key]: ['1440'] })),
+		openFigmaFrame: vi.fn(async () => false),
+	});
+
+	await user.click(await screen.findByRole('button', { name: 'Open in Figma' }));
+
+	expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't open the frame in Figma.");
+});

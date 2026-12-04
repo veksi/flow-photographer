@@ -4,7 +4,7 @@ import type { Flow, Project, Screen } from '../../../shared/types.ts';
 import { variantList } from '../../../shared/variants.ts';
 import { useBridge } from '../../lib/bridge.tsx';
 import { useCaptures, useFigmaFrames } from '../../lib/queries.ts';
-import { timeAgo } from '../../lib/text.ts';
+import { errorText, timeAgo } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Caption } from '../../ui/Caption.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
@@ -40,6 +40,8 @@ export function CaptureViewer({
 	const status = captureStatus(record, { flowId: flow.id, screenId: screen.id });
 	const [picked, setPicked] = useState<string | null>(null);
 	const [showAreas, setShowAreas] = useState(false);
+	// Why the last Open in Figma didn't open the frame.
+	const [openFailure, setOpenFailure] = useState('');
 	// The project's variants in their order, then any other the screen has pictures of (the project's variants changed since).
 	const names = [
 		...variantList(project.variants)
@@ -52,6 +54,18 @@ export function CaptureViewer({
 	const variant = picked !== null && names.includes(picked) ? picked : names[0];
 	const entry = variant === undefined ? undefined : own?.captures[variant];
 	const inFigma = variant !== undefined && (frames?.[screenStoreKey(flow.id, screen.id)] ?? []).includes(variant);
+
+	async function openInFigma(shown: string) {
+		setOpenFailure('');
+		try {
+			if (!(await bridge.openFigmaFrame(project.id, flow.id, screen.id, shown))) {
+				setOpenFailure("Couldn't open the frame in Figma.");
+			}
+		} catch (error) {
+			setOpenFailure(`Couldn't open the frame in Figma: ${errorText(error)}`);
+		}
+	}
+
 	const failed = own?.last?.outcome === 'couldnt' || own?.last?.outcome === 'recipe-broke';
 
 	return (
@@ -108,13 +122,14 @@ export function CaptureViewer({
 								{entry.commit && <p className="m-0 text-[13px] text-muted">{`Commit ${entry.commit.slice(0, 7)}`}</p>}
 								{inFigma && (
 									<div>
-										<Button
-											variant="secondary"
-											size="small"
-											onClick={() => void bridge.openFigmaFrame(project.id, flow.id, screen.id, variant)}
-										>
+										<Button variant="secondary" size="small" onClick={() => void openInFigma(variant)}>
 											Open in Figma
 										</Button>
+										{openFailure && (
+											<p role="alert" className="m-0 mt-1.5 text-xs text-bad-fg">
+												{openFailure}
+											</p>
+										)}
 									</div>
 								)}
 								<Checkbox

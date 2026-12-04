@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FigmaPlacementResult, Project } from '../../../shared/types.ts';
 import { useBridge } from '../../lib/bridge.tsx';
+import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { UsageMeter } from '../usage/UsageMeter.tsx';
 import { summaryLines } from './summaryText.ts';
@@ -13,27 +14,48 @@ function FigmaActions({ projectId, figma }: { projectId: string; figma: FigmaPla
 	const [compared, setCompared] = useState(false);
 	const { linked } = figma;
 	const showCompare = linked.length > 0 && !compared;
+	// What went wrong with the last click; cleared by the next one.
+	const [failure, setFailure] = useState('');
+
+	async function openPage() {
+		setFailure('');
+		try {
+			if (!(await bridge.openFigmaPage(projectId))) setFailure("Couldn't open the Figma page.");
+		} catch (error) {
+			setFailure(`Couldn't open the Figma page: ${errorText(error)}`);
+		}
+	}
+
+	async function compare() {
+		setFailure('');
+		setCompared(true);
+		try {
+			await bridge.compareLinked(projectId, linked);
+		} catch (error) {
+			// Nothing was compared (a link was removed since the run, say): the button comes back to try again.
+			setCompared(false);
+			setFailure(`Couldn't compare the linked screens: ${errorText(error)}`);
+		}
+	}
 
 	if (!figma.placed && !showCompare) return null;
 
 	return (
 		<li className="flex flex-wrap items-center gap-2 pt-1.5">
 			{figma.placed > 0 && (
-				<Button variant="secondary" size="small" onClick={() => void bridge.openFigmaPage(projectId)}>
+				<Button variant="secondary" size="small" onClick={() => void openPage()}>
 					Open page
 				</Button>
 			)}
 			{showCompare && (
-				<Button
-					variant="secondary"
-					size="small"
-					onClick={() => {
-						setCompared(true);
-						void bridge.compareLinked(projectId, linked);
-					}}
-				>
+				<Button variant="secondary" size="small" onClick={() => void compare()}>
 					{`Compare linked screens (${linked.length})`}
 				</Button>
+			)}
+			{failure && (
+				<span role="alert" className="text-xs text-bad-fg">
+					{failure}
+				</span>
 			)}
 		</li>
 	);
