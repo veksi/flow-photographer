@@ -171,12 +171,23 @@ export function uploadsText(entries: { url: string; nodeId: string }[]): string 
 	});
 }
 
-/** The `system`/`init` line that opens a run: the MCP servers and their status, and the tools Claude has. */
-export function initLine({ servers, tools }: { servers: { name: string; status: string }[]; tools: string[] }): string {
+/**
+ * The `system`/`init` line that opens a run: the MCP servers and their status, and the tools Claude has. A server is a
+ * claude.ai connector (`source: 'claudeai'`) unless it says otherwise; with no `servers` the line has no `mcp_servers`.
+ */
+export function initLine({
+	servers,
+	tools,
+}: {
+	servers?: { name: string; status: string; source?: string }[];
+	tools: string[];
+}): string {
 	return JSON.stringify({
 		type: 'system',
 		subtype: 'init',
 		tools,
-		mcp_servers: servers.map(({ name, status }) => ({ name, status, source: 'claudeai' })),
+		...(servers
+			? { mcp_servers: servers.map(({ name, status, source = 'claudeai' }) => ({ name, status, source })) }
+			: {}),
 	});
 }

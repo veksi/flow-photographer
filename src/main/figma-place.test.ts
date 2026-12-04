@@ -14,7 +14,7 @@ import { parseDesignLink } from './design-link.ts';
 import { createDesignStore } from './design-store.ts';
 import { deniedMessage } from './figma-hook-plan.ts';
 import type { HookPlan } from './figma-hook-plan.ts';
-import { createFigmaPlacer } from './figma-place.ts';
+import { connectorState, createFigmaPlacer } from './figma-place.ts';
 import type { ScriptData, ScriptResult } from './figma-script.ts';
 import { createFigmaStore } from './figma-store.ts';
 import type { FigmaCheck, FigmaTools } from './figma-tools.ts';
@@ -41,6 +41,10 @@ const noMasks: MaskReport = {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const tool = (name: string) => `${fallbackPrefix}${name}`;
 const address = (id: string) => `https://${uploadHost}/mcp/upload/${id}/submit?scaleMode=FILL`;
+const pluginPrefix = 'mcp__plugin_figma_figma__';
+/** What the fake `figma.allowed` offers: the claude.ai prefix, and a plugin server's, as `claude mcp list` can show. */
+const offeredTools = (names: readonly string[]) =>
+	[fallbackPrefix, pluginPrefix].flatMap((prefix) => names.map((name) => prefix + name)).sort();
 const connectedInit = initLine({
 	servers: [{ name: 'claude.ai Figma', status: 'connected' }],
 	tools: ['create_session', 'use_figma', 'upload_assets'].map(tool),
@@ -234,7 +238,7 @@ async function setup(t: TestContext, options: Options = {}) {
 	const worked: string[] = [];
 	const figma: FigmaTools = {
 		check: async () => options.check ?? { state: 'connected', server: 'claude.ai Figma' },
-		allowed: async (names = ['create_session']) => names.map(tool).sort(),
+		allowed: async (names = ['create_session']) => offeredTools(names),
 		learn: async (prefixes, offered) => {
 			learned.push({ prefixes, offered });
 
@@ -671,15 +675,23 @@ test('placer: a script that throws leaves its pictures out', async (t) => {
 	assertEnded(await s.place(), { state: 'failed', placed: 0, total: 2, reason: "Figma couldn't make the frames" });
 });
 
-test('placer: a run whose init shows no claude.ai Figma server is skipped, without a retry', async (t) => {
+const pluginTools = ['create_session', 'use_figma', 'upload_assets'].map((name) => pluginPrefix + name);
+
+test('placer: a run whose init shows no claude.ai connector is skipped, without a retry, and logs no usage', async (t) => {
+	const plugin = { name: 'plugin:figma:figma', source: 'plugin' };
 	const inits = [
 		initLine({ servers: [], tools: [] }),
-		// Another server called Figma is not the connector the app places through.
-		initLine({ servers: [{ name: 'plugin:figma:figma', status: 'needs-auth' }], tools: [] }),
+		// Another server called Figma is not the connector the app places through, however it is listed.
+		initLine({ servers: [{ ...plugin, status: 'needs-auth' }], tools: [] }),
+		initLine({ servers: [{ ...plugin, status: 'connected' }], tools: pluginTools }),
+		// A server named like the connector that is not a claude.ai one does not count either.
+		initLine({ servers: [{ name: 'claude.ai Figma', status: 'connected', source: 'user' }], tools: pluginTools }),
 	];
 
 	for (const init of inits) {
+		const hub = memoryHub();
 		const s = await setup(t, {
+			usage: hub.hub,
 			play: async (call) => {
 				call.line(init);
 				// Claude would carry on, but the run was stopped at its first line.
@@ -700,7 +712,82 @@ test('placer: a run whose init shows no claude.ai Figma server is skipped, witho
 		assert.deepEqual(await stored(s), {});
 		assert.deepEqual(s.progress, [[0, 2]], 'the total is reported even when nothing is placed');
 		assert.ok(await gone(s.calls[0].cwd));
+		assert.deepEqual(hub.lines, []);
+		// The meter is closed, so the window doesn't wait for a run that is over.
+		assert.ok(hub.live.length === 0 || hub.live.at(-1)?.done === true);
 	}
+});
+
+test('placer: an init line with no server list is not ready: tried again, then failed', async (t) => {
+	const s = await setup(t, {
+		play: async (call) => {
+			call.line(initLine({ tools: [] }));
+
+			return call.signal.aborted ? stopped : ok;
+		},
+	});
+
+	assertEnded(await s.place(), {
+		state: 'failed',
+		placed: 0,
+		total: 2,
+		reason: "The Figma connector wasn't ready. The next capture run places these.",
+	});
+	assert.equal(s.calls.length, 2);
+});
+
+test('placer: the claude.ai connector is found among other servers', async (t) => {
+	const s = await setup(t, {
+		play: (call) => {
+			call.line(
+				initLine({
+					servers: [
+						{ name: 'plugin:figma:figma', status: 'needs-auth', source: 'plugin' },
+						{ name: 'claude.ai Figma', status: 'connected' },
+					],
+					tools: ['create_session', 'use_figma', 'upload_assets'].map(tool),
+				})
+			);
+			call.say('create_session', { fileKey, description: 'place' }, '{}', { asString: true });
+			for (const index of call.plan.batches.keys()) uploadFrames(call, makeFrames(call, index));
+
+			return Promise.resolve(ok);
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+});
+
+test('connectorState: absent, not ready and ready from an init line', () => {
+	const prefixes = [fallbackPrefix, pluginPrefix];
+	const placeTools = ['create_session', 'use_figma', 'upload_assets'];
+	const ai = (status: string, tools = placeTools.map(tool)) =>
+		initLine({ servers: [{ name: 'claude.ai Figma', status }], tools });
+
+	assert.equal(connectorState(ai('connected'), prefixes), 'ready');
+	assert.equal(connectorState(ai('pending'), prefixes), 'not-ready');
+	assert.equal(connectorState(ai('needs-auth'), prefixes), 'not-ready');
+	assert.equal(connectorState(ai('failed'), prefixes), 'not-ready');
+	// Connected, but a place tool is missing.
+	assert.equal(connectorState(ai('connected', placeTools.slice(1).map(tool)), prefixes), 'not-ready');
+	// No claude.ai connector among the servers.
+	assert.equal(connectorState(initLine({ servers: [], tools: [] }), prefixes), 'absent');
+	assert.equal(
+		connectorState(
+			initLine({
+				servers: [{ name: 'plugin:figma:figma', status: 'connected', source: 'plugin' }],
+				tools: pluginTools,
+			}),
+			prefixes
+		),
+		'absent'
+	);
+	// A claude.ai server the run was not offered the tools of.
+	assert.equal(connectorState(ai('connected'), [pluginPrefix]), 'absent');
+	// No server list at all, and lines that are no init line.
+	assert.equal(connectorState(initLine({ tools: [] }), prefixes), 'not-ready');
+	assert.equal(connectorState(JSON.stringify({ type: 'system', subtype: 'hook_response' }), prefixes), null);
+	assert.equal(connectorState('not json "init"', prefixes), null);
 });
 
 test('placer: what claude mcp list says does not stop a run whose init shows the connector connected', async (t) => {
@@ -866,7 +953,7 @@ test('placer: the run folder holds only the plan, is private, and is removed aft
 	assert.equal(seen.file, 0o600);
 	assert.deepEqual(seen.entries, ['plan.json']);
 	assert.equal(seen.plan.fileKey, fileKey);
-	assert.deepEqual(seen.plan.tools.use_figma, [tool('use_figma')]);
+	assert.deepEqual(seen.plan.tools.use_figma, offeredTools(['use_figma']));
 	assert.deepEqual(
 		seen.plan.batches.map((batch) => batch.name),
 		[batchName(1)]
@@ -1038,7 +1125,7 @@ test('placer: tools refused by name are handed to figma.learn with what was offe
 	await s.place();
 
 	assert.deepEqual(s.learned, [
-		{ prefixes: ['mcp__team_Figma__'], offered: ['create_session', 'upload_assets', 'use_figma'].map(tool) },
+		{ prefixes: ['mcp__team_Figma__'], offered: offeredTools(['create_session', 'upload_assets', 'use_figma']) },
 	]);
 	// No second run: the next placement uses the learned prefix.
 	assert.equal(s.calls.length, 1);
@@ -1053,7 +1140,7 @@ test('placer: the run is the plan: haiku on the three tools, in the run folder, 
 	const after = (flag: string) => args[args.indexOf(flag) + 1];
 
 	assert.equal(after('--model'), 'haiku');
-	assert.equal(after('--allowedTools'), ['create_session', 'upload_assets', 'use_figma'].map(tool).join(','));
+	assert.equal(after('--allowedTools'), offeredTools(['create_session', 'upload_assets', 'use_figma']).join(','));
 	assert.ok(after('--settings').includes(cwd));
 	assert.ok(args[1].includes(batchName(1)));
 	assert.ok(!args[1].includes('Screen s1'));

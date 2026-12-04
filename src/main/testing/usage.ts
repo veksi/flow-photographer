@@ -38,6 +38,7 @@ export const noUsage: UsageHub = {
 			stopped: () => null,
 			plan: () => ({ start: null, end: null }),
 			limitResetsAt: () => null,
+			discard: () => {},
 			finish: async () => usage(),
 		};
 	},

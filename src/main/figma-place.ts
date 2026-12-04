@@ -73,9 +73,10 @@ interface Made {
 type Connector = 'absent' | 'not-ready' | 'ready';
 
 /**
- * What a run's `system`/`init` line says of the Figma connector: `absent` when no server in `mcp_servers` is one the
- * run was offered (its tool prefix is in `prefixes`), `ready` when such a server is `connected` and has all three place
- * tools, `not-ready` otherwise. Null for any other line.
+ * What a run's `system`/`init` line says of the Figma connector. The connector is a server the line lists with
+ * `source: 'claudeai'` and a tool prefix the run was offered (`prefixes`); any other server, a plugin's included, never
+ * counts. `absent` when there is none, `ready` when it is `connected` and has all three place tools, `not-ready`
+ * otherwise, and also when the line lists no servers at all. Null for any other line.
  */
 export function connectorState(line: string, prefixes: string[]): Connector | null {
 	if (!line.includes('"init"')) return null;
@@ -89,18 +90,22 @@ export function connectorState(line: string, prefixes: string[]): Connector | nu
 	}
 
 	if (!isRecord(parsed) || parsed.type !== 'system' || parsed.subtype !== 'init') return null;
+	if (!Array.isArray(parsed.mcp_servers)) return 'not-ready';
 
-	const servers = Array.isArray(parsed.mcp_servers) ? parsed.mcp_servers : [];
 	const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
-	const ours = servers.filter(
-		(server) => isRecord(server) && typeof server.name === 'string' && prefixes.includes(toolPrefix(server.name))
+	const ours = parsed.mcp_servers.flatMap((server: unknown) =>
+		isRecord(server) &&
+		server.source === 'claudeai' &&
+		typeof server.name === 'string' &&
+		prefixes.includes(toolPrefix(server.name))
+			? [{ prefix: toolPrefix(server.name), connected: server.status === 'connected' }]
+			: []
 	);
 
 	if (!ours.length) return 'absent';
 
 	return ours.some(
-		(server) =>
-			server.status === 'connected' && figmaPlaceTools.every((tool) => tools.includes(toolPrefix(server.name) + tool))
+		({ prefix, connected }) => connected && figmaPlaceTools.every((tool) => tools.includes(prefix + tool))
 	)
 		? 'ready'
 		: 'not-ready';
@@ -434,6 +439,9 @@ export function createFigmaPlacer({
 				if (!done.stoppedFor) break;
 				if (tries === 1) failure ??= notReadyFailure;
 			}
+
+			// A run that never had the connector is no run: nothing to log.
+			if (missing && !failure) followed.discard();
 
 			if (tally.placed.length > 0) await figma.markWorked(now().toISOString());
 

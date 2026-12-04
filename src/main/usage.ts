@@ -291,6 +291,11 @@ export interface HubRun extends RunTracker {
 	 * never started Claude leaves no trace.
 	 */
 	finish(outcome: RunEnding): Promise<RunUsage>;
+	/**
+	 * Ends the run without a line in the usage log, for a run that turned out to be no run: it only closes the live
+	 * meter. A later `finish` does nothing.
+	 */
+	discard(): void;
 }
 
 export interface UsageHub {
@@ -404,6 +409,24 @@ export function createUsageHub({
 
 						return wrapped(args, options);
 					};
+				},
+
+				discard() {
+					if (finished) return;
+
+					finished = true;
+
+					const usage = tracker.usage();
+
+					emitLive({
+						runId,
+						job,
+						projectId,
+						tokens: usage.tokens,
+						share: usage.share,
+						plan: tracker.plan().end,
+						done: true,
+					});
 				},
 
 				async finish(outcome) {

@@ -788,3 +788,17 @@ test('a run with no plan numbers logs a null share', async () => {
 	await run.finish('done');
 	assert.equal(lines[0]?.share, null);
 });
+
+test('a discarded run closes its meter, writes no log line, and a later finish adds none', async () => {
+	const { hub, lines, live } = hubSetup();
+	const run = await startRun(hub, 'figma');
+
+	await run.wrap(playing([planLine({ five: 0.1 })]))(['-p', 'Go'], { cwd: '/tmp', signal });
+	run.discard();
+	await run.finish('failed');
+	run.discard();
+
+	assert.deepEqual(lines, []);
+	assert.equal(live.at(-1)?.done, true);
+	assert.equal(live.filter((event) => event.done).length, 1);
+});
