@@ -659,7 +659,7 @@ test('placer: a script that throws leaves its pictures out', async (t) => {
 			call.say(
 				'use_figma',
 				{ sessionId: 's-1', fileKey, code: call.plan.batches[0].name },
-				'Error: boom\n    at <anonymous> (PLUGIN_11_SOURCE:1:48)',
+				'Error: the script failed\n    at <anonymous> (made-up-source:1:1)',
 				{ isError: true, asString: true }
 			);
 
@@ -1034,4 +1034,57 @@ test('placer: the run is the plan: haiku on the three tools, in the run folder, 
 	assert.ok(args[1].includes(batchName(1)));
 	assert.ok(!args[1].includes('Screen s1'));
 	assert.equal(s.calls[0].timeoutMs, 10 * 60_000);
+});
+
+test('placer: an upload error followed by a good retry posts the retry addresses', async (t) => {
+	const forms = [
+		{ text: 'Upload service busy. Try again.', isError: true },
+		{ text: 'not json at all', isError: false },
+		{ text: uploadsText([]), isError: false },
+	];
+
+	for (const form of forms) {
+		const s = await setup(t, {
+			play: async (call) => {
+				call.line(connectedInit);
+
+				const frames = makeFrames(call, 0);
+				const input = { sessionId: 's-1', fileKey, count: 2, nodeIds: frames.map((frame) => frame.nodeId) };
+
+				call.say('upload_assets', input, form.text, { isError: form.isError, asString: true });
+				uploadFrames(call, frames);
+
+				return ok;
+			},
+		});
+
+		assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+		assert.equal(s.posted.length, 2);
+	}
+});
+
+test('placer: a batch answered twice uses its latest frames', async (t) => {
+	const s = await setup(t, {
+		play: async (call) => {
+			call.line(connectedInit);
+			makeFrames(call, 0);
+
+			// Claude runs the batch again: the hook allows uploads to the latest ids only.
+			const second = makeFrames(call, 0, scriptAnswer(call.plan.batches[0].data, 7));
+
+			uploadFrames(call, second);
+
+			return ok;
+		},
+	});
+
+	assertEnded(await s.place(), { state: 'placed', placed: 2, total: 2, reason: null });
+	assert.equal(s.posted.length, 2);
+
+	const { frames } = await s.store.get(s.project.id);
+
+	assert.deepEqual(
+		Object.values(frames).flatMap((variants) => Object.values(variants).map((frame) => frame.nodeId)),
+		['7100:1', '7100:2']
+	);
 });

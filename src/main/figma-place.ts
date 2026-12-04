@@ -257,8 +257,6 @@ export function createFigmaPlacer({
 					}
 
 					if (!batch || !checked) return fail(mismatchFailure);
-					if (made.has(batch)) return;
-
 					const nodeIds = new Map(
 						checked.frames.map((frame) => [JSON.stringify([frame.flowId, frame.screenId, frame.variant]), frame.nodeId])
 					);
@@ -284,11 +282,15 @@ export function createFigmaPlacer({
 
 					// Awaited by the upload; until then nobody has to handle its failure.
 					saved.catch(() => undefined);
+					// The latest answer for a batch replaces an earlier one: the hook allows uploads to the latest ids only.
 					made.set(batch, { batch, pictures, saved, uploaded: false });
 				}
 
 				/** Posts one picture to its address, and records the bytes posted. */
 				async function placeOne(picture: PlannedPicture, url: string | undefined) {
+					// A retry may place what an earlier try left out.
+					leftOut.delete(picture);
+
 					if (!url || !isUploadAddress(url)) return leave([picture], noAddress);
 
 					const png = await captures.image(
@@ -308,7 +310,7 @@ export function createFigmaPlacer({
 					if (!(await post(url, png, controller.signal))) return leave([picture], postFailed);
 
 					await store.markPlaced(project.id, picture.ref, picture.variant, sha256, now().toISOString());
-					tally.placed.push(picture);
+					if (!tally.placed.includes(picture)) tally.placed.push(picture);
 					progress(tally.placed.length, work.total);
 				}
 
@@ -318,6 +320,9 @@ export function createFigmaPlacer({
 					const entry = madeHolding(targets.length ? targets.map((target) => target.nodeId) : arrayOf(input.nodeIds));
 
 					if (!entry || entry.uploaded) return;
+
+					// An answer without addresses names a reason but doesn't end the batch: Claude may try again.
+					if (!targets.length) return leave(entry.pictures.values(), noAddress);
 
 					entry.uploaded = true;
 
@@ -330,7 +335,8 @@ export function createFigmaPlacer({
 					}
 
 					for (const [nodeId, picture] of entry.pictures) {
-						if (controller.signal.aborted) return;
+						// Stop on a cancel, or when a newer script answer replaced this batch's frames.
+						if (controller.signal.aborted || made.get(entry.batch) !== entry) return;
 
 						try {
 							await placeOne(picture, addresses.get(nodeId));
