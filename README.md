@@ -58,7 +58,7 @@ Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
 
 ## Screenshots
 
-Start a run from **Take screenshots** on the project page (every active flow), from the camera on a flow's row (that flow), or from the camera on a screen in the flow editor (that screen). The sheet that opens shows how many screenshots the run makes. It needs the app repo and, for flows behind the login, a saved login: log in first with the Log in card. Only one run goes at a time, and **Cancel** keeps what was already taken.
+Start a run from **Take screenshots** on the project page (every active flow), from the camera on a flow's row (that flow), or from the camera on a screen in the flow editor (that screen). With a filter set in the Flows panel, **Take screenshots** shows how many screens the filter leaves and takes exactly those screens, and the camera on a flow that only partly matches takes its matching screens. The sheet then says the run is narrowed. The sheet that opens shows how many screenshots the run makes. It needs the app repo and, for flows behind the login, a saved login: log in first with the Log in card. Only one run goes at a time, and **Cancel** keeps what was already taken.
 
 The run opens the test environment in a browser of its own, with your saved login. Claude reaches each screen by clicking through the app, and the app records the steps as a recipe. Later runs replay the recipe with no Claude call, so they cost no tokens, and they call Claude again only for a screen whose recipe stopped working. **Clear recipe** in a screen's viewer makes Claude find it afresh.
 
@@ -121,7 +121,7 @@ A screenshot can also be behind the code. The app runs `git fetch` in the app re
 - **Maybe outdated**: only a file that every screen uses changed.
 - **Can't tell**: the app can't compare, for example when the flow lists no files yet (scan or refresh the flows), or the screenshot's commit is gone from the repo. Hover the mark for the reason.
 
-The check never changes the checkout: it only fetches and reads. The marks are best effort, because the files come from Claude's reading of the code, so a change deep in an import chain can be missed. It runs when the project page opens and after each run or scan; the flow editor shows the last result. If the fetch fails, the marks use what was fetched last and a note says so. **Re-take outdated** on the project page takes only the outdated screens.
+The check never changes the checkout: it only fetches and reads. The marks are best effort, because the files come from Claude's reading of the code, so a change deep in an import chain can be missed. It runs when the project page opens and after each run or scan; the flow editor shows the last result. If the fetch fails, the marks use what was fetched last and a note says so. When some screens are outdated, the project page shows a link such as **14 outdated**. It sets the Outdated filter in the Flows panel, which shows those screens, and **Take screenshots** then takes only them.
 
 The difference images live in `captures/<project id>/diff/`, next to `projects.json`. They are not in the screenshot folder, so they never go to Figma.
 

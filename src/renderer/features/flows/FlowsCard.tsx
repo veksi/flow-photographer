@@ -9,7 +9,7 @@ import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Notice } from '../../ui/Notice.tsx';
-import { emptyFilter } from './flowFilter.ts';
+import { emptyFilter, type FlowFilter } from './flowFilter.ts';
 import { liveScreens } from './FlowItem.tsx';
 import { FlowsFilterBar } from './FlowsFilterBar.tsx';
 import { FlowsTable } from './FlowsTable.tsx';
@@ -32,7 +32,8 @@ function Summary({ flows }: { flows: Flow[] }) {
  * The Flows panel on the project page: the project's flows as a table, with the scan's progress and what to do with each flow.
  *
  * @param onEditFlow Open the flow editor; `null` for a new flow.
- * @param onTake Open the run sheet for a scope (a flow's camera button).
+ * @param onTake Open the run sheet for a scope (a flow's camera button). `filtered` is true when the scope is the
+ * matching screens of a flow that only partly matches.
  */
 export function FlowsCard({
 	project,
@@ -41,7 +42,7 @@ export function FlowsCard({
 }: {
 	project: Project;
 	onEditFlow: (flowId: string | null) => void;
-	onTake: (scope: CaptureScope) => void;
+	onTake: (scope: CaptureScope, filtered: boolean) => void;
 }) {
 	const bridge = useBridge();
 	const { running } = useCapture(project);
@@ -54,11 +55,15 @@ export function FlowsCard({
 			client.setQueryData(keys.flows(project.id), saved);
 			setSaveError('');
 			// With no hidden flow left, Ignored and Deleted are no longer choices, so they leave the filter.
-			if (saved.flows.every((flow) => flow.state === 'active'))
+			if (saved.flows.every((flow) => flow.state === 'active')) {
+				// Read what is stored now, not what this render had: the search box may have changed during the save.
+				const current = client.getQueryData<FlowFilter>(keys.flowsFilter(project.id)) ?? emptyFilter;
+
 				setFilter({
-					...filter,
-					status: filter.status.filter((choice) => choice !== 'ignored' && choice !== 'deleted'),
+					...current,
+					status: current.status.filter((choice) => choice !== 'ignored' && choice !== 'deleted'),
 				});
+			}
 		},
 		onFailed: setSaveError,
 	});
@@ -122,7 +127,14 @@ export function FlowsCard({
 					max={largest}
 					scannedAt={list.scannedAt}
 					taking={running}
-					onTake={(flow) => onTake({ kind: 'flows', flowIds: [flow.id] })}
+					onTake={({ flow, screens, live }) =>
+						screens.length < live
+							? onTake(
+									{ kind: 'screens', screens: screens.map((screen) => ({ flowId: flow.id, screenId: screen.id })) },
+									true
+								)
+							: onTake({ kind: 'flows', flowIds: [flow.id] }, false)
+					}
 					onEdit={(flow) => onEditFlow(flow.id)}
 					onSetState={(flow, state) => void setFlowState(flow, state)}
 				/>

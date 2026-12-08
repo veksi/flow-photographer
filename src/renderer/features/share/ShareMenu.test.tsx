@@ -11,8 +11,9 @@ async function choose(item: string, bridge = fakeBridge()) {
 			project={projectFixture()}
 			onEdit={() => {}}
 			onTake={() => {}}
+			takeCount={null}
 			outdatedCount={0}
-			onRetakeOutdated={() => {}}
+			onShowOutdated={() => {}}
 		/>,
 		{ bridge }
 	);

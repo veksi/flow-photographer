@@ -40,7 +40,7 @@ export function FlowsTable({
 	max: number;
 	scannedAt: string | null;
 	taking: boolean;
-	onTake: (flow: Flow) => void;
+	onTake: (match: FlowMatch) => void;
 	onEdit: (flow: Flow) => void;
 	onSetState: (flow: Flow, state: FlowState) => void;
 }) {
@@ -58,20 +58,20 @@ export function FlowsTable({
 							Actions
 						</span>
 					</div>
-					{matches.map(({ flow, screens, live }) => (
+					{matches.map((match) => (
 						<FlowItem
-							key={flow.id}
-							flow={flow}
-							matching={screens.length}
-							live={live}
+							key={match.flow.id}
+							flow={match.flow}
+							matching={match.screens.length}
+							live={match.live}
 							max={max}
 							scannedAt={scannedAt}
 							taking={taking}
-							onTake={() => onTake(flow)}
-							onEdit={() => onEdit(flow)}
-							onIgnore={() => onSetState(flow, 'ignored')}
-							onDelete={() => onSetState(flow, 'deleted')}
-							onRestore={() => onSetState(flow, 'active')}
+							onTake={() => onTake(match)}
+							onEdit={() => onEdit(match.flow)}
+							onIgnore={() => onSetState(match.flow, 'ignored')}
+							onDelete={() => onSetState(match.flow, 'deleted')}
+							onRestore={() => onSetState(match.flow, 'active')}
 						/>
 					))}
 				</div>

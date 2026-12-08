@@ -84,7 +84,7 @@ function Harness({
 }: {
 	project: Project;
 	onEditFlow?: (flowId: string | null) => void;
-	onTake?: (scope: CaptureScope) => void;
+	onTake?: (scope: CaptureScope, filtered: boolean) => void;
 }) {
 	return (
 		<>
@@ -617,7 +617,7 @@ describe('FlowsCard', () => {
 			await user.click(rowOf('Flow b').getByRole('button', { name: 'Take screenshots of this flow' }));
 
 			expect(onTake).toHaveBeenCalledTimes(1);
-			expect(onTake).toHaveBeenCalledWith({ kind: 'flows', flowIds: ['b'] });
+			expect(onTake).toHaveBeenCalledWith({ kind: 'flows', flowIds: ['b'] }, false);
 		});
 
 		test('hidden flows have none', async () => {
@@ -1041,4 +1041,45 @@ test('the filter: the rows follow a run that ends while a filter is set', async 
 	await waitFor(() => expect(screen.queryByText('Flow a')).not.toBeInTheDocument());
 	expect(screen.getByText('Flow b')).toBeInTheDocument();
 	expect(screen.getByText('1 of 2 flows · 1 screen')).toBeInTheDocument();
+});
+
+test('the camera of a partly matching flow takes its matching screens only', async () => {
+	const flow = flowFixture('a');
+
+	flow.screens.push({
+		id: 'a-empty',
+		name: 'Empty',
+		kind: 'state',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		deleted: false,
+	});
+
+	const onTake = vi.fn();
+	const { user } = renderWithApp(<Harness project={withRepo} onTake={onTake} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flow)) }),
+	});
+
+	await screen.findByText('Flow a');
+	expect(rowOf('Flow a').getByRole('button', { name: 'Take screenshots of this flow' })).toBeInTheDocument();
+
+	await tick(user, 'More', 'State');
+	await user.click(rowOf('Flow a').getByRole('button', { name: 'Take the 1 matching screen of this flow' }));
+
+	expect(onTake).toHaveBeenCalledOnce();
+	expect(onTake).toHaveBeenCalledWith({ kind: 'screens', screens: [{ flowId: 'a', screenId: 'a-empty' }] }, true);
+});
+
+test('the camera of a fully matching flow takes the flow, as before', async () => {
+	const onTake = vi.fn();
+	const { user } = renderWithApp(<Harness project={withRepo} onTake={onTake} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+
+	await screen.findByText('Flow a');
+	await tick(user, 'Access', 'Logged out');
+	await user.click(rowOf('Flow a').getByRole('button', { name: 'Take screenshots of this flow' }));
+
+	expect(onTake).toHaveBeenCalledWith({ kind: 'flows', flowIds: ['a'] }, false);
 });

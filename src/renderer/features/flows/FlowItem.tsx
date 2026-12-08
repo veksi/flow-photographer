@@ -26,7 +26,7 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
  * @param max The screen count of the largest flow, for the length of the bars.
  * @param scannedAt When the project was last scanned, for the "New" status.
  * @param taking A screenshot run is going, so the flow can't be taken now.
- * @param onTake Open the run sheet for this flow.
+ * @param onTake Open the run sheet for this flow, or for its matching screens when only some match.
  * @param onEdit Open the flow in the editor.
  * @param onIgnore Hide the flow.
  * @param onDelete Delete the flow, after asking.
@@ -113,7 +113,11 @@ export function FlowItem({
 				{active ? (
 					<>
 						<IconButton
-							aria-label="Take screenshots of this flow"
+							aria-label={
+								matching < live
+									? `Take the ${matching} matching ${matching === 1 ? 'screen' : 'screens'} of this flow`
+									: 'Take screenshots of this flow'
+							}
 							icon="camera"
 							iconSize={16}
 							disabled={taking}

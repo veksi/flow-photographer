@@ -10,51 +10,48 @@ import { ShareMenu, ShareMessageLine, type ShareMessage } from '../share/ShareMe
 
 const notSet = (value: string | null) => value ?? 'Not set';
 
-/** Starts a run for the whole project. It needs the app repo and an active flow, and waits while a run is going. */
-function TakeButton({ project, onTake }: { project: Project; onTake: () => void }) {
+/**
+ * Starts a run for the whole project, or with a filter for the screens it shows. It needs the app repo and an active
+ * flow (or, with a filter, a screen to take), and waits while a run is going.
+ *
+ * @param count With a filter, how many screens it shows; `null` without one.
+ */
+function TakeButton({ project, count, onTake }: { project: Project; count: number | null; onTake: () => void }) {
 	const list = useFlows(project.id).data;
 	const { running } = useCapture(project);
 	const hasFlows = list?.flows.some((flow) => flow.state === 'active') ?? false;
 
 	return (
-		<Button variant="secondary" disabled={!project.appRepo || !hasFlows || running} onClick={onTake}>
+		<Button variant="secondary" disabled={!project.appRepo || !hasFlows || running || count === 0} onClick={onTake}>
 			<Icon name="camera" size={16} />
-			Take screenshots
-		</Button>
-	);
-}
-
-/** Starts a run for the screens that no longer match the code; waits while a run is going. */
-function RetakeButton({ project, count, onRetake }: { project: Project; count: number; onRetake: () => void }) {
-	const { running } = useCapture(project);
-
-	return (
-		<Button variant="secondary" size="small" disabled={running} onClick={onRetake}>
-			{`Re-take outdated (${count})`}
+			{count === null ? 'Take screenshots' : `Take screenshots (${count} ${count === 1 ? 'screen' : 'screens'})`}
 		</Button>
 	);
 }
 
 /**
- * The project's name and app repo with Edit project, Take screenshots, Re-take outdated (when some screens are) and Scan, and under them its other settings in one
- * line.
+ * The project's name and app repo with Edit project, Take screenshots, the outdated link (when some screens are) and Scan,
+ * and under them its other settings in one line.
  *
- * @param onTake Open the run sheet for the whole project.
+ * @param onTake Open the run sheet for the whole project, or for the screens the filter shows.
+ * @param takeCount How many screens the Flows filter shows; `null` with no filter.
  * @param outdatedCount How many screens are outdated or maybe outdated.
- * @param onRetakeOutdated Open the run sheet for those screens.
+ * @param onShowOutdated Set the Flows filter to the outdated screens.
  */
 export function ProjectHeader({
 	project,
 	onEdit,
 	onTake,
+	takeCount,
 	outdatedCount,
-	onRetakeOutdated,
+	onShowOutdated,
 }: {
 	project: Project;
 	onEdit: () => void;
 	onTake: () => void;
+	takeCount: number | null;
 	outdatedCount: number;
-	onRetakeOutdated: () => void;
+	onShowOutdated: () => void;
 }) {
 	const folder = project.figmaPage
 		? `${project.screenshotFolder} (used without a Figma page)`
@@ -87,8 +84,17 @@ export function ProjectHeader({
 						Edit project
 					</Button>
 					<ShareMenu project={project} onMessage={setShareMessage} />
-					<TakeButton project={project} onTake={onTake} />
-					{outdatedCount > 0 && <RetakeButton project={project} count={outdatedCount} onRetake={onRetakeOutdated} />}
+					<TakeButton project={project} count={takeCount} onTake={onTake} />
+					{outdatedCount > 0 && (
+						<Button
+							variant="ghost"
+							size="small"
+							aria-label={`Show the ${outdatedCount} outdated ${outdatedCount === 1 ? 'screen' : 'screens'}`}
+							onClick={onShowOutdated}
+						>
+							{`${outdatedCount} outdated`}
+						</Button>
+					)}
 					<ScanButton project={project} />
 				</div>
 			</div>

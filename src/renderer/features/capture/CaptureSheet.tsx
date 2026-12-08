@@ -41,16 +41,19 @@ function takenBy(list: FlowList, scope: CaptureScope): { flow: Flow; screens: Sc
  * is not saved, and it can only narrow the project's own variants.
  *
  * @param scope What to take: the project, some flows or some screens.
+ * @param filtered The scope is what the Flows filter shows, so the sheet says the run is narrowed.
  */
 export function CaptureSheet({
 	project,
 	list,
 	scope,
+	filtered = false,
 	onClose,
 }: {
 	project: Project;
 	list: FlowList;
 	scope: CaptureScope;
+	filtered?: boolean;
 	onClose: () => void;
 }) {
 	const bridge = useBridge();
@@ -95,6 +98,7 @@ export function CaptureSheet({
 					<p className="m-0 text-muted" aria-live="polite">
 						{`${count(taken.length, 'flow')} · ${count(screens, 'screen')} × ${count(variants, 'variant')} = ${count(screens * variants, 'screenshot')}`}
 					</p>
+					{filtered && <p className="m-0 text-muted">Only the screens that match your filter.</p>}
 				</div>
 				<div className="grid gap-4">
 					<VariantChoice offered={project.variants} choice={choice} onChange={setChoice} />

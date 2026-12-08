@@ -369,3 +369,18 @@ describe('CaptureSheet', () => {
 		});
 	});
 });
+
+test('says a filtered run is narrowed, and says nothing otherwise', () => {
+	const screens: CaptureScope = { kind: 'screens', screens: [{ flowId: 'a', screenId: 'a1' }] };
+	const line = 'Only the screens that match your filter.';
+	const { unmount } = renderWithApp(
+		<CaptureSheet project={project} list={list} scope={screens} filtered onClose={() => {}} />
+	);
+
+	expect(screen.getByText(line)).toBeInTheDocument();
+	unmount();
+
+	renderWithApp(<CaptureSheet project={project} list={list} scope={screens} onClose={() => {}} />);
+
+	expect(screen.queryByText(line)).not.toBeInTheDocument();
+});

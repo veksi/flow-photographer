@@ -2,18 +2,20 @@ import { useState } from 'react';
 import type { CaptureScope, Project } from '../../../shared/types.ts';
 import { useOutdated } from '../../lib/queries.ts';
 import { CaptureSheet } from '../capture/CaptureSheet.tsx';
-import { outdatedRefs } from '../capture/outdated.ts';
+import { emptyFilter } from '../flows/flowFilter.ts';
 import { DuplicatesBanner } from '../flows/DuplicatesBanner.tsx';
 import { DuplicatesModal } from '../flows/DuplicatesModal.tsx';
 import { FlowsCard } from '../flows/FlowsCard.tsx';
 import { useDuplicatesReview } from '../flows/useDuplicatesReview.ts';
+import { useFlowsView } from '../flows/useFlowsView.ts';
 import { LoginCard } from '../login/LoginCard.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { ProjectHeader } from './ProjectHeader.tsx';
 
 /**
  * A project: its header with the settings, its environment card, the possible duplicates of the last scan and its flows. The
- * run sheet opens from the header (the whole project, or the outdated screens) and from a flow's row (that flow).
+ * run sheet opens from the header (the whole project, or the screens the Flows filter shows) and from a flow's row (that
+ * flow, or its matching screens).
  *
  * @param onEditFlow Open the flow editor; `null` for a new flow.
  */
@@ -32,19 +34,26 @@ export function ProjectPage({
 	onDismissNotice?: () => void;
 }) {
 	const { list, conflicts, open, review, close } = useDuplicatesReview(project);
-	const [taking, setTaking] = useState<CaptureScope | null>(null);
+	const [taking, setTaking] = useState<{ scope: CaptureScope; filtered: boolean } | null>(null);
+	const view = useFlowsView(project);
 	// Looks at the app repo again each time the page opens: it is the page that says what is outdated.
 	const outdated = useOutdated(project.id, true).data;
-	const stale = outdatedRefs(outdated);
 
 	return (
 		<>
 			<ProjectHeader
 				project={project}
 				onEdit={onEdit}
-				onTake={() => setTaking({ kind: 'project' })}
-				outdatedCount={stale.length}
-				onRetakeOutdated={() => setTaking({ kind: 'screens', screens: stale })}
+				onTake={() =>
+					setTaking(
+						view.filtering
+							? { scope: { kind: 'screens', screens: view.refs }, filtered: true }
+							: { scope: { kind: 'project' }, filtered: false }
+					)
+				}
+				takeCount={view.filtering ? view.refs.length : null}
+				outdatedCount={view.counts?.shots.outdated ?? 0}
+				onShowOutdated={() => view.setFilter({ ...emptyFilter, shots: ['outdated'] })}
 			/>
 			{notice !== null && (
 				<div className="flex flex-wrap items-center gap-3">
@@ -63,8 +72,20 @@ export function ProjectPage({
 			)}
 			<LoginCard project={project} />
 			{conflicts.length > 0 && <DuplicatesBanner count={conflicts.length} onReview={review} />}
-			<FlowsCard project={project} onEditFlow={onEditFlow} onTake={setTaking} />
-			{taking && list && <CaptureSheet project={project} list={list} scope={taking} onClose={() => setTaking(null)} />}
+			<FlowsCard
+				project={project}
+				onEditFlow={onEditFlow}
+				onTake={(scope, filtered) => setTaking({ scope, filtered })}
+			/>
+			{taking && list && (
+				<CaptureSheet
+					project={project}
+					list={list}
+					scope={taking.scope}
+					filtered={taking.filtered}
+					onClose={() => setTaking(null)}
+				/>
+			)}
 			{open && list && <DuplicatesModal project={project} list={list} onClose={close} />}
 		</>
 	);
