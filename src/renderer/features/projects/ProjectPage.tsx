@@ -34,7 +34,8 @@ export function ProjectPage({
 	onDismissNotice?: () => void;
 }) {
 	const { list, conflicts, open, review, close } = useDuplicatesReview(project);
-	const [taking, setTaking] = useState<{ scope: CaptureScope; filtered: boolean } | null>(null);
+	// `fromHeader`: the run is the header's, so it follows the filter for as long as the sheet is open.
+	const [taking, setTaking] = useState<{ scope: CaptureScope; filtered: boolean; fromHeader: boolean } | null>(null);
 	const view = useFlowsView(project);
 	// Looks at the app repo again each time the page opens: it is the page that says what is outdated.
 	const outdated = useOutdated(project.id, true).data;
@@ -47,8 +48,8 @@ export function ProjectPage({
 				onTake={() =>
 					setTaking(
 						view.filtering
-							? { scope: { kind: 'screens', screens: view.refs }, filtered: true }
-							: { scope: { kind: 'project' }, filtered: false }
+							? { scope: { kind: 'screens', screens: view.refs }, filtered: true, fromHeader: true }
+							: { scope: { kind: 'project' }, filtered: false, fromHeader: true }
 					)
 				}
 				takeCount={view.filtering ? view.refs.length : null}
@@ -75,13 +76,13 @@ export function ProjectPage({
 			<FlowsCard
 				project={project}
 				onEditFlow={onEditFlow}
-				onTake={(scope, filtered) => setTaking({ scope, filtered })}
+				onTake={(scope, filtered) => setTaking({ scope, filtered, fromHeader: false })}
 			/>
 			{taking && list && (
 				<CaptureSheet
 					project={project}
 					list={list}
-					scope={taking.scope}
+					scope={taking.fromHeader && view.filtering ? { kind: 'screens', screens: view.refs } : taking.scope}
 					filtered={taking.filtered}
 					onClose={() => setTaking(null)}
 				/>

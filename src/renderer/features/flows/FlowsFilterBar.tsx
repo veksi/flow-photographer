@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ScreenKind } from '../../../shared/types.ts';
 import { Button } from '../../ui/Button.tsx';
 import { CheckMenu, type CheckOption } from '../../ui/CheckMenu.tsx';
@@ -80,6 +81,39 @@ function part<T extends string>(
 }
 
 /**
+ * The text of the search box, held here so that typing in the middle keeps the caret: the filter comes back from the
+ * query cache a moment late, and a box controlled by that old value would jump its caret to the end.
+ *
+ * @param stored The text the filter has.
+ * @param save Puts the text into the filter.
+ * @returns The text to show, and `write` to type a new one. A text that does not come from `write` (Clear, a link, another
+ * project) replaces what is shown; the echo of what `write` saved does not.
+ */
+function useSearchText(stored: string, save: (text: string) => void) {
+	const [text, setText] = useState(stored);
+	const [written, setWritten] = useState(stored);
+	const [seen, setSeen] = useState(stored);
+
+	if (stored !== seen) {
+		setSeen(stored);
+
+		if (stored !== written) {
+			setText(stored);
+			setWritten(stored);
+		}
+	}
+
+	return {
+		text,
+		write: (next: string) => {
+			setText(next);
+			setWritten(next);
+			save(next);
+		},
+	};
+}
+
+/**
  * The search box, the five menus, a chip per choice in use, and the summary line with Clear.
  *
  * @param counts How many of each choice the whole project has.
@@ -99,6 +133,7 @@ export function FlowsFilterBar({
 	summary: { flows: number; total: number; screens: number } | null;
 	onChange: (next: FlowFilter) => void;
 }) {
+	const { text, write } = useSearchText(filter.text, (next) => onChange({ ...filter, text: next }));
 	// Nothing is hidden, so there is nothing to bring back.
 	const noHidden: StatusChoice[] = (['ignored', 'deleted'] as const).filter((choice) => counts.status[choice] === 0);
 	const menus: Part[][] = [
@@ -175,10 +210,10 @@ export function FlowsFilterBar({
 					<Icon name="search" size={13} />
 					<input
 						type="search"
-						value={filter.text}
+						value={text}
 						placeholder="Search flows and screens"
 						aria-label="Search flows and screens"
-						onChange={(event) => onChange({ ...filter, text: event.target.value })}
+						onChange={(event) => write(event.target.value)}
 						className="w-52 border-none bg-transparent text-[13px] text-text outline-none placeholder:text-muted"
 					/>
 				</label>
@@ -218,7 +253,10 @@ export function FlowsFilterBar({
 					))}
 					{summary && (
 						<>
-							<span className="text-muted">{`${summary.flows} of ${summary.total} flows · ${summary.screens} ${summary.screens === 1 ? 'screen' : 'screens'}`}</span>
+							<span
+								className="text-muted"
+								aria-live="polite"
+							>{`${summary.flows} of ${summary.total} flows · ${summary.screens} ${summary.screens === 1 ? 'screen' : 'screens'}`}</span>
 							<Button variant="secondary" size="small" onClick={() => onChange(emptyFilter)}>
 								Clear
 							</Button>

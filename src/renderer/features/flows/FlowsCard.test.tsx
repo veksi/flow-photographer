@@ -16,6 +16,7 @@ import { keys } from '../../lib/queries.ts';
 import { useCapture } from '../capture/useCapture.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
+import { emptyFilter } from './flowFilter.ts';
 import { FlowsCard } from './FlowsCard.tsx';
 import { ScanButton } from './ScanButton.tsx';
 
@@ -1082,4 +1083,68 @@ test('the camera of a fully matching flow takes the flow, as before', async () =
 	await user.click(rowOf('Flow a').getByRole('button', { name: 'Take screenshots of this flow' }));
 
 	expect(onTake).toHaveBeenCalledWith({ kind: 'flows', flowIds: ['a'] }, false);
+});
+
+test('the search box keeps the caret when text is typed in the middle', async () => {
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const box = await screen.findByRole('searchbox', { name: 'Search flows and screens' });
+
+	await user.type(box, 'abcd');
+	(box as HTMLInputElement).setSelectionRange(1, 1);
+	await user.keyboard('XY');
+
+	expect(box).toHaveValue('aXYbcd');
+	await waitFor(() => expect(box).toHaveValue('aXYbcd'));
+});
+
+test('the search box empties when Clear is pressed', async () => {
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const box = await screen.findByRole('searchbox', { name: 'Search flows and screens' });
+
+	await user.type(box, 'Flow');
+	await user.click(await screen.findByRole('button', { name: 'Clear' }));
+
+	await waitFor(() => expect(box).toHaveValue(''));
+});
+
+test('the search box follows a filter set from outside', async () => {
+	const { client } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
+	});
+	const box = await screen.findByRole('searchbox', { name: 'Search flows and screens' });
+
+	act(() => client.setQueryData(keys.flowsFilter('alpha'), { ...emptyFilter, text: 'offer' }));
+
+	await waitFor(() => expect(box).toHaveValue('offer'));
+});
+
+test('restoring the last hidden flow keeps what was typed in the search box during the save', async () => {
+	const saved = listOf(flowFixture('a'), flowFixture('c'));
+	let finish: () => void = () => {};
+	const { client, user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({
+			getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('c', { state: 'ignored' }))),
+			saveFlows: vi.fn(
+				() =>
+					new Promise<{ ok: true; list: FlowList }>((resolve) => {
+						finish = () => resolve({ ok: true, list: saved });
+					})
+			),
+		}),
+	});
+
+	await screen.findByText('Flow a');
+	await tick(user, 'Status', 'Ignored');
+	await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
+	await user.type(screen.getByRole('searchbox', { name: 'Search flows and screens' }), 'flow');
+	await act(async () => finish());
+
+	await waitFor(() =>
+		expect(client.getQueryData(keys.flowsFilter('alpha'))).toEqual({ ...emptyFilter, status: [], text: 'flow' })
+	);
+	expect(screen.getByRole('searchbox', { name: 'Search flows and screens' })).toHaveValue('flow');
 });

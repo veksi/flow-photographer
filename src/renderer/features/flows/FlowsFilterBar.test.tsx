@@ -134,3 +134,9 @@ test('FlowsFilterBar: with no summary there is no Clear button', () => {
 
 	expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
 });
+
+test('FlowsFilterBar: the summary is a polite live region', () => {
+	setup({ summary: { flows: 5, total: 48, screens: 14 } });
+
+	expect(screen.getByText('5 of 48 flows · 14 screens')).toHaveAttribute('aria-live', 'polite');
+});

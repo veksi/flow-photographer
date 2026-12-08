@@ -49,7 +49,7 @@ export function FlowsCard({
 	const client = useQueryClient();
 	const { list, loadError, scan } = useFlowScan(project);
 	const [saveError, setSaveError] = useState('');
-	const { filter, setFilter, filtering, matches, counts, total } = useFlowsView(project);
+	const { filter, setFilter, filtering, matches, refs, counts, total } = useFlowsView(project);
 	const { setFlowState } = useSetFlowState(project.id, {
 		onSaved: (saved) => {
 			client.setQueryData(keys.flows(project.id), saved);
@@ -93,11 +93,7 @@ export function FlowsCard({
 					filter={filter}
 					counts={counts}
 					hasFigmaPage={project.figmaPage !== null}
-					summary={
-						filtering
-							? { flows: matches.length, total, screens: matches.reduce((sum, { screens }) => sum + screens.length, 0) }
-							: null
-					}
+					summary={filtering ? { flows: matches.length, total, screens: refs.length } : null}
 					onChange={setFilter}
 				/>
 			)}

@@ -3,7 +3,7 @@ import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, test, vi } from 'vitest';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { Flow, OutdatedReport, Variants } from '../../../shared/types.ts';
-import { createQueryClient } from '../../lib/queries.ts';
+import { createQueryClient, keys } from '../../lib/queries.ts';
 import { designLinkFixture, emptyFlows, fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
@@ -529,4 +529,51 @@ describe('the notice after an import', () => {
 
 		expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
 	});
+});
+
+test('the summary counts the screens Take screenshots takes, not those of hidden flows', async () => {
+	const hidden: Flow = { ...activeFlow('c', 2), state: 'ignored', hiddenAt: '2026-11-02T10:00:00.000Z' };
+	const { user } = renderWithApp(outdatedPage(), { bridge: bridgeWith(report, [activeFlow('a', 3), hidden]) });
+
+	await screen.findByText('Flow a');
+	await tick(user, 'Status', 'Ready');
+	await tick(user, 'Status', 'Ignored');
+
+	expect(screen.getByText('Flow c')).toBeInTheDocument();
+	expect(screen.getByRole('button', { name: 'Take screenshots (3 screens)' })).toBeEnabled();
+	expect(screen.getByText('2 of 2 flows · 3 screens')).toBeInTheDocument();
+});
+
+test('the open run sheet follows the filter when the outdated report changes', async () => {
+	const { bridge, client, user } = renderWithApp(outdatedPage(), { bridge: bridgeWith(report) });
+
+	await user.click(await screen.findByRole('button', { name: 'Show the 2 outdated screens' }));
+	await user.click(screen.getByRole('button', { name: 'Take screenshots (2 screens)' }));
+
+	expect(screen.getByText('2 flows · 2 screens × 2 variants = 4 screenshots')).toBeInTheDocument();
+
+	act(() =>
+		client.setQueryData<OutdatedReport>(keys.outdated('alpha'), {
+			...report,
+			screens: { ...report.screens, [screenStoreKey('a', 'a2')]: { state: 'outdated', reason: 'src/a.tsx changed.' } },
+		})
+	);
+
+	expect(await screen.findByText('2 flows · 3 screens × 2 variants = 6 screenshots')).toBeInTheDocument();
+
+	await user.click(screen.getByRole('button', { name: 'Start' }));
+
+	expect(bridge.startCapture).toHaveBeenCalledWith(
+		'alpha',
+		{
+			kind: 'screens',
+			screens: [
+				{ flowId: 'a', screenId: 'a0' },
+				{ flowId: 'a', screenId: 'a2' },
+				{ flowId: 'b', screenId: 'b1' },
+			],
+		},
+		variants,
+		false
+	);
 });
