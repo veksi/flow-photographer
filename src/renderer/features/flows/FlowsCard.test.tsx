@@ -1,7 +1,17 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { CaptureScope, Flow, FlowList, Project, RunSummary } from '../../../shared/types.ts';
+import { screenStoreKey } from '../../../shared/screen-key.ts';
+import type {
+	CaptureEntry,
+	CaptureRecord,
+	CaptureScope,
+	Flow,
+	FlowList,
+	Project,
+	RunSummary,
+} from '../../../shared/types.ts';
 import { keys } from '../../lib/queries.ts';
 import { useCapture } from '../capture/useCapture.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
@@ -55,6 +65,16 @@ const editOf = (id: string, state: Flow['state']) => ({
 const withRepo = projectFixture({ appRepo: '/tmp/alpha-app' });
 /** The row of one flow. */
 const rowOf = (name: string) => within(screen.getByText(name).closest('[role="row"]') as HTMLElement);
+
+/** Opens the menu `menu` of the filter bar and ticks the choices that start with each of `choices`. */
+async function tick(user: UserEvent, menu: string, ...choices: string[]) {
+	await user.click(screen.getByRole('button', { name: new RegExp(`^${menu}`) }));
+
+	for (const choice of choices)
+		await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${choice}`) }));
+
+	await user.keyboard('{Escape}');
+}
 
 /** The flows panel with the scan button, which the project page keeps in its header. */
 function Harness({
@@ -301,32 +321,36 @@ describe('FlowsCard', () => {
 		expect(rowOf('Flow a').getByText('1 screen')).toBeInTheDocument();
 	});
 
-	test('the Show switch appears only when something is hidden', async () => {
-		const { unmount } = renderWithApp(<Harness project={withRepo} />, {
+	test('Status offers Ignored and Deleted only when something is hidden', async () => {
+		const { unmount, user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
 		});
 
-		const group = await screen.findByRole('radiogroup', { name: 'Show' });
+		await user.click(await screen.findByRole('button', { name: 'Status' }));
 
-		expect(within(group).getByRole('radio', { name: 'Active' })).toBeChecked();
-		expect(within(group).getByRole('radio', { name: 'Hidden · 2' })).not.toBeChecked();
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Ignored · 1' })).toBeInTheDocument();
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Deleted · 1' })).toBeInTheDocument();
 		unmount();
 
-		renderWithApp(<Harness project={withRepo} />, {
+		const second = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'))) }),
 		});
 
 		await screen.findByText('Flow a');
+		await second.user.click(screen.getByRole('button', { name: 'Status' }));
 
-		expect(screen.queryByRole('radiogroup', { name: 'Show' })).not.toBeInTheDocument();
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Ready · 1' })).toBeInTheDocument();
+		expect(screen.queryByRole('menuitemcheckbox', { name: /^Ignored/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('menuitemcheckbox', { name: /^Deleted/ })).not.toBeInTheDocument();
 	});
 
-	test('Hidden shows the ignored and deleted flows with their pill and how to bring them back', async () => {
+	test('Ignored and Deleted show the hidden flows with their pill and how to bring them back', async () => {
 		const { user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
 		});
 
-		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+		await screen.findByText('Flow a');
+		await tick(user, 'Status', 'Ignored', 'Deleted');
 
 		expect(screen.queryByText('Flow a')).not.toBeInTheDocument();
 		expect(rowOf('Flow c').getByText('Ignored')).toBeInTheDocument();
@@ -363,7 +387,8 @@ describe('FlowsCard', () => {
 			}),
 		});
 
-		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+		await screen.findByText('Flow a');
+		await tick(user, 'Status', 'Ignored', 'Deleted');
 		await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
 		await user.click(rowOf('Flow d').getByRole('button', { name: 'Restore' }));
 
@@ -371,7 +396,7 @@ describe('FlowsCard', () => {
 		expect(bridge.saveFlows).toHaveBeenNthCalledWith(2, 'alpha', [editOf('d', 'active')]);
 	});
 
-	test('going back to Active is automatic when the last hidden flow is restored', async () => {
+	test('the hidden Status choices go with the last hidden flow, and the flows come back as active', async () => {
 		const saved = listOf(flowFixture('a'), flowFixture('b'), flowFixture('c'));
 		const { user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
@@ -380,16 +405,19 @@ describe('FlowsCard', () => {
 			}),
 		});
 
-		await user.click(await screen.findByRole('radio', { name: 'Hidden · 1' }));
+		await screen.findByText('Flow a');
+		await tick(user, 'Status', 'Ignored');
+		expect(screen.queryByText('Flow a')).not.toBeInTheDocument();
 		await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
 
 		expect(await screen.findByText('Flow a')).toBeInTheDocument();
 		expect(screen.getByText('Flow b')).toBeInTheDocument();
-		expect(screen.queryByRole('radiogroup', { name: 'Show' })).not.toBeInTheDocument();
+		expect(screen.getByText('Flow c')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Status' })).toBeInTheDocument();
 	});
 
 	test('says so, and does not send the designer to scan, when every flow is hidden', async () => {
-		renderWithApp(<Harness project={withRepo} />, {
+		const { user } = renderWithApp(<Harness project={withRepo} />, {
 			bridge: fakeBridge({
 				getFlows: vi.fn(async () =>
 					listOf(flowFixture('c', { state: 'ignored' }), flowFixture('d', { state: 'deleted' }))
@@ -397,8 +425,9 @@ describe('FlowsCard', () => {
 			}),
 		});
 
-		expect(await screen.findByText('No active flows. Switch to Hidden to bring one back.')).toBeInTheDocument();
-		expect(screen.getByRole('radio', { name: 'Hidden · 2' })).toBeInTheDocument();
+		expect(await screen.findByText(/^No active flows\./)).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Status' }));
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Ignored · 1' })).toBeInTheDocument();
 		expect(screen.queryByText(/No flows yet/)).not.toBeInTheDocument();
 	});
 
@@ -455,7 +484,8 @@ describe('FlowsCard', () => {
 			bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()), saveFlows }),
 		});
 
-		await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+		await screen.findByText('Flow a');
+		await tick(user, 'Status', 'Deleted');
 		await user.click(rowOf('Flow d').getByRole('button', { name: 'Restore' }));
 		expect(await screen.findByRole('status')).toHaveTextContent("Couldn't restore the flow: Disk full");
 
@@ -595,7 +625,8 @@ describe('FlowsCard', () => {
 				bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
 			});
 
-			await user.click(await screen.findByRole('radio', { name: 'Hidden · 2' }));
+			await screen.findByText('Flow a');
+			await tick(user, 'Status', 'Ignored', 'Deleted');
 
 			expect(screen.getByText('Flow c')).toBeInTheDocument();
 			expect(screen.queryByRole('button', { name: 'Take screenshots of this flow' })).not.toBeInTheDocument();
@@ -877,4 +908,137 @@ test('a capture that reached the plan limit fails with the limit message first, 
 	);
 
 	expect(await screen.findByText(why)).toHaveClass('text-bad-fg');
+});
+
+const sameShot = { compare: { result: 'same' } } as CaptureEntry;
+const capturedRecord = (...storeKeys: string[]): CaptureRecord => ({
+	version: 1,
+	lastRun: null,
+	screens: Object.fromEntries(storeKeys.map((key) => [key, { captures: { default: sameShot }, last: null }])),
+});
+
+test('the filter: a partly matching flow says how many of its screens match', async () => {
+	const flow = flowFixture('a');
+
+	flow.screens.push({
+		id: 'a-modal',
+		name: 'Modal',
+		kind: 'state',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		deleted: false,
+	});
+
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flow)) }),
+	});
+
+	await screen.findByText('Flow a');
+	expect(rowOf('Flow a').queryByText(/screens match/)).not.toBeInTheDocument();
+
+	await tick(user, 'More', 'State');
+
+	expect(rowOf('Flow a').getByText('1 of 2 screens match')).toBeInTheDocument();
+});
+
+test('the filter: nothing matching says so, and Clear filters brings the flows back', async () => {
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))) }),
+	});
+	const box = await screen.findByRole('searchbox', { name: 'Search flows and screens' });
+
+	await user.type(box, 'zzz');
+
+	expect(await screen.findByText('No flows match these filters.')).toBeInTheDocument();
+	expect(screen.queryByText('Flow a')).not.toBeInTheDocument();
+
+	await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+	expect(screen.getByText('Flow a')).toBeInTheDocument();
+	expect(screen.getByText('Flow b')).toBeInTheDocument();
+	expect(box).toHaveValue('');
+});
+
+test('the filter: Status shows hidden flows with their count, and none are shown without it', async () => {
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => hiddenList()) }),
+	});
+
+	await screen.findByText('Flow a');
+
+	expect(screen.getAllByRole('row')).toHaveLength(3);
+	expect(screen.queryByText('Flow c')).not.toBeInTheDocument();
+
+	await user.click(screen.getByRole('button', { name: 'Status' }));
+
+	expect(screen.getByRole('menuitemcheckbox', { name: 'Ignored · 1' })).toBeInTheDocument();
+	expect(screen.getByRole('menuitemcheckbox', { name: 'Deleted · 1' })).toBeInTheDocument();
+
+	await user.click(screen.getByRole('menuitemcheckbox', { name: 'Ignored · 1' }));
+
+	expect(screen.getAllByRole('row')).toHaveLength(2);
+	expect(screen.getByText('Flow c')).toBeInTheDocument();
+	expect(screen.queryByText('Flow a')).not.toBeInTheDocument();
+	expect(screen.queryByText('Flow d')).not.toBeInTheDocument();
+});
+
+test('the filter: restoring the last hidden flow drops the hidden Status choices', async () => {
+	const saved = listOf(flowFixture('a'), flowFixture('c'));
+	const { client, user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({
+			getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('c', { state: 'ignored' }))),
+			saveFlows: vi.fn(async () => ({ ok: true as const, list: saved })),
+		}),
+	});
+
+	await screen.findByText('Flow a');
+	await tick(user, 'Status', 'Ignored');
+	await user.click(rowOf('Flow c').getByRole('button', { name: 'Include again' }));
+
+	expect(await screen.findByText('Flow a')).toBeInTheDocument();
+	expect(client.getQueryData<{ status: string[] }>(keys.flowsFilter('alpha'))?.status).toEqual([]);
+
+	await user.click(screen.getByRole('button', { name: 'Status' }));
+
+	expect(screen.queryByRole('menuitemcheckbox', { name: /^Ignored/ })).not.toBeInTheDocument();
+	expect(screen.queryByRole('menuitemcheckbox', { name: /^Deleted/ })).not.toBeInTheDocument();
+	expect(screen.queryByRole('button', { name: 'Remove filter: Ignored' })).not.toBeInTheDocument();
+});
+
+test('the filter: with every flow hidden and no filter, the panel says where to find them', async () => {
+	const { user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({
+			getFlows: vi.fn(async () =>
+				listOf(flowFixture('c', { state: 'ignored' }), flowFixture('d', { state: 'deleted' }))
+			),
+		}),
+	});
+
+	expect(
+		await screen.findByText('No active flows. Choose Ignored or Deleted under Status to bring one back.')
+	).toBeInTheDocument();
+
+	await tick(user, 'Status', 'Ignored');
+
+	expect(screen.getByText('Flow c')).toBeInTheDocument();
+	expect(screen.queryByText(/^No active flows/)).not.toBeInTheDocument();
+});
+
+test('the filter: the rows follow a run that ends while a filter is set', async () => {
+	const { client, user } = renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({ getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))) }),
+	});
+
+	await screen.findByText('Flow a');
+	await tick(user, 'Screenshots', 'No screenshot');
+
+	expect(screen.getByText('Flow a')).toBeInTheDocument();
+	expect(screen.getByText('Flow b')).toBeInTheDocument();
+
+	act(() => client.setQueryData(keys.captures('alpha'), capturedRecord(screenStoreKey('a', 'a-home'))));
+
+	await waitFor(() => expect(screen.queryByText('Flow a')).not.toBeInTheDocument());
+	expect(screen.getByText('Flow b')).toBeInTheDocument();
+	expect(screen.getByText('1 of 2 flows · 1 screen')).toBeInTheDocument();
 });

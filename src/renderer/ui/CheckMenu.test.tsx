@@ -118,3 +118,17 @@ test('CheckMenu: a group heading shows once, before its first choice', async () 
 
 	expect(kind.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+test('CheckMenu: the list lines up with the left edge of the button, or the right one', async () => {
+	const user = userEvent.setup();
+	const { rerender } = render(<CheckMenu label="Status" options={status} chosen={[]} onToggle={() => {}} />);
+
+	await user.click(screen.getByRole('button', { name: 'Status' }));
+
+	expect(screen.getByRole('menu')).toHaveClass('left-0');
+
+	rerender(<CheckMenu label="Status" options={status} chosen={[]} onToggle={() => {}} align="right" />);
+
+	expect(screen.getByRole('menu')).toHaveClass('right-0');
+	expect(screen.getByRole('menu')).not.toHaveClass('left-0');
+});

@@ -9,11 +9,13 @@ import { Card } from '../../ui/Card.tsx';
 import { Button } from '../../ui/Button.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import { Notice } from '../../ui/Notice.tsx';
-import { Segmented } from '../../ui/Segmented.tsx';
+import { emptyFilter } from './flowFilter.ts';
 import { liveScreens } from './FlowItem.tsx';
+import { FlowsFilterBar } from './FlowsFilterBar.tsx';
 import { FlowsTable } from './FlowsTable.tsx';
 import { ScanStatus } from './ScanStatus.tsx';
 import { useFlowScan } from './useFlowScan.ts';
+import { useFlowsView } from './useFlowsView.ts';
 import { useSetFlowState } from './useSetFlowState.ts';
 
 const screenCount = (flows: Flow[]) => flows.reduce((sum, flow) => sum + liveScreens(flow).length, 0);
@@ -46,21 +48,22 @@ export function FlowsCard({
 	const client = useQueryClient();
 	const { list, loadError, scan } = useFlowScan(project);
 	const [saveError, setSaveError] = useState('');
-	const [show, setShow] = useState<'active' | 'hidden'>('active');
+	const { filter, setFilter, filtering, matches, counts, total } = useFlowsView(project);
 	const { setFlowState } = useSetFlowState(project.id, {
 		onSaved: (saved) => {
 			client.setQueryData(keys.flows(project.id), saved);
 			setSaveError('');
-			// The switch goes away with the last hidden flow, so the next one starts on Active.
-			if (saved.flows.every((flow) => flow.state === 'active')) setShow('active');
+			// With no hidden flow left, Ignored and Deleted are no longer choices, so they leave the filter.
+			if (saved.flows.every((flow) => flow.state === 'active'))
+				setFilter({
+					...filter,
+					status: filter.status.filter((choice) => choice !== 'ignored' && choice !== 'deleted'),
+				});
 		},
 		onFailed: setSaveError,
 	});
 	const active = list?.flows.filter((flow) => flow.state === 'active') ?? [];
-	const hidden = list?.flows.filter((flow) => flow.state !== 'active') ?? [];
-	// With nothing hidden there is no switch, so the panel is on Active whatever the switch was set to.
-	const shown = show === 'hidden' && hidden.length ? hidden : active;
-	const largest = Math.max(0, ...shown.map((flow) => liveScreens(flow).length));
+	const largest = Math.max(0, ...matches.map(({ live }) => live));
 
 	return (
 		<Card aria-labelledby="flows-title" padding="list" className="grid gap-3">
@@ -74,38 +77,48 @@ export function FlowsCard({
 				{!running && <ScanStatus project={project} list={list} scan={scan} onCancel={() => void bridge.cancelScan()} />}
 				<CaptureStatus project={project} />
 				<div className="flex items-center gap-2.5">
-					{hidden.length > 0 && (
-						<Segmented
-							label="Show"
-							size="small"
-							options={[
-								{ value: 'active', label: 'Active' },
-								{ value: 'hidden', label: `Hidden · ${hidden.length}` },
-							]}
-							value={shown === hidden ? 'hidden' : 'active'}
-							onChange={setShow}
-						/>
-					)}
 					<Button variant="secondary" size="small" onClick={() => onEditFlow(null)} disabled={!list}>
 						<Icon name="plus" size={12} />
 						Add flow
 					</Button>
 				</div>
 			</div>
+			{counts && list && list.flows.length > 0 && (
+				<FlowsFilterBar
+					filter={filter}
+					counts={counts}
+					hasFigmaPage={project.figmaPage !== null}
+					summary={
+						filtering
+							? { flows: matches.length, total, screens: matches.reduce((sum, { screens }) => sum + screens.length, 0) }
+							: null
+					}
+					onChange={setFilter}
+				/>
+			)}
 			{saveError && <Notice>{saveError}</Notice>}
 			{loadError ? (
 				<Notice>{loadError}</Notice>
 			) : !list ? (
 				<p className="m-0 text-muted">Loading flows…</p>
-			) : !shown.length ? (
-				<p className="m-0 text-muted">
-					{hidden.length
-						? 'No active flows. Switch to Hidden to bring one back.'
-						: 'No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.'}
-				</p>
+			) : !matches.length ? (
+				filtering ? (
+					<div className="flex flex-wrap items-center gap-3">
+						<p className="m-0 text-muted">No flows match these filters.</p>
+						<Button variant="secondary" size="small" onClick={() => setFilter(emptyFilter)}>
+							Clear filters
+						</Button>
+					</div>
+				) : (
+					<p className="m-0 text-muted">
+						{list.flows.length > active.length
+							? 'No active flows. Choose Ignored or Deleted under Status to bring one back.'
+							: 'No flows yet. Scan the project to have Claude suggest them from the app repo, or add one yourself.'}
+					</p>
+				)
 			) : (
 				<FlowsTable
-					flows={shown}
+					matches={matches}
 					max={largest}
 					scannedAt={list.scannedAt}
 					taking={running}

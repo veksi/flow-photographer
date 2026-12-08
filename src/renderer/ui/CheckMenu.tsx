@@ -18,17 +18,20 @@ export interface CheckOption {
  * @param options The choices, each with how many it matches.
  * @param chosen The values that are ticked.
  * @param onToggle Called with the value of the choice that was clicked.
+ * @param align Which edge of the button the list lines up with; `right` for a menu at the right end of a row.
  */
 export function CheckMenu({
 	label,
 	options,
 	chosen,
 	onToggle,
+	align = 'left',
 }: {
 	label: string;
 	options: CheckOption[];
 	chosen: readonly string[];
 	onToggle: (value: string) => void;
+	align?: 'left' | 'right';
 }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLSpanElement>(null);
@@ -94,7 +97,7 @@ export function CheckMenu({
 				<div
 					role="menu"
 					aria-label={label}
-					className="absolute top-full left-0 z-10 mt-1 grid min-w-48 gap-0.5 rounded-[10px] border border-line bg-panel p-1 shadow-lg"
+					className={`absolute top-full ${align === 'left' ? 'left-0' : 'right-0'} z-10 mt-1 grid min-w-48 gap-0.5 rounded-[10px] border border-line bg-panel p-1 shadow-lg`}
 				>
 					{options.map((option, index) => {
 						const ticked = chosen.includes(option.value);

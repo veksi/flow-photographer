@@ -1,5 +1,6 @@
 import type { Flow, FlowState } from '../../../shared/types.ts';
 import { Caption } from '../../ui/Caption.tsx';
+import type { FlowMatch } from './flowFilter.ts';
 import { FlowItem, flowColumns } from './FlowItem.tsx';
 
 const columnHeads = ['Flow', 'Starts', 'Screens', 'Status'];
@@ -22,11 +23,12 @@ function Legend() {
 /**
  * The flows as a table, one row each, with a legend under it.
  *
+ * @param matches The flows to show, each with the screens of it that match the filter.
  * @param max The most live screens any shown flow has, which scales the bars.
  * @param taking A run is going.
  */
 export function FlowsTable({
-	flows,
+	matches,
 	max,
 	scannedAt,
 	taking,
@@ -34,7 +36,7 @@ export function FlowsTable({
 	onEdit,
 	onSetState,
 }: {
-	flows: Flow[];
+	matches: FlowMatch[];
 	max: number;
 	scannedAt: string | null;
 	taking: boolean;
@@ -56,10 +58,12 @@ export function FlowsTable({
 							Actions
 						</span>
 					</div>
-					{flows.map((flow) => (
+					{matches.map(({ flow, screens, live }) => (
 						<FlowItem
 							key={flow.id}
 							flow={flow}
+							matching={screens.length}
+							live={live}
 							max={max}
 							scannedAt={scannedAt}
 							taking={taking}

@@ -46,7 +46,9 @@ Each project has a list of flows, such as "Create an offer", and each flow lists
 
 Scanning again keeps your edits and your order. New flows go at the end, and flows it no longer finds are marked "Not found in last scan" instead of deleted.
 
-Flows you ignore or delete, and screens you delete, are hidden. A Refresh never adds them back. You can bring them back yourself: Hidden in the Flows panel, Deleted in the flow editor. Screens deleted before this version may come back once on the next Refresh.
+Flows you ignore or delete, and screens you delete, are hidden. A Refresh never adds them back. You can bring them back yourself: choose Ignored or Deleted under Status in the Flows panel, or Deleted in the flow editor. Screens deleted before this version may come back once on the next Refresh.
+
+The search box in the Flows panel finds flows by name or start page, and screens by name. The menus under it narrow the list by access, status, screenshots, design link and, under More, screen kind, Figma placement and who added it. A flow stays in the list when at least one of its screens matches, and says how many do. A chip shows each choice in use, and Clear takes them all off. Each project keeps its filter until you clear it or close the app.
 
 A scan can find a flow or screen that looks like one you hid, for example a flow whose route moved. It is held back as a possible duplicate: a banner on the project page opens a review that shows the new one and the old one side by side, one at a time. Select the one to keep. The app remembers your choice, so later scans do not ask again.
 

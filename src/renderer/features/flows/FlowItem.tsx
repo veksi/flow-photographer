@@ -21,6 +21,8 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
  * One flow as a row of the flows table. An active flow can be edited, ignored and deleted; an ignored or deleted one is
  * muted, its name is plain text, and it can only be brought back.
  *
+ * @param matching How many of the flow's live screens match the filter.
+ * @param live How many live screens the flow has.
  * @param max The screen count of the largest flow, for the length of the bars.
  * @param scannedAt When the project was last scanned, for the "New" status.
  * @param taking A screenshot run is going, so the flow can't be taken now.
@@ -32,6 +34,8 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
  */
 export function FlowItem({
 	flow,
+	matching,
+	live,
 	max,
 	scannedAt,
 	taking,
@@ -42,6 +46,8 @@ export function FlowItem({
 	onRestore,
 }: {
 	flow: Flow;
+	matching: number;
+	live: number;
 	max: number;
 	scannedAt: string | null;
 	taking: boolean;
@@ -92,6 +98,7 @@ export function FlowItem({
 					<span className="flex-none font-medium whitespace-nowrap tabular-nums">{total}</span>
 					{split && <span className="min-w-0 truncate text-xs text-muted">{split}</span>}
 				</div>
+				{matching < live && <span className="text-xs text-muted">{`${matching} of ${live} screens match`}</span>}
 				<div aria-hidden="true" className="flex h-1 max-w-[180px] overflow-hidden rounded-[2px] bg-track">
 					<span className="bg-page-bar" style={{ width: `${pagePct}%` }} />
 					<span className="bg-state-bar" style={{ width: `${statePct}%` }} />
