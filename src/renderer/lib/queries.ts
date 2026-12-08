@@ -25,6 +25,8 @@ export const keys = {
 	session: (id: string) => ['session', id],
 	flows: (id: string) => ['flows', id],
 	scan: (id: string) => ['scan', id],
+	// The filter on the project's Flows panel. Kept here so it outlasts leaving the project.
+	flowsFilter: (id: string) => ['flowsFilter', id],
 	capture: (id: string) => ['capture', id],
 	captures: (id: string) => ['captures', id],
 	outdated: (id: string) => ['outdated', id],
@@ -56,6 +58,7 @@ export function projectQueryKeys(projectId: string): QueryKey[] {
 		keys.session(projectId),
 		keys.flows(projectId),
 		keys.scan(projectId),
+		keys.flowsFilter(projectId),
 		keys.capture(projectId),
 		keys.captures(projectId),
 		keys.outdated(projectId),
