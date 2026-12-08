@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Flow } from '../../../shared/types.ts';
-import { flowStatus } from './flowStatus.ts';
+import { flowStatus, statusChoice, statusChoices, statusLabels } from './flowStatus.ts';
 
 const flow = (overrides: Partial<Flow> = {}): Flow => ({
 	id: 'a',
@@ -53,4 +53,24 @@ describe('flowStatus', () => {
 		expect(flowStatus(flow({ addedAt: null }), null)).toEqual({ label: 'Ready', tone: 'ok' });
 		expect(flowStatus(flow({ addedAt: scannedAt }), null).label).toBe('Ready');
 	});
+});
+
+test.each([
+	[{ state: 'deleted' as const, missing: true }, 'deleted'],
+	[{ state: 'ignored' as const }, 'ignored'],
+	[{ missing: true }, 'missing'],
+	[{ addedAt: '2026-11-01T10:00:00.000Z' }, 'new'],
+	[{}, 'ready'],
+])('statusChoice: %j is %s', (overrides, expected) => {
+	expect(statusChoice(flow(overrides), '2026-11-01T10:00:00.000Z')).toBe(expected);
+});
+
+test('statusLabels: the labels the pill shows, in the order of statusChoices', () => {
+	expect(statusChoices.map((choice) => statusLabels[choice])).toEqual([
+		'Ready',
+		'New',
+		'Not found in last scan',
+		'Ignored',
+		'Deleted',
+	]);
 });
