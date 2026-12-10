@@ -1563,8 +1563,10 @@ export function createToolSession(options: {
 				closeStarted();
 
 				try {
-					// The browser first: nothing after it, a failed write included, may leave a window open.
-					await closeFlow();
+					// A window the designer has closes at once. Any other call in flight finishes first, so a screenshot
+					// being taken when Cancel came is kept; nothing after it, a failed write included, may skip the close.
+					if (waiting && waiting.end === null) await closeFlow();
+
 					await queue;
 
 					const flow = await opened?.catch(() => null);
