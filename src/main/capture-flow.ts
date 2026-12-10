@@ -592,6 +592,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				stepBudget,
 				visible: false,
 				handWaitMs,
+				variants: [variant],
+				recipes: {},
 			});
 
 			const mcpConfig = await writeMcpConfig(runDir, {

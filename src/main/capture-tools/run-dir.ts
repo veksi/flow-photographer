@@ -1,7 +1,17 @@
 import { access, appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { detectors, screenKinds } from '../../shared/types.ts';
-import type { BlockedWrite, MaskReport, Masking, Recipe, ScreenKind, TriedStep, Variant } from '../../shared/types.ts';
+import type {
+	BlockedWrite,
+	EndCheck,
+	MaskReport,
+	Masking,
+	Recipe,
+	RecipeStep,
+	ScreenKind,
+	TriedStep,
+	Variant,
+} from '../../shared/types.ts';
 import { writeAtomic } from '../storage.ts';
 import { isRecipe } from './recipe.ts';
 
@@ -26,6 +36,10 @@ export interface RunSettings {
 	visible: boolean;
 	/** How long a hand-over waits for the designer, in milliseconds. */
 	handWaitMs: number;
+	/** The widths and themes of this pass, in one language; the first is `variant`. */
+	variants: Variant[];
+	/** The stored steps of the screens to take, by screen id, for the replay tool. */
+	recipes: Record<string, { steps: RecipeStep[]; end: EndCheck }>;
 }
 
 export interface CapturedScreen {
@@ -34,6 +48,8 @@ export interface CapturedScreen {
 	at: string;
 	recipe: Recipe;
 	report: MaskReport;
+	/** The other variants taken in the same capture, in the order of `settings.variants`. */
+	others: { variant: string; report: MaskReport }[];
 }
 
 /** One tool call, and the screen captured last before it (null before the first capture). */
@@ -54,6 +70,11 @@ const expiredFile = (runDir: string) => path.join(runDir, 'expired');
 
 export function capturedPng(runDir: string, index: number): string {
 	return path.join(runDir, 'captures', `${index}.png`);
+}
+
+/** The picture of the `place`th of a capture's `others`, counting from 1. */
+export function capturedOtherPng(runDir: string, index: number, place: number): string {
+	return path.join(runDir, 'captures', `${index}.${place}.png`);
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -108,7 +129,16 @@ function isRunSettings(value: unknown): value is RunSettings {
 		(value['stepBudget'] as number) > 0 &&
 		typeof value['visible'] === 'boolean' &&
 		Number.isInteger(value['handWaitMs']) &&
-		(value['handWaitMs'] as number) > 0
+		(value['handWaitMs'] as number) > 0 &&
+		Array.isArray(value['variants']) &&
+		value['variants'].length > 0 &&
+		value['variants'].every(isVariant) &&
+		isObject(value['recipes']) &&
+		Object.values(value['recipes']).every(
+			(stored) =>
+				isObject(stored) &&
+				isRecipe({ steps: stored['steps'], end: stored['end'], language: null, savedAt: '', broken: null })
+		)
 	);
 }
 
@@ -126,8 +156,18 @@ export async function readRunSettings(runDir: string): Promise<RunSettings> {
 }
 
 /** The PNG first, then its record: a record is only there for a screenshot that was written whole. */
-export async function writeCapture(runDir: string, captured: CapturedScreen, png: Buffer): Promise<void> {
+export async function writeCapture(
+	runDir: string,
+	captured: CapturedScreen,
+	png: Buffer,
+	others: Buffer[] = []
+): Promise<void> {
 	await writeAtomic(capturedPng(runDir, captured.index), png, 0o600);
+
+	for (const [position, other] of others.entries()) {
+		await writeAtomic(capturedOtherPng(runDir, captured.index, position + 1), other, 0o600);
+	}
+
 	await writeAtomic(capturedJson(runDir, captured.index), JSON.stringify(captured), 0o600);
 }
 
@@ -215,7 +255,24 @@ export async function readRunOutput(runDir: string): Promise<RunOutput> {
 			() => false
 		);
 
-		if (pngThere) captured.push(record as unknown as CapturedScreen);
+		if (!pngThere) continue;
+
+		// A record from before `others` has none; one whose picture is missing is read without it.
+		const listed = Array.isArray(record['others']) ? record['others'] : [];
+		const others: CapturedScreen['others'] = [];
+
+		for (const [position, other] of listed.entries()) {
+			if (!isObject(other) || !isString(other['variant']) || !isMaskReport(other['report'])) continue;
+
+			const there = await access(capturedOtherPng(runDir, index, position + 1)).then(
+				() => true,
+				() => false
+			);
+
+			if (there) others.push({ variant: other['variant'], report: other['report'] });
+		}
+
+		captured.push({ ...(record as unknown as CapturedScreen), others });
 	}
 
 	const log = ((await readIfThere(logFile(runDir))) ?? '')

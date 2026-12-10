@@ -89,11 +89,11 @@ test('notifications get no answer', async () => {
 	assert.deepEqual(answers, [{ jsonrpc: '2.0', id: 2, result: {} }]);
 });
 
-test('tools/list gives the ten tools with name, description and input schema', async () => {
+test('tools/list gives the eleven tools with name, description and input schema', async () => {
 	const [answer] = await exchange([request(1, 'tools/list')]);
 	const tools = answer?.['result'].tools as Message[];
 
-	assert.equal(tools.length, 10);
+	assert.equal(tools.length, 11);
 
 	for (const tool of tools) {
 		assert.equal(typeof tool['name'], 'string');
@@ -190,6 +190,8 @@ function runSettings(): RunSettings {
 		stepBudget: 40,
 		visible: false,
 		handWaitMs: 600_000,
+		variants: [{ name: 'default', width: 1440, theme: 'light', language: null }],
+		recipes: {},
 	};
 }
 

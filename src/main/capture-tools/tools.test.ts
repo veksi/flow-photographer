@@ -5,8 +5,9 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserServer, Page } from 'playwright-core';
+import { handSentences } from '../../shared/by-hand.ts';
 import { detectors } from '../../shared/types.ts';
-import type { Detector, Variant } from '../../shared/types.ts';
+import type { Detector, EndCheck, RecipeStep, Variant } from '../../shared/types.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from '../browser.ts';
 import { guardSentences } from '../../shared/guard-sentences.ts';
 import { loggedInState, startLoginSite } from '../testing/login-site.ts';
@@ -14,7 +15,7 @@ import type { LoginSite } from '../testing/login-site.ts';
 import { startSsoSite } from '../testing/sso-site.ts';
 import type { SsoSite } from '../testing/sso-site.ts';
 import { maxSteps } from './recipe.ts';
-import { capturedPng, readRunOutput, readRunSettings, writeRunSettings } from './run-dir.ts';
+import { capturedOtherPng, capturedPng, readRunOutput, readRunSettings, writeRunSettings } from './run-dir.ts';
 import type { RunSettings } from './run-dir.ts';
 import { createToolSession, guardRefusals, toolDefinitions, toolNames } from './tools.ts';
 import type { ToolSession } from './tools.ts';
@@ -71,6 +72,8 @@ function runSettings(overrides: Partial<RunSettings> = {}): RunSettings {
 		stepBudget: 40,
 		visible: false,
 		handWaitMs: 600_000,
+		variants: [defaultVariant],
+		recipes: {},
 		...overrides,
 	};
 }
@@ -175,13 +178,14 @@ async function refused(tools: ToolSession, name: string, args: Record<string, un
 
 const shownPath = async (tools: ToolSession) => (await ok(tools, 'look')).split('\n')[0];
 
-test('toolDefinitions name the ten tools, each with an object input schema', () => {
+test('toolDefinitions name the eleven tools, each with an object input schema', () => {
 	assert.deepEqual(
 		toolDefinitions.map((tool) => tool.name),
 		[...toolNames]
 	);
-	assert.equal(toolDefinitions.length, 10);
+	assert.equal(toolDefinitions.length, 11);
 	assert.ok(toolNames.includes('hand_over'));
+	assert.ok(toolNames.includes('replay'));
 
 	for (const tool of toolDefinitions) {
 		assert.ok(tool.description.length > 0);
@@ -1987,3 +1991,209 @@ test(
 		assert.deepEqual(visible?.contexts(), []);
 	}
 );
+
+const toNewOffer: RecipeStep[] = [
+	{ do: 'open', value: '/offers' },
+	{ do: 'click', target: { testId: 'new-offer' } },
+];
+const newOfferEnd: EndCheck = { path: '/offers/new', status: 200, heading: 'new offer' };
+const storedHand: RecipeStep = {
+	do: 'hand',
+	hand: { reason: asking, note: 'Typed the code.', end: { path: '/entry/{by-hand}', heading: 'your documents' } },
+};
+const byHandRecipe = {
+	steps: [{ do: 'open', value: '/entry/example' }, storedHand] satisfies RecipeStep[],
+	end: { path: '/entry/{by-hand}', status: 200, heading: 'your documents' } satisfies EndCheck,
+};
+const replayed = 'Played the stored steps. Now on /entry/{by-hand} (200). Call capture("new-offer").';
+
+test('replay plays the stored steps from the start and says to capture', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { recipes: { 'new-offer': { steps: toNewOffer, end: newOfferEnd } } });
+
+	assert.equal(
+		await ok(tools, 'replay', { screenId: 'new-offer' }),
+		'Played the stored steps. Now on /offers/new (200). Call capture("new-offer").'
+	);
+
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.recipe.steps, toNewOffer);
+});
+
+test('replay plays only what is left when the page is already part of the way', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { recipes: { 'new-offer': { steps: toNewOffer, end: newOfferEnd } } });
+
+	await ok(tools, 'open', { path: '/offers' });
+	assert.match(await ok(tools, 'replay', { screenId: 'new-offer' }), /^Played the stored steps\. Now on \/offers\/new/);
+
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.recipe.steps, toNewOffer);
+});
+
+test('replay refuses a screen with no stored steps, and steps that do not continue from here', { skip }, async (t) => {
+	const { tools } = await session(t, {
+		recipes: { 'new-offer': { steps: toNewOffer, end: newOfferEnd } },
+	});
+
+	assert.equal(
+		await refused(tools, 'replay', { screenId: 'offer-42' }),
+		'There are no stored steps for "offer-42". Reach it with the other tools.'
+	);
+	assert.equal(
+		await refused(tools, 'replay', { screenId: 'nowhere' }),
+		'There are no stored steps for "nowhere". Reach it with the other tools.'
+	);
+	assert.equal(await refused(tools, 'replay', {}), 'There are no stored steps for "". Reach it with the other tools.');
+
+	await ok(tools, 'open', { path: '/offers/42' });
+	assert.equal(
+		await refused(tools, 'replay', { screenId: 'new-offer' }),
+		'The stored steps for "new-offer" don\'t continue from here. Reach it with the other tools.'
+	);
+});
+
+test('replay waits at a step by hand, shows the last note, and goes on after Done', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { recipes: { 'new-offer': byHandRecipe } });
+	const answer = tools.call('replay', { screenId: 'new-offer' });
+	const wait = await asDesigner(runDir, (page) => makeEntry(page), { note: 'Typed the new code.' });
+
+	assert.equal(wait.lastNote, 'Typed the code.');
+	assert.equal(wait.screenId, 'new-offer');
+	assert.equal(wait.reason, asking);
+	assert.deepEqual(await answer, { text: replayed, isError: false });
+
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const [captured] = (await readRunOutput(runDir)).captured;
+
+	assert.deepEqual(captured?.recipe.steps, [
+		{ do: 'open', value: '/entry/example' },
+		{
+			do: 'hand',
+			hand: {
+				reason: asking,
+				note: 'Typed the new code.',
+				end: { path: '/entry/{by-hand}', heading: 'your documents' },
+			},
+		},
+	]);
+
+	// With no words from the designer, the note of last time is kept.
+	const again = await session(t, { recipes: { 'new-offer': byHandRecipe } });
+	const second = again.tools.call('replay', { screenId: 'new-offer' });
+
+	await asDesigner(again.runDir, (page) => makeEntry(page));
+	assert.equal((await second).isError, false);
+	await ok(again.tools, 'capture', { screenId: 'new-offer' });
+	assert.equal((await readRunOutput(again.runDir)).captured[0]?.recipe.steps[1]?.hand?.note, 'Typed the code.');
+});
+
+test('replay stops when the page after the step by hand is different from last time', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { recipes: { 'new-offer': byHandRecipe } });
+	const answer = tools.call('replay', { screenId: 'new-offer' });
+
+	await asDesigner(runDir, (page) => page.goto(`${site.url}offers`).then(() => undefined));
+
+	const result = await answer;
+
+	assert.equal(result.isError, true);
+	assert.ok(result.text.startsWith(handSentences.differs), result.text);
+});
+
+test('a step that fails in a replay leaves the page where it is, and the other tools go on', { skip }, async (t) => {
+	const { tools } = await session(t, {
+		recipes: {
+			'new-offer': {
+				steps: [
+					{ do: 'open', value: '/offers' },
+					{ do: 'click', target: { testId: 'no-such-link' } },
+				],
+				end: newOfferEnd,
+			},
+		},
+	});
+	const text = await refused(tools, 'replay', { screenId: 'new-offer' });
+
+	assert.equal(text, 'Couldn\'t find "no-such-link". Go on with the other tools.');
+	assert.match(await shownPath(tools), /^Page: \/offers \(200\)/);
+	await ok(tools, 'click', { ref: await refOf(tools, 'link', 'New offer') });
+});
+
+test('a replay that ends on another page says why', { skip }, async (t) => {
+	const { tools } = await session(t, {
+		recipes: { 'new-offer': { steps: [{ do: 'open', value: '/offers' }], end: newOfferEnd } },
+	});
+
+	assert.equal(
+		await refused(tools, 'replay', { screenId: 'new-offer' }),
+		'The stored steps ended on another page: Ended on /offers instead of /offers/new. Go on with the other tools.'
+	);
+});
+
+test(
+	"a replay whose step by hand outlives the call answers still waiting, and hand_over then answers with the replay's result",
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t, { recipes: { 'new-offer': byHandRecipe } }, { waitChunkMs: 40 });
+
+		assert.deepEqual(await tools.call('replay', { screenId: 'new-offer' }), { text: stillWaiting, isError: false });
+
+		// The turn starts in the background: the browser may still be starting at the first answer.
+		const wait = await until(() => readWait(runDir));
+
+		assert.equal(wait.lastNote, 'Typed the code.');
+		// While the designer has the page, a call that is not about the wait does nothing.
+		assert.deepEqual(await tools.call('look', {}), { text: stillWaiting, isError: false });
+		assert.deepEqual(await tools.call('replay', { screenId: 'new-offer' }), { text: stillWaiting, isError: false });
+
+		const designer = asDesigner(runDir, (page) => makeEntry(page), { note: typed });
+
+		assert.deepEqual(await answered(tools, {}), { text: replayed, isError: false });
+		await designer;
+		assert.equal(await readWait(runDir), null);
+	}
+);
+
+const widths: Variant[] = [
+	defaultVariant,
+	{ name: 'narrow', width: 390, theme: 'light', language: null },
+	{ name: 'dark', width: 1440, theme: 'dark', language: null },
+];
+const pngWidth = async (file: string) => (await readFile(file)).readUInt32BE(16);
+
+test('after a step by hand a capture takes every variant of the pass, each at its width', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { variants: widths });
+
+	await ok(tools, 'open', { path: '/entry/example' });
+	await stepByHand(tools, runDir);
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const [captured] = (await readRunOutput(runDir)).captured;
+
+	assert.deepEqual(
+		captured?.others.map((other) => other.variant),
+		['narrow', 'dark']
+	);
+	assert.equal(await pngWidth(capturedPng(runDir, 0)), 1440);
+	assert.equal(await pngWidth(capturedOtherPng(runDir, 0, 1)), 390);
+	assert.equal(await pngWidth(capturedOtherPng(runDir, 0, 2)), 1440);
+});
+
+test("before a step by hand a capture takes only the pass's own variant", { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { variants: widths });
+
+	await ok(tools, 'open', { path: '/offers' });
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.others, []);
+});
+
+test("the page is back at the pass's own width after a capture", { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { variants: widths });
+
+	await ok(tools, 'open', { path: '/entry/example' });
+	await stepByHand(tools, runDir);
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	assert.equal(designerPage().viewportSize()?.width, 1440);
+	assert.equal(await designerPage().evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), false);
+});

@@ -9,6 +9,7 @@ import {
 import { guardSentences } from '../../shared/guard-sentences.ts';
 import { detectors } from '../../shared/types.ts';
 import type { BlockedWrite, EndCheck, HandStep, RecipeStep } from '../../shared/types.ts';
+import { isDeepStrictEqual } from 'node:util';
 import { isSameHost } from '../address.ts';
 import { connectBrowser, launchVisibleChromium } from '../browser.ts';
 import { isLoginPage, probeLoginFields } from '../login-page.ts';
@@ -31,14 +32,24 @@ import {
 	submitRefusal,
 } from './outline.ts';
 import type { Action, OutlineItem } from './outline.ts';
-import { endCheckOf, isLocalPath, isRecipe, maxSteps, maxWaitMs, pathPattern, pressKeys } from './recipe.ts';
+import {
+	endCheckOf,
+	isLocalPath,
+	isRecipe,
+	matchesEnd,
+	maxSteps,
+	maxWaitMs,
+	pathPattern,
+	pressKeys,
+} from './recipe.ts';
+import { playSteps } from './replay.ts';
 import { appendLog, markExpired, writeBlocked, writeCapture } from './run-dir.ts';
 import type { RunSettings } from './run-dir.ts';
 import { openVisible } from './visible.ts';
 import { takePause } from './wait-files.ts';
 
 /**
- * The ten tools Claude drives the browser with, and every guardrail of the spec, enforced here
+ * The eleven tools Claude drives the browser with, and every guardrail of the spec, enforced here
  * rather than asked for in the prompt: one host, no login, no writes or submits unless allowed, no
  * file pickers, dialogs dismissed, a step budget, a session check when a step lands on a login page
  * or on another host, and personal data covered in everything Claude reads. A refusal is a result
@@ -46,7 +57,8 @@ import { takePause } from './wait-files.ts';
  *
  * `hand_over` stops the run at a step only a person can do. The page moves into a visible browser, the
  * guards are lifted for the designer's turn (`designer-turn.ts`) and the run goes on in that same page.
- * Nothing the designer's step brought into an address (a token in the path, a query value) is ever
+ * `replay` plays the stored steps of a screen in the live page, a step by hand included: the designer gets
+ * their turn there too. Nothing the designer's step brought into an address (a token in the path, a query value) is ever
  * returned, logged or recorded: every address goes through `covered` first.
  */
 
@@ -61,6 +73,7 @@ export const toolNames = [
 	'back',
 	'capture',
 	'hand_over',
+	'replay',
 ] as const;
 export type ToolName = (typeof toolNames)[number];
 
@@ -171,6 +184,17 @@ export const toolDefinitions: ToolDefinition[] = [
 			additionalProperties: false,
 		},
 	},
+	{
+		name: 'replay',
+		description:
+			'Plays the stored steps of one of the screens to take, from where the page is now. Call capture() after it. When it fails, go on with the other tools.',
+		inputSchema: {
+			type: 'object',
+			properties: { screenId: { type: 'string', description: 'The id of a screen to take.' } },
+			required: ['screenId'],
+			additionalProperties: false,
+		},
+	},
 ];
 
 const sentences = {
@@ -182,6 +206,9 @@ const sentences = {
 		`Nobody answered in 10 minutes. Return the screens that need this step as couldn't reach, with the reason "${handSentences.timedOut(reason)}".`,
 	closed: `${handSentences.closed} Return the screens left as couldn't reach, with the reason "${handSentences.closed}"`,
 	closedTools: 'The tools are closed.',
+	noSteps: (id: string) => `There are no stored steps for "${id}". Reach it with the other tools.`,
+	noContinue: (id: string) => `The stored steps for "${id}" don't continue from here. Reach it with the other tools.`,
+	goOn: 'Go on with the other tools.',
 	openPath: 'Use a path on the test address, starting with /.',
 	press: 'Press only Enter, Escape, Tab or an arrow key.',
 	budget: `${guardSentences.tooManySteps}. Return this screen as couldn't reach with the reason "${guardSentences.tooManySteps}", then open() the next one.`,
@@ -248,7 +275,7 @@ interface Outcome {
 
 const refused = (text: string, detail: string): Outcome => ({ text, isError: true, detail });
 
-type Actions = Exclude<ToolName, 'look' | 'capture' | 'hand_over'>;
+type Actions = Exclude<ToolName, 'look' | 'capture' | 'hand_over' | 'replay'>;
 
 /** One turn of the designer, kept by the session while tool calls look in on it. */
 interface Turn {
@@ -261,6 +288,14 @@ interface Turn {
 	over: Promise<void>;
 	/** Every address on the test host the page was on in the turn. Only in memory. */
 	visited: Set<string>;
+}
+
+/** A replay that is kept while the designer does a step of it: the call that started it may stop waiting for it. */
+interface Replay {
+	/** What the replay answers; set when it is over, before anyone has answered for it. */
+	end: Outcome | null;
+	/** Settles, never rejects, once `end` is set. */
+	over: Promise<void>;
 }
 
 /** Blocked writes by method and path, a repeated one's count joined as given. */
@@ -334,6 +369,8 @@ export function createToolSession(options: {
 	/** The visible page could not be brought exactly to where the run stopped; said by the next turn. */
 	let inexact = false;
 	let turn: Turn | null = null;
+	/** The replay in progress that a call stopped waiting for. */
+	let replaying: Replay | null = null;
 	let handOvers = 0;
 	/** Ends every wait of a call when `close()` starts. */
 	let closeStarted: () => void = () => undefined;
@@ -872,7 +909,37 @@ export function createToolSession(options: {
 			return refused("Couldn't take the screenshot. Call capture() again.", detail);
 		}
 
-		await writeCapture(runDir, { screenId, index, at, recipe, report: shot.report }, shot.png);
+		const others: { variant: string; report: typeof shot.report }[] = [];
+		const otherPngs: Buffer[] = [];
+
+		// After a step by hand the page can't be reached again by a recipe replayed hidden, so every width and theme of
+		// the pass is taken here, on this page.
+		if (settings.variants.length > 1 && steps.some((step) => step.do === 'hand')) {
+			for (const other of settings.variants.slice(1)) {
+				try {
+					await page.setViewportSize({ width: other.width, height: 900 });
+					await page.emulateMedia({ colorScheme: other.theme });
+					await settle();
+
+					const extra = await maskedScreenshot(page, settings.masking);
+
+					others.push({ variant: other.name, report: extra.report });
+					otherPngs.push(extra.png);
+				} catch {
+					// This variant is left out; the capture still counts.
+				}
+			}
+
+			try {
+				await page.setViewportSize({ width: settings.variant.width, height: 900 });
+				await page.emulateMedia({ colorScheme: settings.variant.theme });
+				await settle();
+			} catch {
+				// A page that is gone has nothing to put back.
+			}
+		}
+
+		await writeCapture(runDir, { screenId, index, at, recipe, report: shot.report, others }, shot.png, otherPngs);
 		lastCapture = screenId;
 		taken.add(screenId);
 		actions = 0;
@@ -905,7 +972,12 @@ export function createToolSession(options: {
 	 * when it ends, or the next one, answers for it. It never rejects: a turn that can't be kept ends as a closed
 	 * window, and a closed window closes the flow right here, whether or not a call is waiting.
 	 */
-	function startTurn(kind: Turn['kind'], reason: string): Turn {
+	function startTurn(
+		kind: Turn['kind'],
+		reason: string,
+		/** For a turn of a replay: the screen being replayed and what the designer wrote there last time. */
+		replayed?: { screenId: string; lastNote: string | null }
+	): Turn {
 		const started: Turn = { kind, reason, end: null, over: Promise.resolve(), visited: new Set() };
 
 		started.over = (async (): Promise<TurnEnd> => {
@@ -938,8 +1010,8 @@ export function createToolSession(options: {
 					base,
 					kind,
 					reason: kind === 'asked' ? reason : '',
-					screenId: settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
-					lastNote: null,
+					screenId: replayed?.screenId ?? settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
+					lastNote: replayed?.lastNote ?? null,
 					inexact: wasInexact,
 					waitMs: kind === 'asked' ? settings.handWaitMs : null,
 				});
@@ -968,23 +1040,30 @@ export function createToolSession(options: {
 		return started;
 	}
 
-	/** The turn's end, or null when it is still open after `ms`. A close of the session ends it as a closed window. */
-	async function endOf(waited: Turn, ms: number): Promise<TurnEnd | null> {
-		if (waited.end !== null) return waited.end;
+	/** What a kept piece of work ends with, or null when it is still open after `ms` (null: no limit). A close of the session ends it as `closed`. */
+	async function waitFor<T>(
+		kept: { end: T | null; over: Promise<void> },
+		ms: number | null,
+		closed: T
+	): Promise<T | null> {
+		if (kept.end !== null) return kept.end;
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const end = await Promise.race([
-			waited.over.then(() => waited.end),
+			kept.over.then(() => kept.end),
 			new Promise<null>((done) => {
-				timer = setTimeout(() => done(null), Math.max(0, ms));
+				if (ms !== null) timer = setTimeout(() => done(null), Math.max(0, ms));
 			}),
-			closeSignal.then((): TurnEnd => closedEnd),
+			closeSignal.then((): T => closed),
 		]);
 
 		clearTimeout(timer);
 
 		return end;
 	}
+
+	/** The turn's end, or null when it is still open after `ms`. A close of the session ends it as a closed window. */
+	const endOf = (waited: Turn, ms: number | null): Promise<TurnEnd | null> => waitFor(waited, ms, closedEnd);
 
 	/**
 	 * The page is the run's again: it has settled, and what is new in the addresses it was on is the designer's. The
@@ -1087,6 +1166,205 @@ export function createToolSession(options: {
 		return end === null ? stillWaiting() : answerEnd(asked, end);
 	}
 
+	/** The steps taken so far are the first of the stored ones; a step by hand matches any step by hand. */
+	const continuesFrom = (stored: RecipeStep[]): boolean =>
+		stored.length >= steps.length &&
+		steps.every((step, at) => {
+			const other = stored[at];
+
+			return step.do === 'hand' ? other?.do === 'hand' : other?.do !== 'hand' && isDeepStrictEqual(step, other);
+		});
+
+	/**
+	 * Plays the stored steps still to play, from where the page is. A step by hand gets the designer's turn, the same
+	 * one `hand_over` gives; every step played is added to the session's steps as it goes.
+	 */
+	async function playRecipe(
+		screenId: string,
+		stored: { steps: RecipeStep[]; end: EndCheck },
+		rest: RecipeStep[]
+	): Promise<Outcome> {
+		const detail = short(screenId);
+		/** What the play stopped with at a step by hand, when it did. */
+		const hand: { stopped: Outcome | null } = { stopped: null };
+		/** How many of `rest` are in the session's steps. */
+		let added = 0;
+		const addUpTo = (count: number) => {
+			for (; added < count; added++) {
+				const step = rest[added];
+
+				if (step) steps.push(step);
+			}
+		};
+		const failed = (why: string, notes: string[] = []) => refused([why, ...notes, sentences.goOn].join(' '), detail);
+
+		const onHand = async (step: RecipeStep, at: number): Promise<string | null> => {
+			const old = step.hand;
+			const stop = (outcome: Outcome) => {
+				hand.stopped = outcome;
+
+				return outcome.text;
+			};
+
+			if (!old) return stop(failed('A step by hand has nothing to ask the designer.'));
+
+			if (windowClosed || closing) return stop(closedAnswer());
+
+			if (handOvers >= maxHandOvers) return stop(refused(sentences.handLimit, short(old.reason)));
+
+			handOvers++;
+			addUpTo(at);
+
+			const asked = startTurn('asked', old.reason, { screenId, lastNote: old.note === '' ? null : old.note });
+			const end = (await waitFor(asked, null, closedEnd)) ?? closedEnd;
+
+			if (!(await takeBack(asked, end))) return stop(closedAnswer());
+
+			if (end.how === 'skip') {
+				letGo();
+
+				return stop(
+					refused(end.why === 'skipped' ? sentences.skipped : sentences.timedOut(old.reason), short(old.reason))
+				);
+			}
+
+			const { page, guard } = await open();
+			const made = await handStepOf(asked, end.note, page, guard);
+
+			// The designer's new words, else the ones of last time.
+			if (made.note === '') made.note = old.note;
+
+			steps.push({ do: 'hand', hand: made });
+			added = at + 1;
+			letGo();
+
+			if (made.end.path !== old.end.path || made.end.heading !== old.end.heading) {
+				return stop(failed(`${handSentences.differs}.`));
+			}
+
+			return null;
+		};
+
+		// A step by hand needs the visible browser; the play goes on in the page it moves into.
+		if (rest.some((step) => step.do === 'hand')) {
+			if (closing) return refused(sentences.closedTools, '');
+
+			await makeVisible();
+		}
+
+		const { page, guard, settle: settled } = await open();
+		const played = await playSteps(page, rest, {
+			...playOptions(),
+			guard,
+			settle: settled,
+			onHand,
+			...(usesSession ? { sessionGone } : {}),
+		});
+
+		if (windowClosed) return closedAnswer();
+
+		const notes = dialogNotes(guard);
+
+		if (!played.ok) {
+			addUpTo(played.at);
+
+			if (hand.stopped) return hand.stopped;
+
+			if (played.expired) return refused(sentences.expired, detail);
+
+			return failed(played.reason, notes);
+		}
+
+		addUpTo(rest.length);
+
+		// An address the page was on before a step by hand has nothing secret in it.
+		if (isHttp(page.url())) covered.see(page.url());
+
+		const recovered = await backOnHost(page);
+		const refusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
+
+		if (refusal) return failed(refusal, notes);
+
+		const login = await onLoginPage(page);
+		let why: string | null;
+
+		try {
+			const seen = await endCheckOf(page, guard.status());
+
+			why =
+				login === null
+					? "Couldn't read the page it ended on."
+					: matchesEnd(stored.end, { ...seen, path: covered.coverPath(seen.path), loginPage: login }, true);
+		} catch {
+			why = "Couldn't read the page it ended on.";
+		}
+
+		if (why !== null) return failed(`The stored steps ended on another page: ${why.replace(/\.$/, '')}.`, notes);
+
+		return {
+			text: [`Played the stored steps. Now on ${where(page, guard)}. Call capture("${screenId}").`, ...notes].join(' '),
+			isError: false,
+			detail,
+		};
+	}
+
+	/**
+	 * `replay`: the stored steps of a screen, played in the live page. When they hold a step by hand the play is kept, like
+	 * a turn: the call waits for it until its deadline, and whichever call is there when it ends, or the next one, answers.
+	 */
+	async function replayTool(args: Record<string, unknown>, deadline: number): Promise<Outcome> {
+		const { screenId } = args;
+		const detail = short(String(screenId ?? ''));
+		const stored =
+			typeof screenId === 'string' &&
+			settings.screens.some((screen) => screen.id === screenId) &&
+			Object.hasOwn(settings.recipes, screenId)
+				? settings.recipes[screenId]
+				: undefined;
+
+		if (typeof screenId !== 'string' || !stored) return refused(sentences.noSteps(detail), detail);
+
+		if (!continuesFrom(stored.steps)) return refused(sentences.noContinue(detail), detail);
+
+		if (overBudget || actions >= settings.stepBudget) {
+			overBudget = true;
+
+			return refused(sentences.budget, detail);
+		}
+
+		actions++;
+
+		const rest = stored.steps.slice(steps.length);
+
+		if (!rest.some((step) => step.do === 'hand')) {
+			const answer = await playRecipe(screenId, stored, rest);
+
+			outline = [];
+
+			return answer;
+		}
+
+		const kept: Replay = { end: null, over: Promise.resolve() };
+
+		kept.over = playRecipe(screenId, stored, rest)
+			.catch(() =>
+				refused("Couldn't replay: the browser did not answer. Call look() to see where the page is.", detail)
+			)
+			.then((answer) => {
+				kept.end = answer;
+			});
+		replaying = kept;
+
+		const end = await waitFor(kept, deadline - Date.now(), closedAnswer());
+
+		if (end === null) return stillWaiting();
+
+		replaying = null;
+		outline = [];
+
+		return end;
+	}
+
 	async function handle(name: string, args: Record<string, unknown>, deadline: number): Promise<Outcome> {
 		if (!toolNames.includes(name as ToolName)) return refused(`Unknown tool: ${short(name)}.`, '');
 
@@ -1105,7 +1383,26 @@ export function createToolSession(options: {
 			let met: Turn | null = null;
 
 			// A pause takes hold here, at the next call. One asked while the designer has the page is dropped.
-			if ((await takePause(runDir)) && !turn && !closing) met = startTurn('paused', handSentences.pausedByYou);
+			if (!replaying && (await takePause(runDir)) && !turn && !closing) {
+				met = startTurn('paused', handSentences.pausedByYou);
+			}
+
+			// A replay with a step by hand is kept: only a call about the wait looks in on it, and whichever call is there
+			// when it ends, or the next one, gets its answer.
+			if (replaying) {
+				const kept = replaying;
+
+				if (kept.end === null && name !== 'hand_over') return stillWaiting();
+
+				const end = await waitFor(kept, deadline - Date.now(), closedAnswer());
+
+				if (end === null) return stillWaiting();
+
+				replaying = null;
+				outline = [];
+
+				return end;
+			}
 
 			if (turn) {
 				const waited = turn;
@@ -1132,6 +1429,7 @@ export function createToolSession(options: {
 			if (name === 'hand_over') return await handOver(args, deadline);
 			if (name === 'look') return await look();
 			if (name === 'capture') return await capture(args);
+			if (name === 'replay') return await replayTool(args, deadline);
 
 			return await act(name as Actions, args);
 		} catch {
@@ -1195,6 +1493,7 @@ export function createToolSession(options: {
 				await closeFlow();
 				await waiting?.over;
 				await turn?.over;
+				await replaying?.over;
 				// A turn that was still starting its browser has closed it by now.
 				await closeFlow();
 			})();
