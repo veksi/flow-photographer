@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Project, ProjectList } from '../../shared/types.ts';
+import type { CaptureEvent, Project, ProjectList } from '../../shared/types.ts';
 import { useBridge } from '../lib/bridge.tsx';
 import { keys, useProjects, useSetupCheck } from '../lib/queries.ts';
 import { readSnapshotHint } from '../lib/snapshotHint.ts';
@@ -16,6 +16,24 @@ export type View =
 	| { kind: 'project'; id: string }
 	| { kind: 'form'; id: string | null }
 	| { kind: 'flow'; id: string; flowId: string | null };
+
+/** For the `waiting` snapshot: a run that waits for the designer. */
+const madeUpWait = (projectId: string): CaptureEvent => ({
+	projectId,
+	state: 'waiting',
+	message: 'Waiting for you',
+	wait: {
+		kind: 'asked',
+		flowId: 'offers',
+		flowName: 'Offers',
+		screenName: 'Confirm the code',
+		reason: 'Enter the code from the text message.',
+		lastNote: 'Typed the code from the text message.',
+		deadline: new Date(Date.now() + 9.5 * 60_000).toISOString(),
+		inexact: false,
+		error: null,
+	},
+});
 
 /**
  * Which page the window shows. It starts on setup; once the Mac check is all ok and there are projects, it opens the
@@ -49,7 +67,13 @@ export function useNavigation() {
 	}
 
 	/** Only for `FLOW_SNAPSHOT` runs: opens the page they ask for on the newest project, whatever Setup says. */
-	async function openAsked(id: string, asked: 'project' | 'form' | 'flow') {
+	async function openAsked(id: string, asked: 'project' | 'form' | 'flow' | 'waiting') {
+		if (asked === 'waiting') {
+			client.setQueryData<CaptureEvent>(keys.capture(id), madeUpWait(id));
+
+			return setView({ kind: 'project', id });
+		}
+
 		if (asked === 'project') return setView({ kind: 'project', id });
 		if (asked === 'form') return setView({ kind: 'form', id });
 

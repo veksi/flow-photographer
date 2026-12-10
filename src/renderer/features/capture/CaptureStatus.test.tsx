@@ -1,9 +1,10 @@
 import { act, screen } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import type { FigmaPlacementResult, RunSummary, ScreenRef } from '../../../shared/types.ts';
+import type { FigmaPlacementResult, RunSummary, RunWait, ScreenRef } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { CaptureStatus } from './CaptureStatus.tsx';
+import { useCapture } from './useCapture.ts';
 
 const project = projectFixture();
 const summary = (figma?: FigmaPlacementResult): RunSummary => ({
@@ -199,4 +200,64 @@ test('summary: Open page says so when the page could not be opened', async () =>
 	await user.click(await screen.findByRole('button', { name: 'Open page' }));
 
 	expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't open the Figma page.");
+});
+
+const wait: RunWait = {
+	kind: 'asked',
+	flowId: 'offers',
+	flowName: 'Offers',
+	screenName: 'Summary',
+	reason: 'Enter the code.',
+	lastNote: null,
+	deadline: null,
+	inexact: false,
+	error: null,
+};
+
+test('a running run has Pause next to Cancel, and Pause asks the bridge', async () => {
+	const { bridge, user } = renderWithApp(<CaptureStatus project={project} />);
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running', message: 'Taking Summary…' }));
+	await user.click(await screen.findByRole('button', { name: 'Pause' }));
+
+	expect(bridge.pauseCapture).toHaveBeenCalledOnce();
+	expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+});
+
+test('a waiting event shows the wait panel in place of the progress line', async () => {
+	const { bridge, user } = renderWithApp(<CaptureStatus project={project} />);
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running', message: 'Taking Summary…' }));
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'waiting', wait }));
+
+	expect(await screen.findByRole('heading', { name: 'Waiting for you' })).toBeInTheDocument();
+	expect(screen.queryByText('Taking Summary…')).not.toBeInTheDocument();
+	expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+
+	await user.type(screen.getByRole('textbox'), 'Typed it.');
+	await user.click(screen.getByRole('button', { name: 'Done, continue' }));
+
+	expect(bridge.answerCapture).toHaveBeenCalledWith({ how: 'done', note: 'Typed it.' });
+
+	await user.click(screen.getByRole('button', { name: 'Cancel run' }));
+
+	expect(bridge.cancelCapture).toHaveBeenCalledOnce();
+});
+
+test('a run that is waiting still counts as running', async () => {
+	function Running() {
+		return <p>{useCapture(project).running ? 'running' : 'idle'}</p>;
+	}
+
+	const { bridge } = renderWithApp(<Running />);
+
+	expect(screen.getByText('idle')).toBeInTheDocument();
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'waiting', wait }));
+
+	expect(await screen.findByText('running')).toBeInTheDocument();
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'paused', wait: { ...wait, kind: 'paused' } }));
+
+	expect(await screen.findByText('running')).toBeInTheDocument();
 });

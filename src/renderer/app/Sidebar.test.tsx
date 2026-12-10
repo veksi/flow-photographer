@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { SetupItem } from '../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../test/fakeBridge.ts';
@@ -158,4 +158,36 @@ test('Usage and Settings open their pages', async () => {
 
 	expect(onOpenUsage).toHaveBeenCalledOnce();
 	expect(onOpenSettings).toHaveBeenCalledOnce();
+});
+
+test('a project whose run waits says Waiting for you, and Paused by you for a pause', async () => {
+	const { bridge } = renderSidebar();
+	const wait = {
+		kind: 'asked' as const,
+		flowId: 'offers',
+		flowName: 'Offers',
+		screenName: null,
+		reason: 'Enter the code.',
+		lastNote: null,
+		deadline: null,
+		inexact: false,
+		error: null,
+	};
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'waiting', wait }));
+
+	await waitFor(() =>
+		expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAccessibleDescription('Waiting for you')
+	);
+	expect(screen.getByRole('button', { name: 'Beta' })).toHaveAccessibleDescription('No app repo');
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'paused', wait: { ...wait, kind: 'paused' } }));
+
+	await waitFor(() =>
+		expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAccessibleDescription('Paused by you')
+	);
+
+	await act(async () => bridge.emitCapture({ projectId: 'alpha', state: 'running' }));
+
+	await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAccessibleDescription('alpha-app'));
 });

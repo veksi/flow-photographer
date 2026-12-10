@@ -17,5 +17,5 @@ Electron app for designers: screenshots of a project's screens into Figma. Plan:
 - The updater only fast-forwards. Never add a reset, stash or force path that could lose local work.
 - Dependencies: exact versions at least 7 days old, added with `pnpm add -D <pkg>@<version>`. No dependency may run an install script.
 - Don't `await app.whenReady()` at the top level of `main.ts`: Electron fires `ready` only after the ES module has loaded, so it waits forever.
-- Check the window without a screen recorder: `FLOW_SNAPSHOT=<file.png> pnpm start`. The app runs once: when it is already open, a second start quits at once, so add `FLOW_USER_DATA=$(mktemp -d)` (also for `pnpm dev`). Only with it set, `FLOW_THEME=dark|light` and `FLOW_VIEW=project|flow|form|settings|usage` pick the theme and the page (`src/shared/snapshot.ts`).
+- Check the window without a screen recorder: `FLOW_SNAPSHOT=<file.png> pnpm start`. The app runs once: when it is already open, a second start quits at once, so add `FLOW_USER_DATA=$(mktemp -d)` (also for `pnpm dev`). Only with it set, `FLOW_THEME=dark|light` and `FLOW_VIEW=project|flow|form|settings|usage|waiting` pick the theme and the page (`src/shared/snapshot.ts`).
 - Formatting: Prettier (`pnpm format`), tabs, single quotes, 120 columns.

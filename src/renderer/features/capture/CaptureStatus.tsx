@@ -4,6 +4,7 @@ import { useBridge } from '../../lib/bridge.tsx';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { UsageMeter } from '../usage/UsageMeter.tsx';
+import { RunWait } from './RunWait.tsx';
 import { summaryLines } from './summaryText.ts';
 import { useCapture } from './useCapture.ts';
 
@@ -63,22 +64,45 @@ function FigmaActions({ projectId, figma }: { projectId: string; figma: FigmaPla
 
 /**
  * What the screenshot run is doing, or how it ended, in the Flows panel's header. While it runs, or places the screenshots
- * in Figma, it is a line with Cancel, where the scan's line sits (the run wins over the scan). When it has ended, its summary, or why it failed (in the error
- * colour), is a block of its own under the header.
+ * in Figma, it is a line with Pause and Cancel, where the scan's line sits (the run wins over the scan). When it has ended, its summary, or why it failed (in the error
+ * colour), is a block of its own under the header. While it waits for the designer or is paused, the wait panel takes
+ * that block's place.
  */
 export function CaptureStatus({ project }: { project: Project }) {
-	const { event, cancel } = useCapture(project);
+	const { event, cancel, pause, answer } = useCapture(project);
 	const bridge = useBridge();
 
 	if (!event) return null;
 
-	if (event.state === 'starting' || event.state === 'running') {
+	if ((event.state === 'waiting' || event.state === 'paused') && event.wait) {
+		const { wait } = event;
+
+		// Each wait starts with an empty note.
+		return (
+			<RunWait
+				key={`${wait.kind}|${wait.flowId}|${wait.screenName}|${wait.deadline}`}
+				wait={wait}
+				onAnswer={answer}
+				onCancel={cancel}
+			/>
+		);
+	}
+
+	if (
+		event.state === 'starting' ||
+		event.state === 'running' ||
+		event.state === 'waiting' ||
+		event.state === 'paused'
+	) {
 		return (
 			<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
 				<p className="m-0 text-[13px] text-muted" aria-live="polite">
 					{event.message ?? 'Taking screenshots…'}
 				</p>
 				<UsageMeter job="capture" projectId={project.id} />
+				<Button variant="link" onClick={pause}>
+					Pause
+				</Button>
 				<Button variant="link" onClick={cancel}>
 					Cancel
 				</Button>

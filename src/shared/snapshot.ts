@@ -3,7 +3,7 @@
  * to the window in the page address; both sides accept only these values.
  */
 export const snapshotThemes = ['dark', 'light'] as const;
-export const snapshotViews = ['project', 'flow', 'form', 'settings', 'usage'] as const;
+export const snapshotViews = ['project', 'flow', 'form', 'settings', 'usage', 'waiting'] as const;
 
 export interface SnapshotHint {
 	theme?: (typeof snapshotThemes)[number];

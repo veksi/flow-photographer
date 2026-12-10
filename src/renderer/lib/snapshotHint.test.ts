@@ -11,6 +11,7 @@ describe('parseSnapshotHint', () => {
 		expect(parseSnapshotHint('#theme=dark')).toEqual({ theme: 'dark' });
 		expect(parseSnapshotHint('#view=settings')).toEqual({ view: 'settings' });
 		expect(parseSnapshotHint('#view=usage')).toEqual({ view: 'usage' });
+		expect(parseSnapshotHint('#view=waiting')).toEqual({ view: 'waiting' });
 	});
 
 	it('ignores values and keys it does not know', () => {
