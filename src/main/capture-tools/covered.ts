@@ -51,6 +51,13 @@ function queryValuesOf(query: string): string[] {
 	});
 }
 
+/** The parts of a hash that is not a route: the values of its `key=value` pairs, or the whole of it with no `=`. */
+function fragmentPartsOf(fragment: string): string[] {
+	if (fragment === '') return [];
+
+	return fragment.includes('=') ? queryValuesOf(fragment) : [fragment];
+}
+
 /** An address's parts in a fixed order: path segments, hash-route segments, then query values. */
 function partsOf(url: string): string[] {
 	let parsed: URL;
@@ -61,13 +68,15 @@ function partsOf(url: string): string[] {
 		return [];
 	}
 
-	const [route = '', routeQuery = ''] = parsed.hash.startsWith('#/') ? parsed.hash.slice(1).split('?') : [];
+	const isRoute = parsed.hash.startsWith('#/');
+	const [route = '', routeQuery = ''] = isRoute ? parsed.hash.slice(1).split('?') : [];
 
 	return [
 		...segmentsOf(parsed.pathname),
 		...segmentsOf(route),
 		...queryValuesOf(parsed.search.slice(1)),
 		...queryValuesOf(routeQuery),
+		...fragmentPartsOf(isRoute ? '' : parsed.hash.slice(1)),
 	];
 }
 
@@ -84,7 +93,10 @@ export function createCovered(): Covered {
 
 	const markerFor = (part: string): string | undefined => markerOfForm.get(part);
 
-	/** One pass over the text, longest part first, so a marker is never cut and a part is never cut by a shorter one. */
+	/**
+	 * One pass over the text. A marker already in it comes first and is kept whole. Then the parts of 16
+	 * characters or more, wherever they occur, longest first; then the shorter ones, as whole words only.
+	 */
 	const patternOfText = (): RegExp | null => {
 		if (textPattern) return textPattern;
 
@@ -94,7 +106,16 @@ export function createCovered(): Covered {
 
 		if (forms.length === 0) return null;
 
-		textPattern = new RegExp(forms.map(escapeForPattern).join('|'), 'g');
+		const alternatives = (list: string[]) => list.map(escapeForPattern).join('|');
+		const long = forms.filter((form) => form.length >= longPart);
+		const short = forms.filter((form) => form.length < longPart);
+		const kinds = [
+			String.raw`(\{by-hand(?:-\d+)?\})`,
+			...(long.length ? [alternatives(long)] : []),
+			...(short.length ? [`(?<![A-Za-z0-9])(?:${alternatives(short)})(?![A-Za-z0-9])`] : []),
+		];
+
+		textPattern = new RegExp(kinds.join('|'), 'g');
 
 		return textPattern;
 	};
@@ -156,14 +177,22 @@ export function createCovered(): Covered {
 
 			const hash = path.slice(hashAt + 1);
 
-			// Only a hash route is parsed; any other hash is left as it is.
-			return `${coverRoute(path.slice(0, hashAt))}#${hash.startsWith('/') ? coverRoute(hash) : hash}`;
+			// A hash route is covered like a path; any other hash by its values, or as a whole with no `=`.
+			const covered = hash.startsWith('/')
+				? coverRoute(hash)
+				: hash.includes('=')
+					? coverQuery(hash)
+					: (markerFor(hash) ?? hash);
+
+			return `${coverRoute(path.slice(0, hashAt))}#${covered}`;
 		},
 
 		coverText(text) {
 			const pattern = patternOfText();
 
-			return pattern ? text.replace(pattern, (form) => markerFor(form) ?? form) : text;
+			return pattern
+				? text.replace(pattern, (form, marker?: string) => (marker ? form : (markerFor(form) ?? form)))
+				: text;
 		},
 
 		fill(path) {

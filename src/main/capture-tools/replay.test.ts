@@ -512,3 +512,16 @@ test('replayRecipe still ends on the end check', { skip }, async (t) => {
 
 	assert.deepEqual(result, { ok: false, reason: 'The heading was "new offer", not "old heading".', expired: false });
 });
+
+test('an open that fills to another host is refused and never navigated', { skip }, async (t) => {
+	const covered = createCovered();
+
+	covered.see(`${site.url}offers`);
+	// The part is `/other.host/x`: `/` and the part make `//other.host/x`.
+	covered.learn(`${site.url}offers?next=/other.host/x`);
+
+	const { result, page } = await playOn(t, [{ do: 'open', value: '/{by-hand}' }], { covered });
+
+	assert.deepEqual(result, { ok: false, at: 0, reason: handComesFirst, expired: false });
+	assert.equal(page.url(), 'about:blank');
+});

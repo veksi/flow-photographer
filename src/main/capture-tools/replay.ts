@@ -6,7 +6,7 @@ import { createCovered } from './covered.ts';
 import type { Covered } from './covered.ts';
 import type { Guard } from './guards.ts';
 import { actionRefusal, toLocator } from './outline.ts';
-import { endCheckOf, isRecipe, matchesEnd } from './recipe.ts';
+import { endCheckOf, isLocalPath, isRecipe, matchesEnd } from './recipe.ts';
 
 export interface ReplayOptions {
 	testAddress: string;
@@ -83,7 +83,8 @@ async function runStep(page: Page, step: RecipeStep, at: number, options: PlayOp
 		// A marker stands for a part the step by hand brought in: without it, the address can't be built.
 		const path = (options.covered ?? createCovered()).fill(step.value ?? '');
 
-		if (path === null) throw new StepFailure(handComesFirst);
+		// A part may hold a `/`: what it fills to is a path on the test host, as an open step's value is.
+		if (path === null || !isLocalPath(path)) throw new StepFailure(handComesFirst);
 
 		const url = new URL(path, new URL(options.testAddress).origin);
 

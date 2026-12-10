@@ -107,3 +107,60 @@ test('nothing learned: every text and path comes back as given', () => {
 	assert.equal(covered.coverText('Your documents for tok42x9'), 'Your documents for tok42x9');
 	assert.equal(covered.fill('/entry/abcdefgh'), '/entry/abcdefgh');
 });
+
+test('a marker already in a text is kept whole, even when a covered part is a digit', () => {
+	const covered = createCovered();
+
+	covered.see('http://t.test/s/list');
+	covered.learn('http://t.test/s/1/2');
+	assert.equal(covered.coverText('/x/{by-hand-2} and 2'), '/x/{by-hand-2} and {by-hand-2}');
+	assert.equal(covered.coverText('/x/{by-hand} and 1'), '/x/{by-hand} and {by-hand}');
+});
+
+test('in a text a short part is covered only as a whole word', () => {
+	const covered = createCovered();
+
+	covered.see('http://t.test/s/list');
+	covered.learn('http://t.test/s/1');
+	assert.equal(covered.coverText('Step 1 of 10'), 'Step {by-hand} of 10');
+	assert.equal(covered.coverText('a1b and 1.'), 'a1b and {by-hand}.');
+
+	const token = createCovered();
+
+	token.see('http://t.test/s/list');
+	token.learn('http://t.test/s/tok42x9');
+	assert.equal(token.coverText('ref:tok42x9, xtok42x9y'), 'ref:{by-hand}, xtok42x9y');
+});
+
+test('in a text a part of 16 characters or more is covered inside a longer word too', () => {
+	const covered = createCovered();
+	const part = 'q'.repeat(16);
+
+	covered.see('http://t.test/s/list');
+	covered.learn(`http://t.test/s/${part}`);
+	assert.equal(covered.coverText(`x${part}y`), 'x{by-hand}y');
+});
+
+test('a hash that is not a route is covered by its values', () => {
+	const covered = createCovered();
+	const fragment = '/a#access_token=abc123def456ghi7&state=xyz';
+
+	covered.see('http://t.test/a');
+	covered.learn(`http://t.test${fragment}`);
+	assert.equal(covered.coverPath(fragment), '/a#access_token={by-hand}&state={by-hand-2}');
+	assert.equal(covered.coverText('token abc123def456ghi7'), 'token {by-hand}');
+	assert.equal(covered.fill('/a#access_token={by-hand}&state={by-hand-2}'), fragment);
+});
+
+test('a hash with no value is one part, and a seen one is not covered', () => {
+	const covered = createCovered();
+
+	covered.see('http://t.test/a#top');
+	covered.learn('http://t.test/a#top');
+	assert.equal(covered.has(), false);
+	assert.equal(covered.coverPath('/a#top'), '/a#top');
+
+	covered.learn('http://t.test/a#secret42');
+	assert.equal(covered.coverPath('/a#secret42'), '/a#{by-hand}');
+	assert.equal(covered.fill('/a#{by-hand}'), '/a#secret42');
+});
