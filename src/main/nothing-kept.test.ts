@@ -150,11 +150,19 @@ test("after a run through a step by hand, the designer's token and cookie are no
 	const told: string[] = [];
 	const consoleLines: unknown[] = [];
 	const transcript: string[] = [];
-	const midRun: string[][] = [];
+	const midRun: { found: string[]; runFiles: number }[] = [];
 	const state = { token: firstToken, error: '', answering: false };
 
 	for (const method of ['log', 'info', 'warn', 'error'] as const) {
 		t.mock.method(console, method, (...args: unknown[]) => void consoleLines.push(args));
+	}
+
+	/** What the data folder holds of the designer's parts now, and how many files the run folder has. */
+	async function sample() {
+		midRun.push({
+			found: await holders(dataDir, needles),
+			runFiles: (await filesUnder(path.join(dataDir, 'runs'))).length,
+		});
 	}
 
 	/** The designer: makes an entry in the window the run opened, then answers Done with a note. */
@@ -166,7 +174,10 @@ test("after a run through a step by hand, the designer's token and cookie are no
 		await page.getByLabel('One-time code').fill('123456');
 		await page.getByRole('button', { name: 'Verify' }).click();
 		await page.getByRole('heading', { name: 'Your documents' }).waitFor();
+		// The wait file is there now, and the answer file is there for a moment after the answer.
+		await sample();
 		assert.equal(await manager.answer({ how: 'done', note: typed }), null);
+		await sample();
 	}
 
 	const manager = createCaptureManager({
@@ -213,7 +224,7 @@ test("after a run through a step by hand, the designer's token and cookie are no
 			const answer = await script(spy, prompt);
 
 			// While the run is still on: nothing in the data folder (the run folder included) holds the designer's parts.
-			midRun.push(await holders(dataDir, needles));
+			await sample();
 
 			return answer;
 		},
@@ -329,8 +340,27 @@ test("after a run through a step by hand, the designer's token and cookie are no
 		);
 	}
 
-	assert.deepEqual(await holders(root, needles), [], 'a file holds the designer’s parts');
-	assert.deepEqual(midRun, [[], []], 'a file held the designer’s parts while the run was on');
+	// A search that sees nothing proves nothing: it must find a needle in a nested file of the run folder.
+	const control = path.join(dataDir, 'runs', 'control', 'note.txt');
+
+	await mkdir(path.dirname(control), { recursive: true });
+	await writeFile(control, `a note holding ${firstToken}`);
+	assert.deepEqual(await holders(dataDir, needles), [control], 'the search finds a planted needle');
+	await rm(path.dirname(control), { recursive: true, force: true });
+
+	const said = JSON.stringify(consoleLines);
+
+	assert.deepEqual(await holders(root, needles), [], `a file holds the designer’s parts. Console: ${said}`);
+	assert.ok(midRun.length >= 6, `the run folder was searched ${midRun.length} times`);
+	assert.ok(
+		midRun.every((one) => one.runFiles > 0),
+		`the run folder was empty when searched: ${JSON.stringify(midRun)}`
+	);
+	assert.deepEqual(
+		midRun.flatMap((one) => one.found),
+		[],
+		`a file held the designer’s parts while the run was on. Console: ${said}`
+	);
 	assert.deepEqual(await filesUnder(path.join(dataDir, 'runs')), [], 'the runs folder is empty');
 	assert.deepEqual(await readFile(projects.sessionPath(projectId)), loginBefore, 'the saved login is as it was');
 	assert.ok(
