@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
+import { handSentences } from '../../../shared/by-hand.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type {
 	CaptureEntry,
@@ -7,6 +8,7 @@ import type {
 	Flow,
 	Project,
 	RecipeBook,
+	RecipeStep,
 	Screen,
 	ScreenAttempt,
 	ScreenCaptures,
@@ -334,4 +336,49 @@ test('viewer: says so when the frame could not be opened', async () => {
 	await user.click(await screen.findByRole('button', { name: 'Open in Figma' }));
 
 	expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't open the frame in Figma.");
+});
+
+test('viewer: a screen left by a step by hand adds the hint to take it again', async () => {
+	const { unmount } = open({
+		getCaptures: vi.fn(async () =>
+			recordOf({ captures: {}, last: attempt({ outcome: 'couldnt', reason: handSentences.skipped }) })
+		),
+	});
+
+	expect(await screen.findByText(handSentences.skipped)).toBeInTheDocument();
+	expect(screen.getByText('Take it again when you can do the step.')).toBeInTheDocument();
+	unmount();
+
+	open({
+		getCaptures: vi.fn(async () =>
+			recordOf({ captures: {}, last: attempt({ outcome: 'couldnt', reason: 'No link found.' }) })
+		),
+	});
+
+	expect(await screen.findByText('No link found.')).toBeInTheDocument();
+	expect(screen.queryByText('Take it again when you can do the step.')).not.toBeInTheDocument();
+});
+
+test('viewer: a hand step in the recipe list reads "You: …"', async () => {
+	const own = recipes.screens[screenStoreKey('offers', 'new-offer')];
+	const step = (note: string): RecipeStep => ({
+		do: 'hand',
+		hand: { reason: 'Log in', note, end: { path: '/offers', heading: 'offers' } },
+	});
+
+	open({
+		getRecipes: vi.fn(async () => ({
+			version: 1 as const,
+			screens: {
+				[screenStoreKey('offers', 'new-offer')]: {
+					...own,
+					recipe: { ...own.recipe!, steps: [step('Typed the code from my phone'), step('')] },
+				},
+			},
+		})),
+	});
+
+	const steps = within(await screen.findByRole('list', { name: 'Recipe' })).getAllByRole('listitem');
+
+	expect(steps.map((item) => item.textContent)).toEqual(['You: Typed the code from my phone', 'A step you do by hand']);
 });

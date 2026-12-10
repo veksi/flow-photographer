@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import type { CaptureScope, Flow, FlowList, Screen } from '../../../shared/types.ts';
+import { screenStoreKey } from '../../../shared/screen-key.ts';
+import type { CaptureScope, Flow, FlowList, RecipeBook, Screen } from '../../../shared/types.ts';
 import { fakeBridge, projectFixture } from '../../test/fakeBridge.ts';
 import { renderWithApp } from '../../test/render.tsx';
 import { CaptureSheet } from './CaptureSheet.tsx';
@@ -384,4 +385,58 @@ test('says a filtered run is narrowed, and says nothing otherwise', () => {
 	renderWithApp(<CaptureSheet project={project} list={list} scope={screens} onClose={() => {}} />);
 
 	expect(screen.queryByText(line)).not.toBeInTheDocument();
+});
+
+const withHandStep = (...flowIds: string[]): RecipeBook => ({
+	version: 1,
+	screens: Object.fromEntries(
+		flowIds.map((id) => [
+			screenStoreKey(id, `${id}1`),
+			{
+				recipe: {
+					steps: [{ do: 'hand', hand: { reason: 'Log in', note: '', end: { path: '/', heading: '' } } }],
+					end: { path: '/', status: 200, heading: 'x' },
+					language: null,
+					savedAt: '2026-12-01T10:00:00.000Z',
+					broken: null,
+				},
+				byVariant: {},
+			},
+		])
+	),
+});
+
+test("the sheet says how many of the run's flows have a step by hand, in the singular and the plural", async () => {
+	const { unmount } = renderWithApp(<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />, {
+		bridge: fakeBridge({ getRecipes: vi.fn(async () => withHandStep('a')) }),
+	});
+
+	expect(
+		await screen.findByText('1 flow has a step you do by hand. It is taken first, and the run waits for you there.')
+	).toBeInTheDocument();
+	unmount();
+
+	renderWithApp(<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />, {
+		bridge: fakeBridge({ getRecipes: vi.fn(async () => withHandStep('a', 'b', 'c')) }),
+	});
+
+	// Flow c is ignored, so the run does not take it.
+	expect(
+		await screen.findByText(
+			'2 flows have a step you do by hand. They are taken first, and the run waits for you there.'
+		)
+	).toBeInTheDocument();
+});
+
+test("the sheet says nothing about steps by hand when none of the run's flows has one", async () => {
+	const getRecipes = vi.fn(async () => withHandStep('c'));
+
+	renderWithApp(<CaptureSheet project={project} list={list} scope={scope} onClose={() => {}} />, {
+		bridge: fakeBridge({ getRecipes }),
+	});
+
+	await waitFor(() => expect(getRecipes).toHaveBeenCalled());
+	await screen.findByText('2 flows · 5 screens × 2 variants = 10 screenshots');
+
+	expect(screen.queryByText(/step you do by hand/)).not.toBeInTheDocument();
 });

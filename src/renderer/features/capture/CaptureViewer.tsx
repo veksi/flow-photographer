@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { handSentences } from '../../../shared/by-hand.ts';
 import { screenStoreKey } from '../../../shared/screen-key.ts';
 import type { Flow, Project, Screen } from '../../../shared/types.ts';
 import { variantList } from '../../../shared/variants.ts';
@@ -13,6 +14,7 @@ import { Modal } from '../../ui/Modal.tsx';
 import { Pill } from '../../ui/Pill.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { captureStatus } from './captureStatus.ts';
+import { leftByHand } from './needsYou.ts';
 import { CapturePicture } from './CapturePicture.tsx';
 import { ScreenRecipes } from './ScreenRecipes.tsx';
 import { TriedSteps } from './TriedSteps.tsx';
@@ -115,6 +117,7 @@ export function CaptureViewer({
 								{status.label}
 							</Pill>
 							{status.detail && <p className="m-0 text-[13px]">{status.detail}</p>}
+							{leftByHand(status.detail) && <p className="m-0 text-[13px] text-muted">{handSentences.retake}</p>}
 						</div>
 						{entry && (
 							<div className="grid gap-2">

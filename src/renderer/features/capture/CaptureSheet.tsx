@@ -3,12 +3,13 @@ import { useState } from 'react';
 import type { CaptureScope, Flow, FlowList, Project, Screen, Variants } from '../../../shared/types.ts';
 import { chosenVariants } from '../../../shared/variants.ts';
 import { useBridge } from '../../lib/bridge.tsx';
-import { keys, useSession } from '../../lib/queries.ts';
+import { keys, useRecipes, useSession } from '../../lib/queries.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Checkbox } from '../../ui/Checkbox.tsx';
 import { Modal } from '../../ui/Modal.tsx';
 import { Notice } from '../../ui/Notice.tsx';
+import { flowNeedsYou } from './needsYou.ts';
 import { useCapture } from './useCapture.ts';
 import { VariantChoice } from './VariantChoice.tsx';
 
@@ -64,7 +65,9 @@ export function CaptureSheet({
 	const [submitError, setSubmitError] = useState('');
 	// Never remembered: each look at the changes costs Claude tokens, so each run asks.
 	const [explain, setExplain] = useState(false);
+	const book = useRecipes(project.id).data;
 	const taken = takenBy(list, scope);
+	const byHand = taken.filter(({ flow }) => flowNeedsYou(flow, book)).length;
 	const screens = taken.reduce((sum, { screens: own }) => sum + own.length, 0);
 	const variants = chosenVariants(project.variants, choice).length;
 	const needsLogin = taken.some(({ flow }) => flow.access === 'logged-in');
@@ -99,6 +102,13 @@ export function CaptureSheet({
 						{`${count(taken.length, 'flow')} · ${count(screens, 'screen')} × ${count(variants, 'variant')} = ${count(screens * variants, 'screenshot')}`}
 					</p>
 					{filtered && <p className="m-0 text-muted">Only the screens that match your filter.</p>}
+					{byHand > 0 && (
+						<p className="m-0 text-muted">
+							{byHand === 1
+								? '1 flow has a step you do by hand. It is taken first, and the run waits for you there.'
+								: `${byHand} flows have a step you do by hand. They are taken first, and the run waits for you there.`}
+						</p>
+					)}
 				</div>
 				<div className="grid gap-4">
 					<VariantChoice offered={project.variants} choice={choice} onChange={setChoice} />
