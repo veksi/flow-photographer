@@ -119,6 +119,7 @@ export function FlowsCard({
 				)
 			) : (
 				<FlowsTable
+					projectId={project.id}
 					matches={matches}
 					max={largest}
 					scannedAt={list.scannedAt}

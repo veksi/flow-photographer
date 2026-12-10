@@ -24,6 +24,7 @@ const accessTone = { 'logged-in': 'info', 'logged-out': 'out', unknown: 'neutral
  * @param matching How many of the flow's live screens match the filter.
  * @param live How many live screens the flow has.
  * @param max The screen count of the largest flow, for the length of the bars.
+ * @param needsYou A recipe of the flow has a step the designer does by hand.
  * @param scannedAt When the project was last scanned, for the "New" status.
  * @param taking A screenshot run is going, so the flow can't be taken now.
  * @param onTake Open the run sheet for this flow, or for its matching screens when only some match.
@@ -37,6 +38,7 @@ export function FlowItem({
 	matching,
 	live,
 	max,
+	needsYou = false,
 	scannedAt,
 	taking,
 	onTake,
@@ -49,6 +51,7 @@ export function FlowItem({
 	matching: number;
 	live: number;
 	max: number;
+	needsYou?: boolean;
 	scannedAt: string | null;
 	taking: boolean;
 	onTake: () => void;
@@ -88,10 +91,11 @@ export function FlowItem({
 					<span className="truncate text-xs leading-4 text-muted">{flow.start}</span>
 				</div>
 			</div>
-			<div role="cell">
+			<div role="cell" className="flex flex-wrap items-center gap-1.5">
 				<Pill tone={accessTone[flow.access]} dashed={flow.access === 'unknown'}>
 					{accessLabels[flow.access]}
 				</Pill>
+				{needsYou && <Pill tone="neutral">Needs you</Pill>}
 			</div>
 			<div role="cell" className="grid min-w-0 gap-1.5">
 				<div className="flex items-baseline gap-x-1.5">

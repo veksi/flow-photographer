@@ -1149,3 +1149,31 @@ test('restoring the last hidden flow keeps what was typed in the search box duri
 	);
 	expect(screen.getByRole('searchbox', { name: 'Search flows and screens' })).toHaveValue('flow');
 });
+
+test('a flow whose recipes have a step by hand carries the Needs you mark', async () => {
+	renderWithApp(<Harness project={withRepo} />, {
+		bridge: fakeBridge({
+			getFlows: vi.fn(async () => listOf(flowFixture('a'), flowFixture('b'))),
+			getRecipes: vi.fn(async () => ({
+				version: 1 as const,
+				screens: {
+					[screenStoreKey('a', 'a-home')]: {
+						recipe: {
+							steps: [{ do: 'hand' as const, hand: { reason: 'Log in', note: '', end: { path: '/', heading: '' } } }],
+							end: { path: '/', status: 200, heading: 'home' },
+							language: null,
+							savedAt: '2026-12-01T10:00:00.000Z',
+							broken: null,
+						},
+						byVariant: {},
+					},
+				},
+			})),
+		}),
+	});
+
+	await screen.findByText('Flow b');
+
+	expect(await rowOf('Flow a').findByText('Needs you')).toBeInTheDocument();
+	expect(rowOf('Flow b').queryByText('Needs you')).not.toBeInTheDocument();
+});

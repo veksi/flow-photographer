@@ -1,5 +1,7 @@
 import type { Flow, FlowState } from '../../../shared/types.ts';
+import { useRecipes } from '../../lib/queries.ts';
 import { Caption } from '../../ui/Caption.tsx';
+import { flowNeedsYou } from '../capture/needsYou.ts';
 import type { FlowMatch } from './flowFilter.ts';
 import { FlowItem, flowColumns } from './FlowItem.tsx';
 
@@ -25,9 +27,11 @@ function Legend() {
  *
  * @param matches The flows to show, each with the screens of it that match the filter.
  * @param max The most live screens any shown flow has, which scales the bars.
+ * @param projectId The project, for its recipes: a flow with a step by hand carries the Needs you mark.
  * @param taking A run is going.
  */
 export function FlowsTable({
+	projectId,
 	matches,
 	max,
 	scannedAt,
@@ -36,6 +40,7 @@ export function FlowsTable({
 	onEdit,
 	onSetState,
 }: {
+	projectId: string;
 	matches: FlowMatch[];
 	max: number;
 	scannedAt: string | null;
@@ -44,6 +49,8 @@ export function FlowsTable({
 	onEdit: (flow: Flow) => void;
 	onSetState: (flow: Flow, state: FlowState) => void;
 }) {
+	const book = useRecipes(projectId).data;
+
 	return (
 		<>
 			<div className="overflow-x-auto">
@@ -65,6 +72,7 @@ export function FlowsTable({
 							matching={match.screens.length}
 							live={match.live}
 							max={max}
+							needsYou={flowNeedsYou(match.flow, book)}
 							scannedAt={scannedAt}
 							taking={taking}
 							onTake={() => onTake(match)}
