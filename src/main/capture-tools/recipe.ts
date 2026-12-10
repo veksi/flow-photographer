@@ -1,5 +1,6 @@
 import type { Page } from 'playwright-core';
-import type { EndCheck, Recipe, RecipeStep, Target } from '../../shared/types.ts';
+import { designerTextProblem, maxHandReason } from '../../shared/by-hand.ts';
+import type { EndCheck, HandStep, Recipe, RecipeStep, Target } from '../../shared/types.ts';
 import { stepKinds } from '../../shared/types.ts';
 import { maxStoredScreens } from '../merge-scan.ts';
 
@@ -20,7 +21,7 @@ export const pressKeys = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'Arr
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** An id looks like all digits, a UUID, or 6 or more letters and digits with a digit among them. */
-function isIdSegment(segment: string): boolean {
+export function isIdSegment(segment: string): boolean {
 	return /^\d+$/.test(segment) || uuid.test(segment) || (/^[a-z0-9]{6,}$/i.test(segment) && /\d/.test(segment));
 }
 
@@ -125,13 +126,41 @@ export const isLocalPath = (value: unknown): value is string => {
 	}
 };
 
+/** Whether a recipe has a step only the designer can do. */
+export const hasHandStep = (recipe: Pick<Recipe, 'steps'>): boolean => recipe.steps.some((step) => step.do === 'hand');
+
+function isHand(value: unknown): value is HandStep {
+	if (!isObject(value) || !hasOnly(value, ['reason', 'note', 'end']) || !('end' in value)) return false;
+
+	const { reason, note, end } = value;
+
+	return (
+		isText(reason) &&
+		reason.length >= 1 &&
+		reason.length <= maxHandReason &&
+		isText(note) &&
+		designerTextProblem(note, 'note') === null &&
+		isObject(end) &&
+		Object.keys(end).length === 2 &&
+		isText(end['path']) &&
+		isText(end['heading'])
+	);
+}
+
 function isStep(value: unknown): value is RecipeStep {
-	if (!isObject(value) || !hasOnly(value, ['do', 'target', 'value', 'ms'])) return false;
+	if (!isObject(value) || !hasOnly(value, ['do', 'target', 'value', 'ms', 'hand'])) return false;
 
 	const { target, value: text, ms } = value;
 	const kind = value['do'];
 
 	if (!stepKinds.includes(kind as RecipeStep['do'])) return false;
+
+	// Only a step by hand has a `hand`, and it has nothing else.
+	if (kind === 'hand') {
+		return isHand(value['hand']) && target === undefined && text === undefined && ms === undefined;
+	}
+
+	if (value['hand'] !== undefined) return false;
 
 	switch (kind) {
 		case 'open':

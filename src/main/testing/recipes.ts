@@ -27,3 +27,23 @@ export const offer42Recipe: Recipe = {
 	savedAt: '2026-11-30T10:00:00.000Z',
 	broken: null,
 };
+
+/** `/entry/example`, a step by hand (a code sent by SMS), then Continue. Ends on a page of the entry. */
+export const handRecipe: Recipe = {
+	steps: [
+		{ do: 'open', value: '/entry/example' },
+		{
+			do: 'hand',
+			hand: {
+				reason: 'The page asks for a code sent by SMS.',
+				note: 'Typed the code.',
+				end: { path: '/entry/{by-hand}', heading: 'your documents' },
+			},
+		},
+		{ do: 'click', target: { role: 'button', name: 'Continue' } },
+	],
+	end: { path: '/entry/*/sign', status: 200, heading: 'sign' },
+	language: null,
+	savedAt: '2026-11-30T10:00:00.000Z',
+	broken: null,
+};

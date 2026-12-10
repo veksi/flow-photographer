@@ -9,8 +9,9 @@ import { loggedInState, startLoginSite } from '../testing/login-site.ts';
 import { offerRecipe } from '../testing/recipes.ts';
 import { startSsoSite } from '../testing/sso-site.ts';
 import { openFlowContext } from './context.ts';
-import { replayRecipe } from './replay.ts';
-import type { ReplayOptions } from './replay.ts';
+import { createCovered } from './covered.ts';
+import { handComesFirst, handNeedsYou, playSteps, replayRecipe } from './replay.ts';
+import type { PlayOptions, ReplayOptions } from './replay.ts';
 import { probeLoginFields } from '../login-page.ts';
 
 const skip = (await isBrowserInstalled()) ? false : 'Chromium for Playwright is not installed';
@@ -36,21 +37,19 @@ after(async () => {
 	await site?.close();
 });
 
-/** A fresh page (logged in unless told otherwise) with the guards of a flow, and a replay of `recipe` on it. */
-async function replay(
-	t: TestContext,
-	recipe: Recipe,
-	options: {
-		loggedIn?: boolean;
-		allowFormSubmit?: boolean;
-		language?: string | null;
-		/** Runs on the page before the replay: to serve a page the test site does not have. */
-		prepare?: (page: Page) => Promise<unknown>;
-		sessionGone?: () => Promise<boolean>;
-		/** A test address other than the login site's, such as the app of `startSsoSite`. */
-		testAddress?: string;
-	} = {}
-) {
+interface PageOptions {
+	loggedIn?: boolean;
+	allowFormSubmit?: boolean;
+	language?: string | null;
+	/** Runs on the page before the replay: to serve a page the test site does not have. */
+	prepare?: (page: Page) => Promise<unknown>;
+	sessionGone?: () => Promise<boolean>;
+	/** A test address other than the login site's, such as the app of `startSsoSite`. */
+	testAddress?: string;
+}
+
+/** A fresh page (logged in unless told otherwise) with the guards of a flow, and the options a replay of it takes. */
+async function openPage(t: TestContext, options: PageOptions) {
 	assert.ok(browser);
 
 	site.writes.length = 0;
@@ -66,16 +65,32 @@ async function replay(
 	t.after(() => context.close());
 	await options.prepare?.(page);
 
-	const result = await replayRecipe(page, recipe, {
+	const replayOptions: ReplayOptions = {
 		testAddress,
 		language,
 		guard,
 		allowFormSubmit,
 		settle,
 		...(options.sessionGone ? { sessionGone: options.sessionGone } : {}),
-	});
+	};
+
+	return { page, replayOptions };
+}
+
+/** A fresh page (logged in unless told otherwise) with the guards of a flow, and a replay of `recipe` on it. */
+async function replay(t: TestContext, recipe: Recipe, options: PageOptions = {}) {
+	const { page, replayOptions } = await openPage(t, options);
+	const result = await replayRecipe(page, recipe, replayOptions);
 
 	return { result, page };
+}
+
+/** The same page, and the steps of a recipe played on it with `play` as the extra options. */
+async function playOn(t: TestContext, steps: RecipeStep[], play: Omit<PlayOptions, keyof ReplayOptions> = {}) {
+	const { page, replayOptions } = await openPage(t, {});
+	const result = await playSteps(page, steps, { ...replayOptions, ...play });
+
+	return { result, page, replayOptions };
 }
 
 async function storageState(t: TestContext): Promise<string> {
@@ -404,4 +419,96 @@ test('with form submit allowed a submit goes through', { skip }, async (t) => {
 
 	assert.deepEqual(result, { ok: true });
 	assert.deepEqual(site.writes, ['POST /api/offers']);
+});
+
+const handStep: RecipeStep = {
+	do: 'hand',
+	hand: { reason: 'The page asks for a code.', note: 'Typed the code.', end: { path: '/offers', heading: 'offers' } },
+};
+const openOffers: RecipeStep = { do: 'open', value: '/offers' };
+const newOffer: RecipeStep = { do: 'click', target: { testId: 'new-offer' } };
+
+test('playSteps plays steps and stops at the first that fails, saying which', { skip }, async (t) => {
+	const { result, page } = await playOn(t, [
+		openOffers,
+		{ do: 'click', target: { role: 'button', name: 'Nope' } },
+		newOffer,
+	]);
+
+	assert.deepEqual(result, { ok: false, at: 1, reason: `Couldn't find "Nope".`, expired: false });
+	assert.equal(new URL(page.url()).pathname, '/offers');
+});
+
+test('playSteps has no end check: it ends where the steps end', { skip }, async (t) => {
+	const { result, page } = await playOn(t, [openOffers, newOffer]);
+
+	assert.deepEqual(result, { ok: true });
+	assert.equal(new URL(page.url()).pathname, '/offers/new');
+});
+
+test('a hand step without onHand stops the replay', { skip }, async (t) => {
+	const { result } = await playOn(t, [openOffers, handStep, newOffer]);
+
+	assert.deepEqual(result, { ok: false, at: 1, reason: handNeedsYou, expired: false });
+
+	const replayed = await replay(t, { ...offerRecipe, steps: [openOffers, handStep, newOffer] });
+
+	assert.deepEqual(replayed.result, { ok: false, reason: handNeedsYou, expired: false });
+});
+
+test('onHand is asked at a hand step and the steps after it go on', { skip }, async (t) => {
+	const asked: [RecipeStep, number][] = [];
+	const { result, page } = await playOn(t, [openOffers, handStep, newOffer], {
+		onHand: async (step, index) => {
+			asked.push([step, index]);
+
+			return null;
+		},
+	});
+
+	assert.deepEqual(result, { ok: true });
+	assert.deepEqual(asked, [[handStep, 1]]);
+	assert.equal(new URL(page.url()).pathname, '/offers/new');
+});
+
+test("onHand's sentence ends the replay", { skip }, async (t) => {
+	const { result, page } = await playOn(t, [openOffers, handStep, newOffer], {
+		onHand: async () => 'Waited 10 minutes for you at: The page asks for a code.',
+	});
+
+	assert.deepEqual(result, {
+		ok: false,
+		at: 1,
+		reason: 'Waited 10 minutes for you at: The page asks for a code.',
+		expired: false,
+	});
+	assert.equal(new URL(page.url()).pathname, '/offers');
+});
+
+test('an open with a marker is filled from covered, and fails before the step by hand', { skip }, async (t) => {
+	const markedOpen: RecipeStep = { do: 'open', value: '/offers/{by-hand}' };
+	const before = await playOn(t, [markedOpen], { covered: createCovered() });
+
+	assert.deepEqual(before.result, { ok: false, at: 0, reason: handComesFirst, expired: false });
+
+	// With no covered at all, a marker is not filled either.
+	const without = await playOn(t, [markedOpen]);
+
+	assert.deepEqual(without.result, { ok: false, at: 0, reason: handComesFirst, expired: false });
+
+	const covered = createCovered();
+
+	covered.see(`${site.url}offers`);
+	covered.learn(`${site.url}offers/42`);
+
+	const { result, page } = await playOn(t, [markedOpen], { covered });
+
+	assert.deepEqual(result, { ok: true });
+	assert.equal(new URL(page.url()).pathname, '/offers/42');
+});
+
+test('replayRecipe still ends on the end check', { skip }, async (t) => {
+	const { result } = await replay(t, { ...offerRecipe, end: { ...offerRecipe.end, heading: 'old heading' } });
+
+	assert.deepEqual(result, { ok: false, reason: 'The heading was "new offer", not "old heading".', expired: false });
 });

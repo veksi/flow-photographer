@@ -1,3 +1,4 @@
+import { cleanDesignerText } from './by-hand.ts';
 import type { RecipeStep, Target } from './types.ts';
 
 /** How a target reads: its name or text, or "test id" and the id. */
@@ -27,5 +28,10 @@ export function describeStep(step: RecipeStep): string {
 			return `Press ${value}`;
 		case 'wait':
 			return step.value !== undefined ? `Wait for "${value}"` : `Wait ${(step.ms ?? 0) / 1000} s`;
+		case 'hand': {
+			const note = cleanDesignerText(step.hand?.note ?? '');
+
+			return note === '' ? 'A step you do by hand' : `You: ${note}`;
+		}
 	}
 }

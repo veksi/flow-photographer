@@ -72,6 +72,15 @@ function sharedTarget(target: Target): Target {
 function sharedStep(step: RecipeStep): RecipeStep {
 	return {
 		do: step.do,
+		...(step.hand === undefined
+			? {}
+			: {
+					hand: {
+						reason: step.hand.reason,
+						note: step.hand.note,
+						end: { path: step.hand.end.path, heading: step.hand.end.heading },
+					},
+				}),
 		...(step.target === undefined ? {} : { target: sharedTarget(step.target) }),
 		...(step.value === undefined ? {} : { value: step.value }),
 		...(step.ms === undefined ? {} : { ms: step.ms }),

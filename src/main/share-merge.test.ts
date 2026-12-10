@@ -8,7 +8,7 @@ import { choicesForAll, defaultChoices, differenceSummary } from '../shared/shar
 import { checkChoices, mergeShare, shareDifferences } from './share-merge.ts';
 import type { ShareSnapshot } from './share-merge.ts';
 import { flow, now, sampleLink, sampleProject, screen } from './testing/share.ts';
-import { offer42Recipe, offerRecipe } from './testing/recipes.ts';
+import { handRecipe, offer42Recipe, offerRecipe } from './testing/recipes.ts';
 
 /** Mine: flows offers (/offers: list, summary) and settings (/settings: profile), a recipe and a link on summary. */
 function mine(): ShareSnapshot {
@@ -273,6 +273,21 @@ test('recipes and links are listed per screen, in plain steps', () => {
 			theirs: { title: 'Recipe', lines: ['Open /offers', 'Click "Offer 42"', '+ 1 variant recipe'] },
 		},
 	]);
+});
+
+test('a shared recipe with a step by hand is listed in plain steps, and taking theirs keeps it as it is', () => {
+	const summary = screenStoreKey('offers', 'summary');
+	const share = theirs((b) => {
+		b.recipes[summary] = { recipe: handRecipe, byVariant: {} };
+	});
+	const [difference] = shareDifferences(mine(), share);
+
+	assert.equal(difference?.label, 'Recipe');
+	assert.deepEqual(difference?.theirs?.lines, ['Open /entry/example', 'You: Typed the code.', 'Click "Continue"']);
+
+	const merged = mergeShare(mine(), share, choose('theirs', difference?.id ?? ''), now);
+
+	assert.deepEqual(merged.recipes[summary], { recipe: handRecipe, byVariant: {} });
 });
 
 test('a recipe only I have is not listed and stays', () => {

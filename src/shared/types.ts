@@ -171,19 +171,29 @@ export interface Variant {
 export type Target = ({ testId: string } | { role: string; name: string } | { text: string }) & { nth?: number };
 
 /** What one step of a recipe does, and what it needs. */
-export const stepKinds = ['open', 'click', 'fill', 'choose', 'press', 'wait'] as const;
+export const stepKinds = ['open', 'click', 'fill', 'choose', 'press', 'wait', 'hand'] as const;
 export type StepKind = (typeof stepKinds)[number];
 
 /**
  * One step of a recipe. `open`: `value` is the path. `click`: `target`. `fill`: `target` and `value`.
  * `choose`: `target` and `value` (the option's label). `press`: `value` is Enter, Escape, Tab, ArrowUp,
- * ArrowDown, ArrowLeft or ArrowRight. `wait`: `value` (text to see) or `ms` (at most 5000).
+ * ArrowDown, ArrowLeft or ArrowRight. `wait`: `value` (text to see) or `ms` (at most 5000). `hand`: `hand`
+ * alone, a step only the designer can do. An `open` path may hold a marker (`{by-hand}`) for a part that
+ * step brought in.
  */
 export interface RecipeStep {
 	do: StepKind;
 	target?: Target;
 	value?: string;
 	ms?: number;
+	hand?: HandStep;
+}
+
+/** What a step by hand keeps: Claude's line, the designer's own words, and where the page was after it. Never what was typed or opened. */
+export interface HandStep {
+	reason: string;
+	note: string;
+	end: { path: string; heading: string };
 }
 
 /** Where a recipe must end up for a screen to count as reached. */

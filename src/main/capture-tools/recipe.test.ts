@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { RecipeStep } from '../../shared/types.ts';
 import { describeStep } from '../../shared/recipe-text.ts';
 import { offerRecipe } from '../testing/recipes.ts';
-import { isRecipe, matchesEnd, maxSteps, normalizeHeading, pathPattern } from './recipe.ts';
+import { hasHandStep, isRecipe, matchesEnd, maxSteps, normalizeHeading, pathPattern } from './recipe.ts';
 
 const base = 'https://x.example.com';
 
@@ -176,4 +176,54 @@ test('describeStep says a step in plain words', () => {
 	];
 
 	for (const [input, text] of steps) assert.equal(describeStep(input), text);
+});
+
+const open = { do: 'open', value: '/entry/example' };
+const click = { do: 'click', target: { role: 'button', name: 'Continue' } };
+const hand = {
+	do: 'hand',
+	hand: {
+		reason: 'The page asks for a code sent by SMS.',
+		note: 'Typed the code.',
+		end: { path: '/entry/{by-hand}', heading: 'your documents' },
+	},
+};
+
+test('a recipe with a step by hand is valid', () => {
+	assert.ok(isRecipe({ ...offerRecipe, steps: [open, hand, click] }));
+});
+
+test('a hand step with another key, no reason, a note with an address or a long note is not', () => {
+	const kept = hand.hand;
+	const bad = (value: unknown) => isRecipe({ ...offerRecipe, steps: [open, value, click] });
+
+	assert.equal(bad({ ...hand, value: '/x' }), false);
+	assert.equal(bad({ do: 'hand' }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, extra: 1 } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, reason: '' } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, reason: 'r'.repeat(201) } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, note: 'Opened https://t.test/entry/abc' } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, note: 'n'.repeat(501) } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, end: { path: '/x' } } }), false);
+	assert.equal(bad({ ...hand, hand: { ...kept, end: { path: '/x', heading: 'h', status: 200 } } }), false);
+	// The limits themselves are fine, and the note may be empty.
+	assert.equal(bad({ ...hand, hand: { ...kept, reason: 'r'.repeat(200), note: 'n'.repeat(500) } }), true);
+	assert.equal(bad({ ...hand, hand: { ...kept, note: '' } }), true);
+	// Another kind of step carries no hand.
+	assert.equal(bad({ ...click, hand: kept }), false);
+});
+
+test('hasHandStep', () => {
+	assert.equal(hasHandStep({ steps: [open, hand, click] as RecipeStep[] }), true);
+	assert.equal(hasHandStep({ steps: [open, click] as RecipeStep[] }), false);
+	assert.equal(hasHandStep({ steps: [] }), false);
+});
+
+test('an open step may carry a marker', () => {
+	assert.ok(isRecipe({ ...offerRecipe, steps: [{ do: 'open', value: '/entry/{by-hand}/sign' }] }));
+});
+
+test('describeStep says a step by hand with what the designer did', () => {
+	assert.equal(describeStep(hand as RecipeStep), 'You: Typed the code.');
+	assert.equal(describeStep({ ...hand, hand: { ...hand.hand, note: '' } } as RecipeStep), 'A step you do by hand');
 });

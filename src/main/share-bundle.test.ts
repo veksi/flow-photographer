@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { buildBundle, checkBundle } from './share-bundle.ts';
+import { handRecipe } from './testing/recipes.ts';
 import { figmaKey, now, sampleBook, sampleDesign, sampleList, sampleProject } from './testing/share.ts';
 
 /** A valid bundle as it arrives: built, then through JSON, with any changes on top. */
@@ -206,6 +207,23 @@ test('a recipe field the format does not name does not travel', () => {
 	assert.equal(JSON.stringify(bundle).includes('private'), false);
 	assert.deepEqual(bundle.recipes[key].recipe, original);
 	assert.deepEqual(Object.keys(bundle.recipes[key].byVariant), ['1440']);
+	assert.deepEqual(checkBundle(JSON.parse(JSON.stringify(bundle))), { ok: true, bundle });
+});
+
+test('a step by hand travels with its line, its note and where it ended, and nothing else', () => {
+	const key = screenStoreKey('offers', 'summary');
+	const book = structuredClone(sampleBook());
+	const stored = book.screens[key] as any;
+
+	stored.recipe = structuredClone(handRecipe);
+	stored.recipe.steps[1].hand.note = 'Typed the code.';
+	stored.recipe.steps[1].hand.extra = 'private';
+	stored.recipe.steps[1].hand.end.extra = 'private';
+
+	const bundle = buildBundle({ project: sampleProject(), list: sampleList(), book, design: sampleDesign(), now });
+
+	assert.equal(JSON.stringify(bundle).includes('private'), false);
+	assert.deepEqual(bundle.recipes[key].recipe, handRecipe);
 	assert.deepEqual(checkBundle(JSON.parse(JSON.stringify(bundle))), { ok: true, bundle });
 });
 
