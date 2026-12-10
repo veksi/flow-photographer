@@ -102,9 +102,10 @@ const exists = (file: string) =>
 test("after a run through a step by hand, the designer's token and cookie are nowhere", { skip }, async (t) => {
 	assert.ok(server);
 
-	const firstToken = 'tokAbCdEfGhIjKlMn';
-	const secondToken = 'tokZyXwVuTsRqPoNm';
-	const needles = [firstToken, secondToken, 'verified='];
+	// One run with each: two long tokens, a reference with digits and a dash, a short one of mixed-case letters.
+	const tokens = ['tokAbCdEfGhIjKlMn', '2024-00123', 'AbCdEfGh', 'tokZyXwVuTsRqPoNm'];
+	const [firstToken = ''] = tokens;
+	const needles = [...tokens, 'verified='];
 	const root = await mkdtemp(path.join(tmpdir(), 'nothing-kept-test-'));
 	const dataDir = path.join(root, 'data');
 	const folder = path.join(root, 'shots');
@@ -269,7 +270,8 @@ test("after a run through a step by hand, the designer's token and cookie are no
 		await handOver(tools);
 
 		const seen = await ok(tools, 'look');
-		const link = /^\[(e\d+)\] link "Sign a document"/m.exec(seen)?.[1];
+		// The link is named with the token: Claude reads the name with a marker, and the step is kept so.
+		const link = /^\[(e\d+)\] link "Sign offer \{by-hand[^}]*\}"/m.exec(seen)?.[1];
 
 		assert.ok(link, `The link to sign is on the page:\n${seen}`);
 		await ok(tools, 'capture', { screenId: 'documents' });
@@ -284,10 +286,8 @@ test("after a run through a step by hand, the designer's token and cookie are no
 	assert.equal(claude.calls.length, 1);
 	assert.equal(events.filter((event) => event.wait?.kind === 'asked' && event.state === 'waiting').length, 1);
 
-	// Second run: the stored steps replay up to the step by hand, and another designer's token goes through it.
-	const firstRunEvents = events.length;
-
-	state.token = secondToken;
+	// The other runs: the stored steps replay up to the step by hand, and another token goes through it. The click on the
+	// link named with the token is stored with its marker, so it finds the link named with the new token.
 	script = async (tools) => {
 		for (const id of ids) {
 			let result = await tools.call('replay', { screenId: id });
@@ -302,17 +302,23 @@ test("after a run through a step by hand, the designer's token and cookie are no
 
 		return reached;
 	};
-	await manager.start(projectId, { kind: 'project' }, variants);
-	await pause(50);
 
-	assert.equal(state.error, '');
-	assert.equal(claude.calls.length, 2);
-	assert.equal(
-		events.slice(firstRunEvents).filter((event) => event.wait?.kind === 'asked' && event.state === 'waiting').length,
-		1,
-		'the second run asked the designer once'
-	);
-	assert.equal(events.at(-1)?.state, 'done', JSON.stringify(events.at(-1)));
+	for (const [run, token] of tokens.slice(1).entries()) {
+		const before = events.length;
+
+		state.token = token;
+		await manager.start(projectId, { kind: 'project' }, variants);
+		await pause(50);
+
+		assert.equal(state.error, '');
+		assert.equal(claude.calls.length, run + 2);
+		assert.equal(
+			events.slice(before).filter((event) => event.wait?.kind === 'asked' && event.state === 'waiting').length,
+			1,
+			`run ${run + 2} asked the designer once`
+		);
+		assert.equal(events.at(-1)?.state, 'done', JSON.stringify(events.at(-1)));
+	}
 
 	// It worked: both screens, in both widths, in both runs.
 	for (const [index, id] of ids.entries()) {
@@ -321,7 +327,7 @@ test("after a run through a step by hand, the designer's token and cookie are no
 		}
 	}
 
-	assert.equal(visible.length, 2, 'one window for each run');
+	assert.equal(visible.length, tokens.length, 'one window for each run');
 
 	// Nothing is kept: not in any file, prompt, argument, answer, event, notice or line of the console.
 	const everything = [

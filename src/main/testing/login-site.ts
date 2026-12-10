@@ -24,7 +24,7 @@ import { createServer } from 'node:http';
  * For the steps only a person can do: `/entry/<token>` (a made-up link from an email; `example` is not
  * a link anyone made: 404) shows a one-time-code field and a Verify button, which posts to
  * `/entry/<token>/verify`; that sets the cookie `verified=<token>` and goes back to `/entry/<token>`,
- * which then shows `Your documents` with a link to `/entry/<token>/sign`. `/wizard` keeps its three
+ * which then shows `Your documents` with the token printed as a reference and two links to `/entry/<token>/sign`: `Sign a document` and `Sign offer <token>`. `/wizard` keeps its three
  * steps in a script variable, so only a page that went through them shows `Step 3`. `/once` shows its
  * button the first time each address is asked for, so a recipe with a click on it can't be played again.
  * `/hop/<from>/<to>` goes on to `/entry/<to>` by itself half a second after it loaded, like a link that
@@ -199,8 +199,15 @@ const entryCodePage = (token: string) =>
 		</form>`
 	);
 
+/** The page after the step: a link named with the token, and the token printed as a reference. */
 const entryDocumentsPage = (token: string) =>
-	page('Your documents', `<h1>Your documents</h1><a href="/entry/${escapeHtml(token)}/sign">Sign a document</a>`);
+	page(
+		'Your documents',
+		`<h1>Your documents</h1>
+		<p>Reference ${escapeHtml(token)}</p>
+		<a href="/entry/${escapeHtml(token)}/sign">Sign a document</a>
+		<a href="/entry/${escapeHtml(token)}/sign">Sign offer ${escapeHtml(token)}</a>`
+	);
 
 /** The steps live in a script variable: a page loaded again starts at the first. */
 const wizardPage = page(
