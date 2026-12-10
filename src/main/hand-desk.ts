@@ -20,10 +20,12 @@ export interface HandDesk {
 	answer(answer: RunAnswer): Promise<string | null>;
 	/** How long the watched run has waited for the designer so far, in ms. */
 	waitedMs(): number;
+	/** Whether the designer was asked (a wait of kind `asked` appeared) in the run watched last. */
+	asked(): boolean;
 }
 
 /** What a flow's run needs of the desk. */
-export type FlowDesk = Pick<HandDesk, 'watch' | 'gate' | 'waitedMs'>;
+export type FlowDesk = Pick<HandDesk, 'watch' | 'gate' | 'waitedMs' | 'asked'>;
 
 const nothingWaiting = 'Nothing is waiting.';
 
@@ -35,6 +37,8 @@ interface Watched {
 	view: string | null;
 	/** The wait ids an answer was written for. */
 	answered: Set<string>;
+	/** A pause was asked of this run and no pause wait has shown yet: the run may not have taken it. */
+	pauseAsked: boolean;
 	since: number;
 	stopped: boolean;
 	timer: NodeJS.Timeout | null;
@@ -57,6 +61,8 @@ export function createHandDesk({
 	let waited = 0;
 	/** A pause asked while no folder was watched. */
 	let holding = false;
+	/** An asked wait appeared in the run watched last. */
+	let askedInRun = false;
 	/** The gates waiting for the designer. */
 	let held: { release: () => void }[] = [];
 
@@ -102,6 +108,9 @@ export function createHandDesk({
 
 		if (!wait) return endWait(watch);
 
+		// The run took the pause: nothing is left to hold.
+		if (wait.kind === 'paused') watch.pauseAsked = false;
+
 		const view = viewOf(watch, wait);
 		const text = JSON.stringify(view);
 
@@ -112,13 +121,18 @@ export function createHandDesk({
 			watch.wait = wait;
 			watch.view = text;
 			onWait(view);
-			if (wait.kind === 'asked') onAsked(view);
+			if (wait.kind === 'asked') {
+				askedInRun = true;
+				onAsked(view);
+			}
 
 			return;
 		}
 
 		watch.wait = wait;
 		if (text !== watch.view) {
+			// The tool changed the wait under the same id (a refused Done adds its error): it can be answered again.
+			watch.answered.delete(wait.id);
 			watch.view = text;
 			onWait(view);
 		}
@@ -134,6 +148,17 @@ export function createHandDesk({
 		watch.timer.unref();
 	}
 
+	/** Stops following a run; a pause it never took is held for the next gate. */
+	function stopWatch(watch: Watched) {
+		if (watch.stopped) return;
+
+		if (watch.timer) clearTimeout(watch.timer);
+		endWait(watch);
+		watch.stopped = true;
+		if (watch.pauseAsked) holding = true;
+		if (watched === watch) watched = null;
+	}
+
 	function release() {
 		const waiting = held;
 
@@ -145,11 +170,7 @@ export function createHandDesk({
 
 	return {
 		watch(runDir, flow) {
-			if (watched) {
-				if (watched.timer) clearTimeout(watched.timer);
-				endWait(watched);
-				watched.stopped = true;
-			}
+			if (watched) stopWatch(watched);
 
 			const watch: Watched = {
 				runDir,
@@ -157,24 +178,30 @@ export function createHandDesk({
 				wait: null,
 				view: null,
 				answered: new Set(),
+				pauseAsked: false,
 				since: now(),
 				stopped: false,
 				timer: null,
 			};
 
 			waited = 0;
+			askedInRun = false;
 			watched = watch;
+			// A pause asked while no run was watched takes hold at this run's next step.
+			if (holding) {
+				holding = false;
+				watch.pauseAsked = true;
+				requestPause(runDir).catch(() => {
+					// Not written: keep it for the next gate instead.
+					watch.pauseAsked = false;
+					holding = true;
+				});
+			}
 			void poll(watch)
 				.catch(() => undefined)
 				.then(() => schedule(watch));
 
-			return () => {
-				if (watch.stopped) return;
-				if (watch.timer) clearTimeout(watch.timer);
-				endWait(watch);
-				watch.stopped = true;
-				if (watched === watch) watched = null;
-			};
+			return () => stopWatch(watch);
 		},
 
 		gate(signal) {
@@ -204,7 +231,12 @@ export function createHandDesk({
 
 		async pause() {
 			if (watched) {
-				if (!watched.wait) await requestPause(watched.runDir);
+				const watch = watched;
+
+				if (!watch.wait) {
+					watch.pauseAsked = true;
+					await requestPause(watch.runDir);
+				}
 
 				return;
 			}
@@ -247,6 +279,10 @@ export function createHandDesk({
 			}
 
 			return null;
+		},
+
+		asked() {
+			return askedInRun;
 		},
 
 		waitedMs() {

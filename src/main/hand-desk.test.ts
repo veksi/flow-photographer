@@ -250,3 +250,91 @@ test('an answer that could not be written can be given again', async (t) => {
 	assert.equal(await desk.answer({ how: 'done', note: 'x' }), null);
 	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'x' });
 });
+
+test('after a refused Done keeps the same wait with an error, Done and Skip are taken again', async (t) => {
+	const { runDir, waits, desk } = await setup(t);
+
+	t.after(desk.watch(runDir, flow));
+	await writeWait(runDir, waitOf('w1'));
+	await until(() => waits.length === 1);
+	assert.equal(await desk.answer({ how: 'done', note: 'first' }), null);
+	assert.equal(await desk.answer({ how: 'done', note: 'again' }), 'Nothing is waiting.');
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'first' });
+	// The tool refused the Done: same id, with the error.
+	await writeWait(runDir, waitOf('w1', { error: 'Stop on a page of the test app, then click Done.' }));
+	await until(() => waits.length === 2);
+	assert.equal(await desk.answer({ how: 'done', note: 'second' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'second' });
+	await writeWait(runDir, waitOf('w1', { error: 'Still not on the test app.' }));
+	await until(() => waits.length === 3);
+	assert.equal(await desk.answer({ how: 'skip', note: '' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'skip', note: '' });
+});
+
+test('a pause a stopped watch never took is held for the next gate', async (t) => {
+	const { waits, desk } = await setup(t);
+	const runDir = await mkdtemp(path.join(tmpdir(), 'hand-desk-'));
+
+	t.after(() => rm(runDir, { recursive: true, force: true }));
+
+	const stop = desk.watch(runDir, flow);
+
+	await desk.pause();
+	stop();
+
+	let through = false;
+	const gate = desk.gate(new AbortController().signal).then(() => (through = true));
+
+	await pause(20);
+	assert.equal(through, false);
+	assert.equal(waits.at(-1)?.kind, 'between');
+	assert.equal(await desk.answer({ how: 'continue', note: '' }), null);
+	await gate;
+});
+
+test('a pause the run took is not held again when its watch stops', async (t) => {
+	const { runDir, waits, desk } = await setup(t);
+	const stop = desk.watch(runDir, flow);
+
+	await desk.pause();
+	await writeWait(runDir, waitOf('w1', { kind: 'paused', reason: '', deadline: null }));
+	await until(() => waits.length === 1);
+	stop();
+	await desk.gate(new AbortController().signal);
+});
+
+test('a pause asked while no run is watched is written into the next run folder', async (t) => {
+	const { runDir, desk } = await setup(t);
+
+	await desk.pause();
+	t.after(desk.watch(runDir, flow));
+
+	let taken = false;
+
+	await until(() => {
+		void takePause(runDir).then((was) => (taken ||= was));
+
+		return taken;
+	});
+	// The request moved into the run: the next gate does not hold as well.
+	await desk.gate(new AbortController().signal);
+});
+
+test('asked tells whether an asked wait appeared in the run watched last, and not for a pause', async (t) => {
+	const { runDir, waits, desk } = await setup(t);
+
+	assert.equal(desk.asked(), false);
+
+	const stop = desk.watch(runDir, flow);
+
+	await writeWait(runDir, waitOf('w1', { kind: 'paused', reason: '', deadline: null }));
+	await until(() => waits.length === 1);
+	assert.equal(desk.asked(), false);
+	await writeWait(runDir, waitOf('w2'));
+	await until(() => waits.length === 2);
+	stop();
+	assert.equal(desk.asked(), true);
+
+	t.after(desk.watch(runDir, flow));
+	assert.equal(desk.asked(), false, 'the next run starts clean');
+});
