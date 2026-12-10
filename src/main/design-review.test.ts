@@ -82,6 +82,7 @@ const flowOf = (id: string, screens: Screen[], state: Flow['state'] = 'active'):
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 });
 

@@ -32,6 +32,7 @@ const flowOf = (id: string, screens: string[]): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: screens.map(screenOf),
 });
 

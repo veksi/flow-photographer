@@ -30,6 +30,7 @@ const flowFixture = (id: string, screens: Screen[], overrides: Partial<Flow> = {
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 	...overrides,
 });

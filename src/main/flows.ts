@@ -1,5 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { cleanDesignerText, designerTextProblem } from '../shared/by-hand.ts';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type {
 	Access,
@@ -152,6 +153,10 @@ function validateEdits(edits: FlowEdit[], list: FlowList): Record<string, string
 			errors[`${i}.access`] = 'Choose whether it needs a login.';
 		}
 		if (!flowStates.includes(flow?.state)) errors[`${i}.state`] = 'Choose active, ignored or deleted.';
+
+		const notesProblem = flow?.notes === undefined ? null : designerTextProblem(flow.notes, 'notes');
+
+		if (notesProblem) errors[`${i}.notes`] = notesProblem;
 		if (!Array.isArray(flow?.screens) || flow.screens.length > maxStoredScreens) {
 			errors[`${i}.screens`] = 'Not a list of screens.';
 
@@ -250,6 +255,7 @@ function applyEdits(list: FlowList, edits: FlowEdit[], now: string): FlowList {
 			hiddenAt: edit.state === 'active' ? null : old?.state === edit.state && old.hiddenAt ? old.hiddenAt : now,
 			addedAt: old?.addedAt ?? null,
 			files: old?.files ?? [],
+			notes: edit.notes === undefined ? (old?.notes ?? '') : cleanDesignerText(edit.notes),
 			screens: keepUnsent(old?.screens ?? [], screens),
 		};
 	});
@@ -333,6 +339,7 @@ function withDefaults(list: FlowList): FlowList {
 			hiddenAt: flow.hiddenAt ?? null,
 			addedAt: flow.addedAt ?? null,
 			files: strings(flow.files),
+			notes: typeof flow.notes === 'string' ? flow.notes : '',
 			screens: flow.screens.map((screen) => ({ ...screen, deleted: screen.deleted === true })),
 		})),
 	};

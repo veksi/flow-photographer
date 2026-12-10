@@ -15,6 +15,7 @@ const flow = (id: string, screens: string[]): Flow => ({
 	hiddenAt: '2026-11-28T10:00:00.000Z',
 	addedAt: '2026-11-27T10:00:00.000Z',
 	files: [],
+	notes: '',
 	screens: screens.map((screenId) => ({
 		id: screenId,
 		name: `Screen ${screenId}`,

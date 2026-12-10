@@ -893,6 +893,7 @@ test('a checked access for a flow with id "constructor" is stored as given', asy
 			hiddenAt: null,
 			addedAt: now,
 			files: [],
+			notes: '',
 			screens: [],
 		})),
 	});
@@ -1296,6 +1297,7 @@ const importedFlow = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [{ id: 'a', name: 'A', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false }],
 	...overrides,
 });
@@ -1368,4 +1370,98 @@ test('importList refuses a broken list and writes nothing', async () => {
 		/This share has a broken flow "x"/
 	);
 	assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('a stored list from before notes reads with empty notes', async () => {
+	const dataDir = await mkdtemp(path.join(tmpdir(), 'flow-flows-'));
+	const store = createFlowStore({ dataDir });
+	const old = {
+		id: 'a',
+		name: 'Flow a',
+		start: '/a',
+		access: 'unknown',
+		accessFrom: 'scan',
+		origin: 'scan',
+		edited: false,
+		missing: false,
+		state: 'active',
+		hiddenAt: null,
+		addedAt: null,
+		files: [],
+		screens: [],
+	};
+
+	await mkdir(path.join(dataDir, 'flows'));
+	await writeFile(
+		path.join(dataDir, 'flows', `${projectId}.json`),
+		JSON.stringify({ scannedAt: null, dismissed: [], flows: [old, { ...old, id: 'b', notes: 5 }] })
+	);
+
+	const list = await store.get(projectId);
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.notes),
+		['', '']
+	);
+});
+
+test('a save with notes keeps them, cleaned', async () => {
+	const store = await freshStore();
+	const flow = (await scanned(store, ['a'])).flows[0];
+
+	assert.ok(flow);
+
+	const saved = await store.saveEdits(projectId, [edit(flow, { notes: '  Use Test d.o.o.\r\n ' })]);
+
+	assert.ok(saved.ok, JSON.stringify(!saved.ok && saved.errors));
+	assert.equal(saved.list.flows[0]?.notes, 'Use Test d.o.o.');
+	assert.equal((await store.get(projectId)).flows[0]?.notes, 'Use Test d.o.o.');
+});
+
+test('a save without notes keeps the stored notes', async () => {
+	const store = await freshStore();
+	const flow = (await scanned(store, ['a'])).flows[0];
+
+	assert.ok(flow);
+	await store.saveEdits(projectId, [edit(flow, { notes: 'Use Test d.o.o.' })]);
+
+	const saved = await store.saveEdits(projectId, [edit(flow, { name: 'Renamed' })]);
+
+	assert.ok(saved.ok, JSON.stringify(!saved.ok && saved.errors));
+	assert.equal(saved.list.flows[0]?.notes, 'Use Test d.o.o.');
+});
+
+test('notes with an address are refused by field', async () => {
+	const store = await freshStore();
+	const flow = (await scanned(store, ['a'])).flows[0];
+
+	assert.ok(flow);
+	assert.deepEqual(await store.saveEdits(projectId, [edit(flow, { notes: 'Go to https://x.test' })]), {
+		ok: false,
+		errors: { '0.notes': 'Leave addresses out of the notes: describe the page instead.' },
+	});
+	assert.equal((await store.get(projectId)).flows[0]?.notes, '');
+});
+
+test('a rescan leaves notes as they are and does not mark the flow edited', async () => {
+	const store = await freshStore();
+	const flow = (await scanned(store, ['a'])).flows[0];
+
+	assert.ok(flow);
+	await store.saveEdits(projectId, [edit(flow, { notes: 'Use Test d.o.o.' })]);
+
+	const rescanned = (await scanned(store, ['a'])).flows[0];
+
+	assert.equal(rescanned?.notes, 'Use Test d.o.o.');
+	assert.equal(rescanned?.edited, false);
+});
+
+test('a scanned flow starts with empty notes', async () => {
+	const store = await freshStore();
+	const list = (await store.applyScan(projectId, firstScan, now)).list;
+
+	assert.deepEqual(
+		list.flows.map((flow) => flow.notes),
+		['', '']
+	);
 });

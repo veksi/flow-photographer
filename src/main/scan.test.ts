@@ -49,6 +49,7 @@ test('scanArgs runs Claude read-only, without env files, and passes the existing
 					hiddenAt: null,
 					addedAt: null,
 					files: [],
+					notes: '',
 					screens: [
 						{ id: 'form', name: 'Form', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
 					],
@@ -181,6 +182,7 @@ test('the prompt lists hidden flows and deleted screens, and says not to return 
 		hiddenAt: null,
 		addedAt: null,
 		files: [] as string[],
+		notes: '',
 	} as const;
 	const prompt = String(
 		scanArgs(

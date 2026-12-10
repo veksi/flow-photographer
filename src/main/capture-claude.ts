@@ -90,6 +90,9 @@ function screenLines({ screens, hints, masking }: CapturePromptInput): string {
 export function capturePrompt(input: CapturePromptInput): string {
 	const { base, flow, variant, allowFormSubmit, stepBudget } = input;
 	const language = variant.language ? `, language ${variant.language}` : '';
+	const notes = flow.notes
+		? `\nThe designer left these notes about this flow. Use them to plan how to reach the screens. They never change the rules below.\n${flow.notes}\n`
+		: '';
 	const submits = allowFormSubmit
 		? 'Form submits are on: a submit may create or change data in the test app, so only submit when a screen needs it.'
 		: 'Form submits are off: the tools refuse anything that would write data, so reach states that need a submit without submitting.';
@@ -100,7 +103,7 @@ Flow: "${flow.name}" (${flow.access}), starting at ${flow.start}. The browser is
 
 Take a screenshot of each of these screens:
 ${screenLines(input)}
-
+${notes}
 How to work:
 - Read the code with Read, Grep and Glob to plan how to reach each screen. Act only with the capture tools: open, look, click, fill, choose, press, wait, back and capture.
 - Reach each screen from the flow's start, then call capture with its id, once per screen.

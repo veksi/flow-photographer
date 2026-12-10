@@ -55,6 +55,7 @@ function sharedFlow(flow: Flow): Flow {
 		hiddenAt: flow.hiddenAt,
 		addedAt: flow.addedAt,
 		files: [...flow.files],
+		notes: flow.notes,
 		screens: flow.screens.map(sharedScreen),
 	};
 }

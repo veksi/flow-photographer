@@ -227,3 +227,14 @@ test('a share holds no model or usage field', () => {
 		'version',
 	]);
 });
+
+test('the notes for Claude on a flow travel in the bundle', () => {
+	const list = sampleList();
+
+	list.flows[0].notes = 'Use Test d.o.o.';
+
+	const bundle = buildBundle({ project: sampleProject(), list, book: sampleBook(), design: sampleDesign(), now });
+
+	assert.equal(bundle.flows.flows[0].notes, 'Use Test d.o.o.');
+	assert.equal(bundle.flows.flows[1].notes, '');
+});

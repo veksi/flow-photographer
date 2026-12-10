@@ -33,6 +33,7 @@ const flowFixture = (id: string, overrides: Partial<Flow> = {}): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [
 		{ id: `${id}-home`, name: 'Home', kind: 'page', origin: 'scan', edited: false, missing: false, deleted: false },
 	],

@@ -141,8 +141,17 @@ const accessLabels: Record<Access, string> = {
 const stateLabels: Record<FlowState, string> = { active: 'Active', ignored: 'Ignored', deleted: 'Deleted' };
 const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+const maxNotesInLine = 120;
+
 function flowLines(flow: Flow, isNew: boolean): string[] {
-	const lines = [`Starts at ${flow.start}`, accessLabels[flow.access], stateLabels[flow.state]];
+	const lines = [
+		`Starts at ${flow.start}`,
+		accessLabels[flow.access],
+		stateLabels[flow.state],
+		...(flow.notes
+			? [`Notes for Claude: ${flow.notes.slice(0, maxNotesInLine)}${flow.notes.length > maxNotesInLine ? '…' : ''}`]
+			: []),
+	];
 
 	return isNew ? [...lines, counted(flow.screens.filter((screen) => !screen.deleted).length, 'screen')] : lines;
 }
@@ -153,7 +162,8 @@ const flowDiffers = (mine: Flow, theirs: Flow) =>
 	mine.name !== theirs.name ||
 	normalizedPath(mine.start) !== normalizedPath(theirs.start) ||
 	mine.access !== theirs.access ||
-	mine.state !== theirs.state;
+	mine.state !== theirs.state ||
+	mine.notes !== theirs.notes;
 
 const screenDiffers = (mine: Screen, theirs: Screen) =>
 	mine.name !== theirs.name || mine.kind !== theirs.kind || mine.deleted !== theirs.deleted;
@@ -162,7 +172,7 @@ function screenLines(screen: Screen): string[] {
 	return [screen.kind === 'page' ? 'Page' : 'State', ...(screen.deleted ? ['Deleted'] : [])];
 }
 
-/** My flow with their name, start, access and state, `hiddenAt` and `edited` set as the editor sets them. */
+/** My flow with their name, start, access, state and notes, `hiddenAt` and `edited` set as the editor sets them. */
 function takeFlow(mine: Flow, theirs: Flow, now: string): Flow {
 	const renamed = mine.name !== theirs.name || normalizedPath(mine.start) !== normalizedPath(theirs.start);
 
@@ -173,6 +183,7 @@ function takeFlow(mine: Flow, theirs: Flow, now: string): Flow {
 		access: theirs.access,
 		accessFrom: theirs.accessFrom,
 		state: theirs.state,
+		notes: theirs.notes,
 		hiddenAt: theirs.state === mine.state ? mine.hiddenAt : theirs.state === 'active' ? null : now,
 		edited: mine.edited || renamed,
 	};

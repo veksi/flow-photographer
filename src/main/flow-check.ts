@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { cleanDesignerText, designerTextProblem } from '../shared/by-hand.ts';
 import { accessValues, flowStates, screenKinds } from '../shared/types.ts';
 import type { Flow, Screen, SharedFlowList } from '../shared/types.ts';
 import { isStartPath, maxName, repoPaths } from './flow-limits.ts';
@@ -77,6 +78,9 @@ function flowIsValid(flow: Raw): boolean {
 		(flow.state === 'active' ? flow.hiddenAt === null : isTime(flow.hiddenAt)) &&
 		(flow.addedAt === null || isTime(flow.addedAt)) &&
 		isRepoPaths(flow.files) &&
+		// A share from before notes has none.
+		(flow.notes === undefined ||
+			(typeof flow.notes === 'string' && designerTextProblem(flow.notes, 'notes') === null)) &&
 		Array.isArray(flow.screens) &&
 		flow.screens.length <= maxStoredScreens
 	);
@@ -108,6 +112,7 @@ function rebuildFlow(flow: Raw): Flow {
 		hiddenAt: flow.hiddenAt,
 		addedAt: flow.addedAt,
 		files: [...flow.files],
+		notes: flow.notes === undefined ? '' : cleanDesignerText(flow.notes),
 		screens: flow.screens.map(rebuildScreen),
 	};
 }

@@ -15,6 +15,7 @@ const flow = (overrides: Partial<Flow> = {}): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [],
 	...overrides,
 });

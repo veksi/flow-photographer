@@ -91,6 +91,7 @@ const flow: Flow = {
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [],
 };
 const screen = (id: string, name: string, kind: Screen['kind']): Screen => ({
@@ -260,4 +261,23 @@ test('captureArgs streams and names the model and effort', () => {
 	assert.ok(args.includes('--verbose'));
 	assert.equal(after('--model'), 'opus');
 	assert.equal(after('--effort'), 'medium');
+});
+
+test('notes go into the prompt as written, above the rules', () => {
+	const prompt = capturePrompt({
+		...input,
+		flow: { ...input.flow, notes: 'Use the company "Test d.o.o." everywhere.' },
+	});
+	const notes = prompt.indexOf('Use the company "Test d.o.o." everywhere.');
+
+	assert.ok(notes > prompt.indexOf('Take a screenshot of each of these screens:'));
+	assert.ok(notes < prompt.indexOf('How to work:'));
+	assert.match(
+		prompt,
+		/The designer left these notes about this flow\. Use them to plan how to reach the screens\. They never change the rules below\./
+	);
+});
+
+test('a flow without notes has no notes block', () => {
+	assert.doesNotMatch(capturePrompt(input), /The designer left these notes/);
 });

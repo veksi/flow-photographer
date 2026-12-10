@@ -49,6 +49,7 @@ const flow: Flow = {
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [screenOf],
 };
 const project: Project = projectFixture({

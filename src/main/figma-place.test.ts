@@ -77,6 +77,7 @@ const flowOf = (id: string, screens: Screen[]): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 });
 

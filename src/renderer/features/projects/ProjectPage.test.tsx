@@ -121,6 +121,7 @@ describe('ProjectPage', () => {
 			hiddenAt: '2026-11-24T10:00:00.000Z',
 			addedAt: null,
 			files: [],
+			notes: '',
 			screens: [],
 		};
 		const conflict = {
@@ -167,6 +168,7 @@ const activeFlow = (id: string, screens: number): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: Array.from({ length: screens }, (_, index) => ({
 		id: `${id}${index}`,
 		name: `Screen ${index}`,

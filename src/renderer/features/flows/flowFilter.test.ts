@@ -46,6 +46,7 @@ const flow = (id: string, overrides: Partial<Flow>, screens: Screen[]): Flow => 
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 	...overrides,
 });

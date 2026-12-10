@@ -59,6 +59,7 @@ const flowOf = (id: string, screens: Screen[], over: Partial<Flow> = {}): Flow =
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 	...over,
 });

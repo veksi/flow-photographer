@@ -27,6 +27,7 @@ export function flow(id: string, name: string, start: string, overrides: Partial
 		hiddenAt: null,
 		addedAt: '2026-11-28T08:00:00.000Z',
 		files: [],
+		notes: '',
 		screens: [],
 		...overrides,
 	};

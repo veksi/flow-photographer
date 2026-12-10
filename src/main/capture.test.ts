@@ -81,6 +81,7 @@ function flowOf(
 		hiddenAt: null,
 		addedAt: null,
 		files: [],
+		notes: '',
 		screens,
 	};
 }

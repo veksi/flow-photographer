@@ -99,3 +99,29 @@ test('each broken item is named', () => {
 		assert.deepEqual(checkFlowList(value), { ok: false, error }, what);
 	}
 });
+
+test('a shared flow with no notes is rebuilt with empty notes', () => {
+	const raw = JSON.parse(JSON.stringify(shared()));
+
+	for (const item of raw.flows) delete item.notes;
+
+	const checked = checkFlowList(raw);
+
+	assert.ok(checked.ok);
+	assert.deepEqual(
+		checked.list.flows.map((item) => item.notes),
+		['', '', '']
+	);
+});
+
+test('a shared flow with notes keeps them, and one with an address is refused', () => {
+	const kept = checkFlowList(withOffers((f) => ({ ...f, notes: ' Use Test d.o.o.\r\n' })));
+
+	assert.ok(kept.ok);
+	assert.equal(kept.list.flows[0].notes, 'Use Test d.o.o.');
+	assert.deepEqual(checkFlowList(withOffers((f) => ({ ...f, notes: 'see https://x.test' }))), {
+		ok: false,
+		error: brokenFlow,
+	});
+	assert.deepEqual(checkFlowList(withOffers((f) => ({ ...f, notes: 5 }))), { ok: false, error: brokenFlow });
+});

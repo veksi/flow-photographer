@@ -497,3 +497,43 @@ test('two of their flows matching one of mine: the second is offered as new', ()
 		['offers', 'settings', 'offers-copy']
 	);
 });
+
+const withNotes = () =>
+	theirs((b) => {
+		b.flows.flows[0].notes = 'Use Test d.o.o.';
+	});
+
+test('flows that differ only in notes are one difference, with their notes in the lines', () => {
+	const differences = shareDifferences(mine(), withNotes());
+
+	assert.equal(differences.length, 1);
+	assert.equal(differences[0].id, '["flow","offers"]');
+	assert.equal(differences[0].label, 'Flow');
+	assert.deepEqual(differences[0].mine?.lines, ['Starts at /offers', 'Logged in', 'Active']);
+	assert.deepEqual(differences[0].theirs.lines, [
+		'Starts at /offers',
+		'Logged in',
+		'Active',
+		'Notes for Claude: Use Test d.o.o.',
+	]);
+});
+
+test('their notes are cut to 120 characters in the lines', () => {
+	const long = theirs((b) => {
+		b.flows.flows[0].notes = 'a'.repeat(121);
+	});
+	const exact = theirs((b) => {
+		b.flows.flows[0].notes = 'a'.repeat(120);
+	});
+
+	assert.equal(shareDifferences(mine(), long)[0].theirs.lines[3], `Notes for Claude: ${'a'.repeat(120)}…`);
+	assert.equal(shareDifferences(mine(), exact)[0].theirs.lines[3], `Notes for Claude: ${'a'.repeat(120)}`);
+});
+
+test('choosing theirs writes their notes and leaves the flow unedited, choosing mine keeps mine', () => {
+	const taken = mergeShare(mine(), withNotes(), { '["flow","offers"]': 'theirs' }, now);
+
+	assert.equal(taken.list.flows[0].notes, 'Use Test d.o.o.');
+	assert.equal(taken.list.flows[0].edited, false);
+	assert.equal(mergeShare(mine(), withNotes(), { '["flow","offers"]': 'mine' }, now).list.flows[0].notes, '');
+});

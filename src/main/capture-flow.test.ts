@@ -75,6 +75,7 @@ function flowOf(id: string, start: string, screens: Screen[], access: Access = '
 		hiddenAt: null,
 		addedAt: null,
 		files: [],
+		notes: '',
 		screens,
 	};
 }

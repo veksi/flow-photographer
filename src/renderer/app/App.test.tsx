@@ -278,6 +278,7 @@ describe('App', () => {
 					hiddenAt: null,
 					addedAt: null,
 					files: [],
+					notes: '',
 					screens: [],
 				},
 			],

@@ -148,6 +148,7 @@ function isFlowEdit(value: unknown): value is FlowEdit {
 		typeof value.start === 'string' &&
 		isOptionalText(value.access) &&
 		typeof value.state === 'string' &&
+		isOptionalText(value.notes) &&
 		Array.isArray(value.screens) &&
 		value.screens.every(isScreenEdit)
 	);

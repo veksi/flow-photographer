@@ -49,6 +49,8 @@ export interface Flow {
 	addedAt: string | null;
 	/** Source files behind the flow's screens, relative to the app repo. `[]` when unknown. */
 	files: string[];
+	/** What the designer wrote for Claude about this flow; `''` when nothing. A scan never changes it. */
+	notes: string;
 	screens: Screen[];
 }
 
@@ -127,6 +129,8 @@ export interface FlowEdit {
 	/** Left out when the designer did not touch it: a save then keeps the stored setting. A new flow must carry it. */
 	access?: Access;
 	state: FlowState;
+	/** Left out: a save keeps the stored notes. */
+	notes?: string;
 	screens: ScreenEdit[];
 }
 

@@ -28,6 +28,7 @@ const flow: Flow = {
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens: [screenOf],
 };
 const project: Project = projectFixture({ variants: { widths: [1440, 390], themes: ['light'], languages: [] } });

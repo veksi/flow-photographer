@@ -108,6 +108,7 @@ export function newFlow(item: ScannedFlow, id: string, addedAt: string | null): 
 		hiddenAt: null,
 		addedAt,
 		files: item.files ?? [],
+		notes: '',
 		screens: item.screens
 			.slice(0, maxStoredScreens)
 			.map((screen) => newScreen(screen, uniqueId(screen.id || slug(screen.name), seen))),

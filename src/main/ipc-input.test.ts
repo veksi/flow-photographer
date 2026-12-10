@@ -160,6 +160,13 @@ test('flowEdits passes a list of flows and refuses anything else', () => {
 	}
 });
 
+test('flowEdits passes an edit with notes and refuses notes that are not text', () => {
+	const edits = [{ ...flowEdit, notes: 'x' }];
+
+	assert.equal(flowEdits(edits), edits);
+	assert.throws(() => flowEdits([{ ...flowEdit, notes: 5 }]), /Not a list of flows/);
+});
+
 test('flowEdits checks the type of every field of a flow and of its screens', () => {
 	const bad = [
 		{ ...flowEdit, name: 1 },

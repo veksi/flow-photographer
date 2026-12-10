@@ -39,6 +39,7 @@ const flowFixture = (id: string, screens: Flow['screens']): Flow => ({
 	hiddenAt: null,
 	addedAt: null,
 	files: [],
+	notes: '',
 	screens,
 });
 
