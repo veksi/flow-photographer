@@ -35,6 +35,12 @@ export interface Guard {
 	takeRefusal(): string | null;
 	/** The status of the last main-frame document that came from the test host; 0 before any. */
 	status(): number;
+	/**
+	 * Lifts the guards for the designer's turn, and puts them back. While open, every request passes, a
+	 * page on another host is left alone, a new tab stays open, a dialog is not dismissed, and nothing
+	 * is counted as blocked. Closing clears any refusal and the count of recoveries.
+	 */
+	setOpen(open: boolean): void;
 }
 
 const readMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -200,6 +206,8 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 	let recovering = false;
 	/** The guard gave up on the page: it stays on about:blank until the refusal is taken. */
 	let held = false;
+	/** The designer has the page: nothing is stopped. */
+	let open = false;
 
 	/** A pop-up says the most about what a step did, so another refusal never hides it. */
 	const refuse = (sentence: string) => {
@@ -207,6 +215,12 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 	};
 
 	await context.route('**/*', async (route) => {
+		if (open) {
+			await route.continue();
+
+			return;
+		}
+
 		const request = route.request();
 		const topLevelNavigation = isTopLevelNavigation(request);
 		const popup = opensPopup(request);
@@ -243,7 +257,7 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 
 	context.on('page', (page) => {
 		if (firstPage === undefined) firstPage = page;
-		else {
+		else if (!open) {
 			refusal = guardSentences.popup;
 			void page.close().catch(() => undefined);
 		}
@@ -252,6 +266,9 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 	return {
 		attach(page) {
 			page.on('dialog', (dialog) => {
+				// The designer deals with a dialog on their own.
+				if (open) return;
+
 				dialogs.push(dialog.message());
 				void dialog.dismiss().catch(() => undefined);
 			});
@@ -274,6 +291,8 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 
 					return;
 				}
+
+				if (open) return;
 
 				// Only a page that is really on another host (a redirect lands here); an error page or about:blank is left alone.
 				if (!/^https?:/i.test(url)) return;
@@ -323,5 +342,14 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 			return taken;
 		},
 		status: () => status,
+		setOpen(next) {
+			open = next;
+
+			if (!next) {
+				refusal = null;
+				recoveries = 0;
+				held = false;
+			}
+		},
 	};
 }

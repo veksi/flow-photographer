@@ -369,3 +369,67 @@ test('status follows the main document', { skip }, async (t) => {
 	await page.goto(`${site.url}down`);
 	assert.equal(guard.status(), 503);
 });
+
+test('an open guard lets a write and another host pass, and a closed one refuses them again', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+	const home = new URL(site.url);
+
+	await page.goto(`${site.url}offers`);
+	guard.setOpen(true);
+
+	await page.getByRole('button', { name: 'Save draft' }).click();
+	await eventually(() => site.writes.includes('POST /api/offers'));
+
+	assert.deepEqual(guard.blockedWrites(), []);
+
+	await page.getByRole('link', { name: 'Away', exact: true }).click();
+	await eventually(() => new URL(page.url()).host !== home.host);
+	await delay(500);
+
+	assert.notEqual(new URL(page.url()).host, home.host);
+
+	await page.goto(`${site.url}offers`);
+	guard.setOpen(false);
+	site.writes.length = 0;
+
+	await page.getByRole('button', { name: 'Save draft' }).click();
+	await settle(page);
+
+	assert.deepEqual(site.writes, []);
+	assert.deepEqual(guard.blockedWrites(), [{ method: 'POST', path: '/api/offers', count: 1 }]);
+
+	await page.getByRole('link', { name: 'Away', exact: true }).click();
+	await eventually(() => new URL(page.url()).host === home.host);
+	await eventually(() => guard.takeRefusal() === guardSentences.offHost);
+});
+
+test('closing the guard forgets what happened while it was open', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+
+	// A refusal and a landing on another host from before the turn are forgotten too.
+	await page.goto(`${site.url}offers`);
+	await page.getByRole('link', { name: 'Away', exact: true }).click();
+	await eventually(() => new URL(page.url()).host === new URL(site.url).host);
+
+	guard.setOpen(true);
+	await page.getByRole('link', { name: 'Away', exact: true }).click();
+	await eventually(() => new URL(page.url()).host !== new URL(site.url).host);
+	await delay(500);
+
+	guard.setOpen(false);
+
+	assert.equal(guard.takeRefusal(), null);
+	assert.deepEqual(guard.blockedWrites(), []);
+});
+
+test('a new tab opened while the guard is open stays open', { skip }, async (t) => {
+	const { context, page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers`);
+	guard.setOpen(true);
+	await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'Popup' }).click()]);
+	await delay(500);
+
+	assert.equal(context.pages().length, 2);
+	assert.equal(guard.takeRefusal(), null);
+});
