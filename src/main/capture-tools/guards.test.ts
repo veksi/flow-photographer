@@ -433,3 +433,18 @@ test('a new tab opened while the guard is open stays open', { skip }, async (t) 
 	assert.equal(context.pages().length, 2);
 	assert.equal(guard.takeRefusal(), null);
 });
+
+test('a dialog the designer left open is dismissed when the guard is closed again', { skip }, async (t) => {
+	const { page, guard } = await open(t);
+
+	await page.goto(`${site.url}offers`);
+	guard.setOpen(true);
+	// An alert that nobody answers holds the page's script.
+	await page.evaluate(() => void setTimeout(() => alert('Saved'), 0));
+	await delay(300);
+	guard.setOpen(false);
+
+	const answered = await Promise.race([page.evaluate(() => 1), delay(3000).then(() => 'held')]);
+
+	assert.equal(answered, 1);
+});

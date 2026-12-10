@@ -1,5 +1,4 @@
 import { markerOf } from '../../shared/by-hand.ts';
-import { isIdSegment } from './recipe.ts';
 
 /**
  * The secret parts of an address: what a step by hand brought in (a token in the path, a query value).
@@ -15,14 +14,18 @@ export interface Covered {
 	has(): boolean;
 	/** A path (with query and hash route): every covered segment and query value as its marker. */
 	coverPath(path: string): string;
-	/** Any text: a covered part is replaced when it looks like an id or is 16 or more characters. Paths inside the text are not parsed. */
+	/** Any text: every covered part is replaced, except a plain route word under 16 characters. Paths inside the text are not parsed. */
 	coverText(text: string): string;
+	/** The source of a pattern (flags `g`) for what `coverText` replaces, for a page to hide it in its own text; null when there is none. */
+	textPatternSource(): string | null;
 	/** A path with its markers filled in; null when a marker in it was never learned. */
 	fill(path: string): string | null;
 }
 
 /** A part this long is covered in any text, whatever it looks like. */
 const longPart = 16;
+/** A word of a route (`documents`, `sign-offer`): it can't be told from a token, so a short one is left alone in text. */
+const plainRouteWord = /^[a-z]+(?:[-_][a-z]+)*$/;
 const markerPattern = /\{by-hand(?:-\d+)?\}/g;
 
 function decoded(part: string): string {
@@ -93,15 +96,10 @@ export function createCovered(): Covered {
 
 	const markerFor = (part: string): string | undefined => markerOfForm.get(part);
 
-	/**
-	 * One pass over the text. A marker already in it comes first and is kept whole. Then the parts of 16
-	 * characters or more, wherever they occur, longest first; then the shorter ones, as whole words only.
-	 */
-	const patternOfText = (): RegExp | null => {
-		if (textPattern) return textPattern;
-
+	/** The parts to cover in text: the long ones anywhere, longest first, then the shorter ones as whole words only. */
+	const partsPattern = (): string | null => {
 		const forms = [...markerOfForm.keys()]
-			.filter((form) => isIdSegment(form) || form.length >= longPart)
+			.filter((form) => form.length >= longPart || !plainRouteWord.test(form))
 			.sort((a, b) => b.length - a.length);
 
 		if (forms.length === 0) return null;
@@ -109,13 +107,22 @@ export function createCovered(): Covered {
 		const alternatives = (list: string[]) => list.map(escapeForPattern).join('|');
 		const long = forms.filter((form) => form.length >= longPart);
 		const short = forms.filter((form) => form.length < longPart);
-		const kinds = [
-			String.raw`(\{by-hand(?:-\d+)?\})`,
+
+		return [
 			...(long.length ? [alternatives(long)] : []),
 			...(short.length ? [`(?<![A-Za-z0-9])(?:${alternatives(short)})(?![A-Za-z0-9])`] : []),
-		];
+		].join('|');
+	};
 
-		textPattern = new RegExp(kinds.join('|'), 'g');
+	/** One pass over the text. A marker already in it comes first and is kept whole. */
+	const patternOfText = (): RegExp | null => {
+		if (textPattern) return textPattern;
+
+		const parts = partsPattern();
+
+		if (parts === null) return null;
+
+		textPattern = new RegExp(String.raw`(\{by-hand(?:-\d+)?\})|${parts}`, 'g');
 
 		return textPattern;
 	};
@@ -194,6 +201,8 @@ export function createCovered(): Covered {
 				? text.replace(pattern, (form, marker?: string) => (marker ? form : (markerFor(form) ?? form)))
 				: text;
 		},
+
+		textPatternSource: partsPattern,
 
 		fill(path) {
 			let known = true;

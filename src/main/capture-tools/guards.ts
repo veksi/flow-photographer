@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Request } from 'playwright-core';
+import type { BrowserContext, Dialog, Page, Request } from 'playwright-core';
 import type { BlockedWrite } from '../../shared/types.ts';
 import { guardSentences } from '../../shared/guard-sentences.ts';
 import { isSameHost } from '../address.ts';
@@ -208,6 +208,8 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 	let held = false;
 	/** The designer has the page: nothing is stopped. */
 	let open = false;
+	/** Dialogs that came up while the designer had the page; one they left open is dismissed when the guard is back. */
+	const leftOpen = new Set<Dialog>();
 
 	/** A pop-up says the most about what a step did, so another refusal never hides it. */
 	const refuse = (sentence: string) => {
@@ -267,7 +269,11 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 		attach(page) {
 			page.on('dialog', (dialog) => {
 				// The designer deals with a dialog on their own.
-				if (open) return;
+				if (open) {
+					leftOpen.add(dialog);
+
+					return;
+				}
 
 				dialogs.push(dialog.message());
 				void dialog.dismiss().catch(() => undefined);
@@ -346,6 +352,10 @@ export async function installGuards(context: BrowserContext, options: GuardOptio
 			open = next;
 
 			if (!next) {
+				// A dialog the designer left open would hold the page, and the next call with it.
+				for (const dialog of leftOpen) void dialog.dismiss().catch(() => undefined);
+
+				leftOpen.clear();
 				refusal = null;
 				recoveries = 0;
 				held = false;

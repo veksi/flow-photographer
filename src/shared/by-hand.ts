@@ -25,6 +25,7 @@ export const handSentences = {
 	skipped: 'Needs a step by hand, which was skipped.',
 	closed: 'The browser window was closed.',
 	offHost: 'Stop on a page of the test app, then click Done.',
+	otherTab: 'Your step ended in another tab. Open that page in the first tab, close the other tabs, then click Done.',
 	differs: 'The page after the step by hand is different from last time',
 	pausedByYou: 'Paused by you',
 	inexact: 'The window may not be exactly where the run stopped.',
@@ -39,7 +40,8 @@ export function cleanDesignerText(text: string): string {
 	return text.replace(/\r\n/g, '\n').trim();
 }
 
-// Every control character but the line break.
+// Every control character but the line break: matching them is the point.
+// eslint-disable-next-line no-control-regex
 const controlCharacter = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 const address = /(?:https?:\/\/|\bwww\.)/i;
 

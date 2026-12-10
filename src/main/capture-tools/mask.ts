@@ -144,7 +144,7 @@ export function makeIsSecret(): (field: Element) => boolean {
  * on `window`; calling it again first puts the page back.
  */
 function applyMask(
-	arg: { detectors: Detector[]; selectors: string[] },
+	arg: { detectors: Detector[]; selectors: string[]; hidden: string | null },
 	mask: (text: string, enabled: Detector[]) => { text: string; counts: Partial<Record<Detector, number>> },
 	makeSecretTest: () => (field: Element) => boolean
 ): MaskReport {
@@ -175,6 +175,8 @@ function applyMask(
 	const notText = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
 	const picture = new Set(['img', 'picture', 'video', 'canvas', 'svg', 'iframe', 'frame', 'object', 'embed']);
 	const bullets = (text: string) => text.replace(/\S/g, '•');
+	// Extra text to hide wherever it is: a pattern the caller gives, apart from the detectors and not counted in the report.
+	const hidden = arg.hidden === null ? null : new RegExp(arg.hidden, 'g');
 	const hide = (text: string, force: boolean) => {
 		if (force) return bullets(text);
 
@@ -184,7 +186,7 @@ function applyMask(
 			report.counts[detector as Detector] += count;
 		}
 
-		return result.text;
+		return hidden ? result.text.replace(hidden, (match) => '•'.repeat(match.length)) : result.text;
 	};
 	const addArea = (rect: DOMRect, view: Window | null) => {
 		let x = rect.left;
@@ -407,9 +409,16 @@ function restore(): void {
 	}
 }
 
-/** Covers personal data on the page, and says what it covered. Put it back with `unmaskPage`. */
-export function maskPage(page: Page, masking: Masking): Promise<MaskReport> {
-	const arg = { detectors: detectors.filter((detector) => masking.detectors[detector]), selectors: masking.selectors };
+/**
+ * Covers personal data on the page, and says what it covered. Put it back with `unmaskPage`. `hidden` is the source of
+ * a pattern whose matches are covered too, with or without the project's masking.
+ */
+export function maskPage(page: Page, masking: Masking, hidden: string | null = null): Promise<MaskReport> {
+	const arg = {
+		detectors: detectors.filter((detector) => masking.detectors[detector]),
+		selectors: masking.selectors,
+		hidden,
+	};
 
 	return page.evaluate(`(${applyMask})(${JSON.stringify(arg)}, ${maskString}, ${makeIsSecret})`);
 }
@@ -419,9 +428,13 @@ export async function unmaskPage(page: Page): Promise<void> {
 }
 
 /** A full-page screenshot with personal data covered. The page is put back even when the shot fails. */
-export async function maskedScreenshot(page: Page, masking: Masking): Promise<{ png: Buffer; report: MaskReport }> {
+export async function maskedScreenshot(
+	page: Page,
+	masking: Masking,
+	hidden: string | null = null
+): Promise<{ png: Buffer; report: MaskReport }> {
 	try {
-		const report = await maskPage(page, masking);
+		const report = await maskPage(page, masking, hidden);
 		const png = await page.screenshot({ fullPage: true, animations: 'disabled' });
 
 		return { png, report };

@@ -164,3 +164,32 @@ test('a hash with no value is one part, and a seen one is not covered', () => {
 	assert.equal(covered.coverPath('/a#secret42'), '/a#{by-hand}');
 	assert.equal(covered.fill('/a#{by-hand}'), '/a#secret42');
 });
+
+test('in a text a short part is covered unless it is a plain route word', () => {
+	const covered = createCovered();
+
+	covered.see('http://t.test/s/list');
+	covered.learn('http://t.test/s/2024-00123/AbCdEfGh/documents/sign-offer/sign_offer');
+	assert.equal(
+		covered.coverText('Sign offer 2024-00123 for AbCdEfGh: documents, sign-offer, sign_offer'),
+		'Sign offer {by-hand} for {by-hand-2}: documents, sign-offer, sign_offer'
+	);
+	// In a path every learned part is covered, a route word too.
+	assert.equal(covered.coverPath('/s/documents'), '/s/{by-hand-3}');
+});
+
+test('the pattern a page hides parts with finds what coverText covers', () => {
+	const none = createCovered();
+
+	none.see('http://t.test/s/list');
+	assert.equal(none.textPatternSource(), null);
+
+	const covered = createCovered();
+
+	covered.see('http://t.test/s/list');
+	covered.learn('http://t.test/s/2024-00123/documents');
+
+	const pattern = new RegExp(covered.textPatternSource() ?? '', 'g');
+
+	assert.equal('ref 2024-00123 in documents x2024-00123'.replace(pattern, '•'), 'ref • in documents x2024-00123');
+});

@@ -1039,6 +1039,11 @@ test('with a good session, that capture is an off-host refusal', { skip }, async
 	await ok(tools, 'open', { path: '/start' });
 	await awayEveryLoad();
 	assert.equal(await refused(tools, 'capture', { screenId: 'new-offer' }), guardSentences.offHost);
+
+	// The guard sends the page to about:blank without anyone waiting for it.
+	for (let tries = 0; sessionPage().url() !== 'about:blank' && tries < 60; tries++)
+		await new Promise((done) => setTimeout(done, 50));
+
 	assert.equal(sessionPage().url(), 'about:blank', 'the guard gave up on the page');
 	assert.equal(checks, 1);
 	assert.deepEqual((await readRunOutput(runDir)).captured, []);
@@ -2271,3 +2276,190 @@ test(
 		});
 	}
 );
+
+test('closing after the run folder is gone still closes the visible browser', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { visible: true });
+
+	await ok(tools, 'open', { path: '/offers' });
+	assert.equal(visible?.contexts().length, 1);
+
+	// The app removes the run folder as soon as `claude` has exited.
+	await rm(runDir, { recursive: true, force: true });
+	await tools.close();
+
+	assert.deepEqual(visible?.contexts(), []);
+});
+
+test('a step by hand done in another tab learns the addresses of that tab too', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+	const other = 'tokOtherTab99';
+
+	await ok(tools, 'open', { path: '/entry/example' });
+
+	const answer = tools.call('hand_over', { reason: asking });
+	const wait = await until(() => readWait(runDir));
+	const tab = await designerPage().context().newPage();
+
+	// The designer looks at an address in a second tab, closes it, and does the step in the first.
+	await tab.goto(`${site.url}entry/${other}`);
+	await tab.close();
+	await makeEntry(designerPage());
+	await writeAnswer(runDir, { id: wait.id, how: 'done', note: typed });
+	assert.equal((await answer).isError, false);
+
+	assert.equal(await ok(tools, 'open', { path: `/entry/${other}` }), 'Opened /entry/{by-hand-2} (200).');
+	assert.ok(!JSON.stringify((await readRunOutput(runDir)).log).includes(other));
+});
+
+test('Done is refused while a step ended in another tab, and goes through once it is closed', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/offers' });
+
+	const answer = tools.call('hand_over', { reason: asking });
+	const wait = await until(() => readWait(runDir));
+	const tab = await designerPage().context().newPage();
+
+	await tab.goto(`${site.url}offers/42`);
+	await writeAnswer(runDir, { id: wait.id, how: 'done', note: '' });
+	await until(async () => ((await readWait(runDir))?.error === handSentences.otherTab ? true : null));
+	assert.equal(tab.isClosed(), false, 'no tab is closed before Done is accepted');
+
+	await tab.close();
+	await writeAnswer(runDir, { id: wait.id, how: 'done', note: '' });
+	assert.equal((await answer).isError, false);
+	assert.equal(await readWait(runDir), null);
+});
+
+test('a note and a reason that grow once covered are cut, and a marker cut in half is dropped', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/entry/example' });
+
+	// `7` is covered as `{by-hand}`, nine characters for one: both texts grow far past their limits.
+	const reason = `ab ${'7 '.repeat(90)}`;
+	const answer = tools.call('hand_over', { reason });
+
+	await asDesigner(runDir, (page) => makeEntry(page, '7'), { note: `ab ${'7 '.repeat(200)}` });
+	assert.equal((await answer).isError, false);
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const hand = (await readRunOutput(runDir)).captured[0]?.recipe.steps[1]?.hand;
+
+	assert.ok(hand);
+	assert.ok(hand.reason.length <= 200 && hand.reason.endsWith('{by-hand}'), hand.reason);
+	assert.ok(hand.note.length <= 500 && hand.note.endsWith('{by-hand}'), hand.note);
+});
+
+test('a reason with an address in it is not kept as it is', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/entry/example' });
+
+	const answer = tools.call('hand_over', { reason: 'Follow the link at https://mail.example.org/inbox' });
+
+	await asDesigner(runDir, (page) => makeEntry(page));
+	assert.equal((await answer).isError, false);
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+	assert.equal((await readRunOutput(runDir)).captured[0]?.recipe.steps[1]?.hand?.reason, 'A step by hand');
+});
+
+test('a replay sees the addresses it passes before the step by hand, as the first run did', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, {
+		recipes: {
+			'new-offer': {
+				steps: [
+					{ do: 'open', value: '/entry/777' },
+					{ ...storedHand, hand: { ...storedHand.hand!, end: { path: '/entry/*', heading: 'your documents' } } },
+				],
+				end: { path: '/entry/*', status: 200, heading: 'your documents' },
+			},
+		},
+	});
+	const answer = tools.call('replay', { screenId: 'new-offer' });
+
+	await asDesigner(runDir, (page) => makeEntry(page, '777'));
+	// The address was on a page before the step: nothing in it is the designer's.
+	assert.deepEqual(await answer, {
+		text: 'Played the stored steps. Now on /entry/777 (200). Call capture("new-offer").',
+		isError: false,
+	});
+});
+
+test(
+	'a click stored with a marker finds the link named with the new part, and the capture stores the marker',
+	{ skip },
+	async (t) => {
+		const named = { do: 'click', target: { role: 'link', name: 'Sign offer {by-hand}' } } satisfies RecipeStep;
+		const { tools, runDir } = await session(t, {
+			recipes: {
+				'new-offer': {
+					steps: [...byHandRecipe.steps, named],
+					end: { path: '/entry/{by-hand}/sign', status: 200, heading: 'sign' },
+				},
+			},
+		});
+		const answer = tools.call('replay', { screenId: 'new-offer' });
+
+		await asDesigner(runDir, (page) => makeEntry(page));
+		assert.equal((await answer).isError, false);
+		assert.equal(designerPage().url(), `${site.url}entry/${token}/sign`);
+		await ok(tools, 'capture', { screenId: 'new-offer' });
+		assert.deepEqual((await readRunOutput(runDir)).captured[0]?.recipe.steps[2], named);
+		await assertNotInRunFolder(runDir, token);
+	}
+);
+
+test('a click on a link named with the part is stored covered, and told covered', { skip }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/entry/example' });
+	await stepByHand(tools, runDir);
+
+	const outline = await ok(tools, 'look');
+	const link = /\[(e\d+)\] link "Sign offer \{by-hand\}"/.exec(outline)?.[1];
+
+	assert.ok(link, outline);
+	assert.equal(
+		await ok(tools, 'click', { ref: link }),
+		'Clicked link "Sign offer {by-hand}". Now on /entry/{by-hand}/sign (200).'
+	);
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.recipe.steps[2], {
+		do: 'click',
+		target: { role: 'link', name: 'Sign offer {by-hand}' },
+	});
+	await assertNotInRunFolder(runDir, token);
+});
+
+test('the picture of the page after a step by hand hides the part the page prints', { skip }, async (t) => {
+	const { tools, runDir } = await session(t, { masking: { detectors: { ...allDetectors }, selectors: [] } });
+
+	await ok(tools, 'open', { path: '/entry/example' });
+	await stepByHand(tools, runDir);
+
+	// The page's text at each change: the screenshot is taken in the one the mask made.
+	await designerPage().evaluate(() => {
+		const states: string[] = [];
+
+		(window as unknown as { states: string[] }).states = states;
+
+		new MutationObserver(() => states.push(document.body.innerText)).observe(document.body, {
+			subtree: true,
+			characterData: true,
+			attributes: true,
+			childList: true,
+		});
+	});
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	const states = await designerPage().evaluate(() => (window as unknown as { states: string[] }).states);
+
+	// The mask came first (the screenshot is taken in its state), the page was put back after.
+	assert.equal(
+		states.find((text) => text.includes('Reference'))?.includes('Reference •••••••••••'),
+		true,
+		states.join('\n---\n')
+	);
+	assert.ok(states.at(-1)?.includes(`Reference ${token}`), 'the page is put back');
+});

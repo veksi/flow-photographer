@@ -30,6 +30,8 @@ export async function designerTurn(options: {
 	inexact: boolean;
 	/** Null: no limit. */
 	waitMs: number | null;
+	/** Called with the address of every tab, when an answer comes in: a tab the designer worked in may not have been watched from its start. */
+	seen?: (url: string) => void;
 	pollMs?: number;
 	now?: () => number;
 }): Promise<TurnEnd> {
@@ -83,14 +85,24 @@ export async function designerTurn(options: {
 			const fits = answer && (answer.how === 'done' || answer.how === (kind === 'asked' ? 'skip' : 'continue'));
 
 			if (answer && fits) {
+				for (const tab of page.context().pages()) options.seen?.(tab.url());
+
 				if (answer.how === 'skip') return await leave({ how: 'skip', why: 'skipped' });
 				if (answer.how === 'continue') return await leave({ how: 'continue', note: answer.note });
 
-				await closeOtherTabs();
+				// No tab is closed before Done is accepted: the step may have ended in another one.
+				const otherTabOnHost = page
+					.context()
+					.pages()
+					.some((tab) => tab !== page && isSameHost(tab.url(), options.base));
 
-				if (isSameHost(page.url(), options.base)) return { how: 'done', note: answer.note };
+				if (!otherTabOnHost && isSameHost(page.url(), options.base)) {
+					await closeOtherTabs();
 
-				await writeWait(runDir, { ...wait, error: handSentences.offHost });
+					return { how: 'done', note: answer.note };
+				}
+
+				await writeWait(runDir, { ...wait, error: otherTabOnHost ? handSentences.otherTab : handSentences.offHost });
 			}
 
 			if (deadline !== null && now() >= deadline) return await leave({ how: 'skip', why: 'timeout' });

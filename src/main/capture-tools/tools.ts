@@ -3,12 +3,13 @@ import {
 	cleanDesignerText,
 	designerTextProblem,
 	handSentences,
+	maxHandNote,
 	maxHandOvers,
 	maxHandReason,
 } from '../../shared/by-hand.ts';
 import { guardSentences } from '../../shared/guard-sentences.ts';
 import { detectors } from '../../shared/types.ts';
-import type { BlockedWrite, EndCheck, HandStep, RecipeStep } from '../../shared/types.ts';
+import type { BlockedWrite, EndCheck, HandStep, RecipeStep, Target } from '../../shared/types.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { isSameHost } from '../address.ts';
 import { connectBrowser, launchVisibleChromium } from '../browser.ts';
@@ -259,6 +260,18 @@ const short = (text: string, max = 100) => {
 };
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const isHttp = (url: string) => /^https?:/i.test(url);
+/** A line a step by hand is kept with when Claude's own words can't be kept. */
+const plainHandReason = 'A step by hand';
+
+/** Text cut to `max` characters, a marker cut in half dropped. */
+function cutCovered(text: string, max: number): string {
+	if (text.length <= max) return text;
+
+	const cut = text.slice(0, max);
+	const open = cut.lastIndexOf('{');
+
+	return (open >= 0 && !cut.includes('}', open) ? cut.slice(0, open) : cut).trimEnd();
+}
 
 /** A page's path for Claude, with a hash route: never the query, which may carry personal data. */
 function pathOf(address: string): string {
@@ -289,8 +302,10 @@ interface Turn {
 	end: TurnEnd | null;
 	/** Settles, never rejects, once `end` is set. Covers the whole turn: becoming visible, then the designer's turn. */
 	over: Promise<void>;
-	/** Every address on the test host the page was on in the turn. Only in memory. */
+	/** Every address on the test host any tab of the context was on in the turn. Only in memory. */
 	visited: Set<string>;
+	/** Stops watching the tabs; safe to call again. */
+	stopWatching: () => void;
 }
 
 /** A replay that is kept while the designer does a step of it: the call that started it may stop waiting for it. */
@@ -364,6 +379,16 @@ export function createToolSession(options: {
 	};
 	/** The parts of an address a step by hand brought in. Everything returned, logged or recorded goes through it. */
 	const covered = createCovered();
+	/** An address as it is kept: its parts as markers, also where they sit inside a longer word of the path. */
+	const coverStored = (path: string) => covered.coverText(covered.coverPath(path));
+	/** A target as it is kept: no text of the page in it holds a part of the designer's address. */
+	const coverTarget = (target: Target): Target => {
+		if ('testId' in target) return { ...target, testId: covered.coverText(target.testId) };
+
+		return 'role' in target
+			? { ...target, name: covered.coverText(target.name) }
+			: { ...target, text: covered.coverText(target.text) };
+	};
 
 	let opened: Promise<FlowContext> | null = null;
 	/** The browser the designer works in, once the run has moved into it. */
@@ -442,7 +467,7 @@ export function createToolSession(options: {
 	const blocked = (flow: FlowContext) => {
 		const pass = (list: BlockedWrite[]) =>
 			tallyBlocked(
-				list.map((entry) => ({ ...entry, path: covered.coverPath(entry.path) })),
+				list.map((entry) => ({ ...entry, path: coverStored(entry.path) })),
 				(first, second) => first + second
 			);
 
@@ -577,10 +602,9 @@ export function createToolSession(options: {
 			fill: `Typed into ${described(item)}.`,
 			choose: `Chose "${short(value ?? '')}" in ${described(item)}.`,
 		}[action];
-		const step: RecipeStep =
-			action === 'click'
-				? { do: 'click', target: located.target }
-				: { do: action, target: located.target, value: value ?? '' };
+		// What the page calls the element may hold a part of the designer's address: it is kept covered.
+		const target = coverTarget(located.target);
+		const step: RecipeStep = action === 'click' ? { do: 'click', target } : { do: action, target, value: value ?? '' };
 
 		// A typed value is logged only once it went in: a secret field's never is, since it is refused.
 		return { text: done, isError: false, step, detail: value === undefined ? detail : `${detail} "${short(value)}"` };
@@ -613,7 +637,7 @@ export function createToolSession(options: {
 			return {
 				text: `Opened ${where(page, guard)}.`,
 				isError: false,
-				step: { do: 'open', value: covered.coverPath(filled) },
+				step: { do: 'open', value: coverStored(filled) },
 				detail: shown,
 			};
 		},
@@ -724,7 +748,7 @@ export function createToolSession(options: {
 				(step) =>
 					step.do === 'open' && new URL(covered.fill(step.value ?? '') ?? step.value ?? '', origin).href === landed
 			)?.value;
-			const path = covered.coverPath(typed ?? pathOf(landed));
+			const path = coverStored(typed ?? pathOf(landed));
 
 			if (!isLocalPath(path)) {
 				return refused("That page's address can't be kept in a recipe. Call open() with a path.", '');
@@ -891,7 +915,7 @@ export function createToolSession(options: {
 		try {
 			const seen = await endOfPage(page, status);
 
-			end = { ...seen, path: covered.coverPath(seen.path), loginPage: login };
+			end = { ...seen, path: coverStored(seen.path), loginPage: login };
 		} catch {
 			return refused("Couldn't read this page. Call capture() again.", detail);
 		}
@@ -910,7 +934,7 @@ export function createToolSession(options: {
 		let shot: Awaited<ReturnType<typeof maskedScreenshot>>;
 
 		try {
-			shot = await maskedScreenshot(page, settings.masking);
+			shot = await maskedScreenshot(page, settings.masking, covered.textPatternSource());
 		} catch {
 			return refused("Couldn't take the screenshot. Call capture() again.", detail);
 		}
@@ -927,7 +951,7 @@ export function createToolSession(options: {
 					await page.emulateMedia({ colorScheme: other.theme });
 					await settle();
 
-					const extra = await maskedScreenshot(page, settings.masking);
+					const extra = await maskedScreenshot(page, settings.masking, covered.textPatternSource());
 
 					others.push({ variant: other.name, report: extra.report });
 					otherPngs.push(extra.png);
@@ -987,7 +1011,14 @@ export function createToolSession(options: {
 		/** For a turn of a replay: the screen being replayed and what the designer wrote there last time. */
 		replayed?: { screenId: string; lastNote: string | null }
 	): Turn {
-		const started: Turn = { kind, reason, end: null, over: Promise.resolve(), visited: new Set() };
+		const started: Turn = {
+			kind,
+			reason,
+			end: null,
+			over: Promise.resolve(),
+			visited: new Set(),
+			stopWatching: () => undefined,
+		};
 
 		started.over = (async (): Promise<TurnEnd> => {
 			await makeVisible();
@@ -1001,32 +1032,48 @@ export function createToolSession(options: {
 			if (isHttp(page.url())) covered.see(page.url());
 
 			const wasInexact = inexact;
-			// Nothing but the address of each page the designer passes through, kept in memory.
+			const context = page.context();
+			const tabs = new Set<Page>();
+			// Nothing but the address on the test host of each page of every tab the designer passes through, kept in memory.
+			const visit = (url: string) => {
+				if (isHttp(url) && isSameHost(url, base)) started.visited.add(url);
+			};
 			const watch = (frame: Frame) => {
-				if (frame === page.mainFrame() && isHttp(frame.url()) && isSameHost(frame.url(), base)) {
-					started.visited.add(frame.url());
-				}
+				if (frame === frame.page().mainFrame()) visit(frame.url());
+			};
+			const watchTab = (tab: Page) => {
+				if (tabs.has(tab)) return;
+
+				tabs.add(tab);
+				tab.on('framenavigated', watch);
+				visit(tab.url());
 			};
 
-			inexact = false;
-			page.on('framenavigated', watch);
+			started.stopWatching = () => {
+				context.off('page', watchTab);
 
-			try {
-				return await designerTurn({
-					runDir,
-					page,
-					guard,
-					base,
-					kind,
-					reason: kind === 'asked' ? reason : '',
-					screenId: replayed?.screenId ?? settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
-					lastNote: replayed?.lastNote ?? null,
-					inexact: wasInexact,
-					waitMs: kind === 'asked' ? settings.handWaitMs : null,
-				});
-			} finally {
-				page.off('framenavigated', watch);
-			}
+				for (const tab of tabs) tab.off('framenavigated', watch);
+
+				tabs.clear();
+			};
+			inexact = false;
+			context.pages().forEach(watchTab);
+			context.on('page', watchTab);
+
+			// The watch goes on after the turn, until the page has settled again (`takeBack`): a hop there is the designer's.
+			return await designerTurn({
+				runDir,
+				page,
+				guard,
+				base,
+				kind,
+				reason: kind === 'asked' ? reason : '',
+				screenId: replayed?.screenId ?? settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
+				lastNote: replayed?.lastNote ?? null,
+				inexact: wasInexact,
+				waitMs: kind === 'asked' ? settings.handWaitMs : null,
+				seen: visit,
+			});
 		})()
 			.catch(async (): Promise<TurnEnd> => {
 				// Said without any address; the turn goes on as a closed window.
@@ -1040,7 +1087,10 @@ export function createToolSession(options: {
 				return closedEnd;
 			})
 			.then(async (end) => {
-				if (end.how === 'skip' && end.why === 'closed') await windowGone();
+				if (end.how === 'skip' && end.why === 'closed') {
+					started.stopWatching();
+					await windowGone();
+				}
 
 				started.end = end;
 			});
@@ -1086,12 +1136,17 @@ export function createToolSession(options: {
 
 		const { page } = await open();
 
-		// A redirect from the designer's last action may still be on its way.
+		// A redirect from the designer's last action may still be on its way: wait for it, and for the guard to bring
+		// back a page it took to another host, before the address is read.
 		await settle();
+		await backOnHost(page);
 
-		if (isHttp(page.url())) covered.learn(page.url());
+		if (isHttp(page.url()) && isSameHost(page.url(), base)) covered.learn(page.url());
 
 		for (const url of ended.visited) covered.learn(url);
+
+		// Only now: a hop during the settle was seen too.
+		ended.stopWatching();
 
 		return true;
 	}
@@ -1124,11 +1179,14 @@ export function createToolSession(options: {
 			() => ''
 		);
 		const words = cleanDesignerText(note);
+		// Covered, then cut: a covered text can grow, and a marker cut in half is dropped.
+		const reason = cutCovered(covered.coverText(waited.reason), maxHandReason);
+		const kept = cutCovered(designerTextProblem(words, 'note') === null ? covered.coverText(words) : '', maxHandNote);
 
 		return {
-			reason: covered.coverText(waited.reason).slice(0, maxHandReason),
-			note: designerTextProblem(words, 'note') === null ? covered.coverText(words) : '',
-			end: { path: covered.coverPath(pathPattern(page.url())), heading },
+			reason: reason !== '' && designerTextProblem(reason, 'note') === null ? reason : plainHandReason,
+			note: kept,
+			end: { path: coverStored(pathPattern(page.url())), heading },
 		};
 	}
 
@@ -1206,8 +1264,7 @@ export function createToolSession(options: {
 	async function playRecipe(
 		screenId: string,
 		stored: { steps: RecipeStep[]; end: EndCheck },
-		rest: RecipeStep[],
-		kept: Replay
+		rest: RecipeStep[]
 	): Promise<Outcome> {
 		const detail = short(screenId);
 		/** What the play stopped with at a step by hand, when it did. */
@@ -1302,9 +1359,6 @@ export function createToolSession(options: {
 
 		addUpTo(rest.length);
 
-		// An address the page was on before a step by hand has nothing secret in it; after one, it is the designer's.
-		if (!kept.hand && isHttp(page.url())) covered.see(page.url());
-
 		const recovered = await backOnHost(page);
 		const refusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
 
@@ -1319,7 +1373,7 @@ export function createToolSession(options: {
 			why =
 				login === null
 					? "Couldn't read the page it ended on."
-					: matchesEnd(stored.end, { ...seen, path: covered.coverPath(seen.path), loginPage: login }, true);
+					: matchesEnd(stored.end, { ...seen, path: coverStored(seen.path), loginPage: login }, true);
 		} catch {
 			why = "Couldn't read the page it ended on.";
 		}
@@ -1368,7 +1422,7 @@ export function createToolSession(options: {
 			over: Promise.resolve(),
 		};
 
-		kept.over = playRecipe(screenId, stored, rest, kept)
+		kept.over = playRecipe(screenId, stored, rest)
 			.catch(() =>
 				refused("Couldn't replay: the browser did not answer. Call look() to see where the page is.", detail)
 			)
@@ -1508,19 +1562,23 @@ export function createToolSession(options: {
 				// Every wait of a call ends; a turn in progress ends with its window.
 				closeStarted();
 
-				if (waiting && waiting.end === null) await closeFlow();
+				try {
+					// The browser first: nothing after it, a failed write included, may leave a window open.
+					await closeFlow();
+					await queue;
 
-				await queue;
+					const flow = await opened?.catch(() => null);
 
-				const flow = await opened?.catch(() => null);
-
-				await writeBlocked(runDir, flow ? blocked(flow) : []);
-				await closeFlow();
-				await waiting?.over;
-				await turn?.over;
-				await replaying?.over;
-				// A turn that was still starting its browser has closed it by now.
-				await closeFlow();
+					// The run folder may be gone already (the run was cancelled): there is nothing to write to.
+					await writeBlocked(runDir, flow ? blocked(flow) : []).catch(() => undefined);
+				} finally {
+					await closeFlow();
+					await waiting?.over;
+					await turn?.over;
+					await replaying?.over;
+					// A turn that was still starting its browser has closed it by now.
+					await closeFlow();
+				}
 			})();
 
 			return closing;

@@ -549,3 +549,32 @@ test('a chosen selector also covers matches inside open shadow roots', { skip },
 		await page.context().close();
 	}
 });
+
+test(
+	'a pattern given to the mask is hidden in text and fields, with every detector off, and put back',
+	{ skip },
+	async () => {
+		const page = await peoplePage();
+
+		try {
+			await page.evaluate(() => {
+				document.body.insertAdjacentHTML(
+					'beforeend',
+					'<p id="ref">Ref 2024-00123 and x2024-00123</p><input aria-label="Ref" value="2024-00123">'
+				);
+			});
+
+			const before = await readPage(page);
+			const report = await maskPage(page, nothing, '(?<![A-Za-z0-9])(?:2024-00123)(?![A-Za-z0-9])');
+
+			assert.equal(await page.locator('#ref').textContent(), 'Ref •••••••••• and x2024-00123');
+			assert.equal(await page.getByLabel('Ref').inputValue(), '••••••••••');
+			assert.deepEqual(report.counts, { card: 0, iban: 0, email: 0, phone: 0, secret: 1 });
+
+			await unmaskPage(page);
+			assert.deepEqual(await readPage(page), before);
+		} finally {
+			await page.context().close();
+		}
+	}
+);

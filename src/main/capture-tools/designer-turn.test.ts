@@ -26,10 +26,16 @@ async function runFolder(t: TestContext): Promise<string> {
 /** A page that records every call made on it, and the tabs of its context. */
 function stubPage() {
 	const calls: string[] = [];
-	const state = { closed: false, url: `${base}offers`, tabs: [] as { closed: boolean; close: () => Promise<void> }[] };
-	const tab = () => {
+	const state = {
+		closed: false,
+		url: `${base}offers`,
+		tabs: [] as { closed: boolean; address: string; close: () => Promise<void> }[],
+	};
+	const tab = (address = 'about:blank') => {
 		const other = {
 			closed: false,
+			address,
+			url: () => other.address,
 			close: async () => {
 				calls.push('closeTab');
 				other.closed = true;
@@ -106,7 +112,12 @@ function turn(
 	runDir: string,
 	page: Page,
 	guard: Guard,
-	options: { kind?: 'asked' | 'paused'; waitMs?: number | null; now?: () => number } = {}
+	options: {
+		kind?: 'asked' | 'paused';
+		waitMs?: number | null;
+		now?: () => number;
+		seen?: (url: string) => void;
+	} = {}
 ): Promise<TurnEnd> {
 	return designerTurn({
 		runDir,
@@ -121,6 +132,7 @@ function turn(
 		waitMs: options.waitMs === undefined ? null : options.waitMs,
 		pollMs: 5,
 		...(options.now ? { now: options.now } : {}),
+		...(options.seen ? { seen: options.seen } : {}),
 	});
 }
 
@@ -476,4 +488,46 @@ test('a closed page is not sent anywhere and its tabs are left alone', async (t)
 		calls.filter((call) => call.startsWith('goto') || call === 'closeTab' || call === 'setOpen false'),
 		[]
 	);
+});
+
+test('Done with a step ended in another tab is refused, no tab is closed, and Done goes through once it is the only tab', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, state, tab } = stubPage();
+	const one = tab(`${base}entry/token-in-the-address`);
+	const two = tab('https://mail.example.org/inbox');
+	const seen: string[] = [];
+	const ended = turn(runDir, page, stubGuard().guard, { seen: (url) => seen.push(url) });
+	const first = await answerWhenWaiting(runDir, { how: 'done', note: 'Opened it in a new tab.' });
+	const refused = await waitFor(runDir, (wait) => wait.error !== null);
+
+	assert.equal(refused.error, handSentences.otherTab);
+	assert.equal(
+		refused.error,
+		'Your step ended in another tab. Open that page in the first tab, close the other tabs, then click Done.'
+	);
+	assert.equal(refused.id, first.id);
+	assert.equal(one.closed, false);
+	assert.equal(two.closed, false);
+	// The address of every tab is given to the caller, so the token in it is learned.
+	assert.ok(seen.includes(`${base}entry/token-in-the-address`));
+
+	// The designer closes that tab; the mail tab can stay until Done is accepted.
+	one.closed = true;
+	await writeAnswer(runDir, { id: first.id, how: 'done', note: 'Now in the first tab.' });
+
+	assert.deepEqual(await ended, { how: 'done', note: 'Now in the first tab.' });
+	assert.equal(two.closed, true);
+	assert.equal(state.closed, false);
+});
+
+test('Skip closes the other tabs even when one is on the test address', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, tab } = stubPage();
+	const one = tab(`${base}dashboard`);
+	const ended = turn(runDir, page, stubGuard().guard);
+
+	await answerWhenWaiting(runDir, { how: 'skip', note: '' });
+
+	assert.deepEqual(await ended, { how: 'skip', why: 'skipped' });
+	assert.equal(one.closed, true);
 });

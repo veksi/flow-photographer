@@ -405,3 +405,37 @@ test('fakeClaude answers a failed start with code 1 instead of rejecting', async
 	assert.equal(result.ok, false);
 	assert.equal(result.code, 1);
 });
+
+test('onEnd is called when the input ends, while a call is still running', async () => {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	let release: () => void = () => undefined;
+	const running = new Promise<void>((done) => {
+		release = done;
+	});
+	const events: string[] = [];
+	const served = serveMcp(input, output, {
+		list: toolDefinitions,
+		call: async () => {
+			events.push('call started');
+			await running;
+			events.push('call ended');
+
+			return { text: 'Done.', isError: false };
+		},
+		onEnd: () => void events.push('input ended'),
+	});
+
+	input.write(`${JSON.stringify(callTool(1, 'look'))}\n`);
+	input.end();
+
+	for (let tries = 0; !events.includes('input ended') && tries < 100; tries++) {
+		await new Promise((done) => setTimeout(done, 10));
+	}
+
+	assert.deepEqual(events, ['call started', 'input ended']);
+	release();
+	await served;
+	assert.deepEqual(events, ['call started', 'input ended', 'call ended']);
+	output.end();
+});

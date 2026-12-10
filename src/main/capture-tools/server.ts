@@ -86,12 +86,16 @@ function withoutValues(message: string, env: NodeJS.ProcessEnv): string {
 if (import.meta.main) {
 	try {
 		const tools = await startToolServer(process.env);
+		let closed: Promise<void> | null = null;
+		const closeOnce = () => (closed ??= tools.close());
 
 		await serveMcp(process.stdin, process.stdout, {
 			list: toolDefinitions,
 			call: (name, args) => tools.call(name, args),
+			// `claude` is gone or has closed the pipe: the browser closes now, not when the call in flight ends.
+			onEnd: () => void closeOnce().catch(() => undefined),
 		});
-		await tools.close();
+		await closeOnce();
 	} catch (error) {
 		process.stderr.write(`The capture tools could not start: ${withoutValues(firstLine(error), process.env)}\n`);
 		process.exitCode = 1;

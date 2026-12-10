@@ -11,6 +11,8 @@ import type { ToolDefinition, ToolResult } from './tools.ts';
 export interface McpTools {
 	list: ToolDefinition[];
 	call(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+	/** Called as soon as the input ends, without waiting for the calls still running. */
+	onEnd?(): void;
 }
 
 const parseError = -32700;
@@ -127,6 +129,11 @@ export async function serveMcp(input: Readable, output: Writable, tools: McpTool
 		queue = queue.then(() => answer(line));
 	});
 
-	await new Promise<void>((done) => lines.once('close', done));
+	await new Promise<void>((done) =>
+		lines.once('close', () => {
+			tools.onEnd?.();
+			done();
+		})
+	);
 	await queue;
 }

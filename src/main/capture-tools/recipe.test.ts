@@ -227,3 +227,14 @@ test('describeStep says a step by hand with what the designer did', () => {
 	assert.equal(describeStep(hand as RecipeStep), 'You: Typed the code.');
 	assert.equal(describeStep({ ...hand, hand: { ...hand.hand, note: '' } } as RecipeStep), 'A step you do by hand');
 });
+
+test('the reason of a hand step gets the check of a note: no address, no control character', () => {
+	const kept = hand.hand;
+	const bad = (reason: string) =>
+		isRecipe({ ...offerRecipe, steps: [open, { ...hand, hand: { ...kept, reason } }, click] });
+
+	assert.equal(bad('Follow the link at https://mail.example.org/inbox'), false);
+	assert.equal(bad('Open www.example.org'), false);
+	assert.equal(bad('Type the code\u0007'), false);
+	assert.equal(bad('Type the code from the SMS.'), true);
+});

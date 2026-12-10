@@ -138,6 +138,7 @@ function isHand(value: unknown): value is HandStep {
 		isText(reason) &&
 		reason.length >= 1 &&
 		reason.length <= maxHandReason &&
+		designerTextProblem(reason, 'note') === null &&
 		isText(note) &&
 		designerTextProblem(note, 'note') === null &&
 		isObject(end) &&

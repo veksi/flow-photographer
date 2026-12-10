@@ -51,6 +51,25 @@ function nameOf(target: Target): string {
 	return 'testId' in target ? target.testId : 'role' in target ? target.name : target.text;
 }
 
+/** A target with the markers in its text filled in; null when a marker was never learned. */
+function filledTarget(target: Target, covered: Covered): Target | null {
+	if ('testId' in target) {
+		const testId = covered.fill(target.testId);
+
+		return testId === null ? null : { ...target, testId };
+	}
+
+	if ('role' in target) {
+		const name = covered.fill(target.name);
+
+		return name === null ? null : { ...target, name };
+	}
+
+	const text = covered.fill(target.text);
+
+	return text === null ? null : { ...target, text };
+}
+
 /** A step that did not work, with the sentence to show. */
 class StepFailure extends Error {}
 
@@ -124,7 +143,13 @@ async function runStep(page: Page, step: RecipeStep, at: number, options: PlayOp
 
 	if (!target) throw new StepFailure('A step has no element to act on.');
 
-	const locator: Locator = toLocator(page, target);
+	// A marker stands for a part the step by hand brought in; the page is searched with the part itself.
+	const filled = filledTarget(target, options.covered ?? createCovered());
+
+	if (!filled) throw new StepFailure(handComesFirst);
+
+	const locator: Locator = toLocator(page, filled);
+	// Said as it is kept, with markers, never with the part.
 	const name = nameOf(target);
 
 	try {
@@ -180,6 +205,7 @@ async function refusedBy(refusal: string, sessionGone: () => Promise<boolean>): 
  */
 export async function playSteps(page: Page, steps: RecipeStep[], options: PlayOptions): Promise<PlayResult> {
 	let sessionChecked = false;
+	let seenHand = false;
 
 	/** In a session flow, asks the session check, once per play. */
 	const sessionGone = async (): Promise<boolean> => {
@@ -209,6 +235,10 @@ export async function playSteps(page: Page, steps: RecipeStep[], options: PlayOp
 
 		// Also after a click that only changes the route: its data comes later, and the end check reads it.
 		if (failure === null) await options.settle();
+
+		// An address the page was on before a step by hand has nothing secret in it: the run that made the steps saw it too.
+		if (step.do === 'hand') seenHand = true;
+		else if (options.covered && !seenHand && /^https?:/i.test(page.url())) options.covered.see(page.url());
 
 		// In a session flow, a login page may mean the session is gone, whatever step got there.
 		if (options.sessionGone && !sessionChecked && (await onLoginPage(page, options.testAddress))) {
