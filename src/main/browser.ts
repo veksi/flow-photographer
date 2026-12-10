@@ -42,10 +42,15 @@ export function launchChromium(headless: boolean): Promise<Browser> {
 
 /**
  * The browser a designer does a step by hand in: the same build as the hidden one, with a window.
- * Scrollbars are hidden so a screenshot taken in it looks like one taken headless.
+ * Scrollbars are hidden, and the page scale is 1 whatever the screen is (on a Retina one, text sits on other
+ * pixels otherwise), so a screenshot taken in it is the same as one taken headless.
  */
 export function launchVisibleChromium(): Promise<Browser> {
-	return chromium.launch({ headless: false, channel: 'chromium', args: ['--hide-scrollbars'] });
+	return chromium.launch({
+		headless: false,
+		channel: 'chromium',
+		args: ['--hide-scrollbars', '--force-device-scale-factor=1'],
+	});
 }
 
 /**
