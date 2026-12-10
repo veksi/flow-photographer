@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -235,4 +235,18 @@ test('after the watch is stopped nothing more is reported', async (t) => {
 	await writeWait(runDir, waitOf('w2'));
 	await pause(40);
 	assert.equal(waits.length, seen);
+});
+
+test('an answer that could not be written can be given again', async (t) => {
+	const { runDir, waits, desk } = await setup(t);
+
+	t.after(desk.watch(runDir, flow));
+	await writeWait(runDir, waitOf('w1'));
+	await until(() => waits.length === 1);
+	// A folder where the answer file goes makes the write fail.
+	await mkdir(path.join(runDir, 'answer.json'));
+	await assert.rejects(desk.answer({ how: 'done', note: 'x' }));
+	await rm(path.join(runDir, 'answer.json'), { recursive: true });
+	assert.equal(await desk.answer({ how: 'done', note: 'x' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'x' });
 });

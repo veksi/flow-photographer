@@ -1747,3 +1747,29 @@ test('capture: cancel during a wait ends the run as cancelled', async (t) => {
 	assert.equal(last(s)?.state, 'cancelled');
 	assert.equal(s.manager.runningProjectId(), null);
 });
+
+test('capture: a watch stopped while a wait is current leaves no note on the line that follows', async (t) => {
+	let s: Setup;
+
+	s = await setup(t, some, {
+		handlers: {
+			a: async (_job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await writeWait(runDir, askedWait);
+				await eventually(() => s.events.some((event) => event.state === 'waiting'));
+				stop();
+
+				return {};
+			},
+		},
+	});
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	const waiting = s.events.findIndex((event) => event.state === 'waiting');
+	const after = s.events.slice(waiting + 1).filter((event) => event.state === 'running');
+
+	assert.ok(after.length > 0, 'a line follows the wait');
+	for (const event of after) assert.ok(!event.message?.includes('Leave the browser window alone'), event.message);
+});

@@ -473,6 +473,7 @@ export function createCaptureManager({
 		let lastLine: string | null = null;
 		let leaveAlone = false;
 		let watching = false;
+		let stopping = false;
 		let current: RunWait | null = null;
 		let stopWatch = (): void => {};
 		const say = (message: string) => {
@@ -482,18 +483,21 @@ export function createCaptureManager({
 		const desk = createHandDesk({
 			pollMs: deskPollMs,
 			onWait: (wait) => {
+				const ended = current;
+
 				current = wait;
 
 				if (wait) {
-					if (wait.kind !== 'between') leaveAlone = true;
 					emit({
 						projectId,
 						state: wait.kind === 'asked' ? 'waiting' : 'paused',
 						...(lastLine === null ? {} : { message: lastLine }),
 						wait,
 					});
-				} else if (lastLine !== null) {
-					say(lastLine);
+				} else {
+					// From the end of a wait, unless the watch is being stopped, the window is the designer's to leave alone.
+					if (ended && ended.kind !== 'between' && !stopping) leaveAlone = true;
+					if (lastLine !== null) say(lastLine);
 				}
 			},
 			onAsked: (wait) => notify(`${projectName} is waiting for you: ${wait.reason}`),
@@ -504,14 +508,19 @@ export function createCaptureManager({
 			watch: (runDir, flow) => {
 				const stop = desk.watch(runDir, flow);
 
-				watching = true;
-				stopWatch = stop;
-
-				return () => {
-					stop();
-					watching = false;
+				const stopped = () => {
+					// A wait that ends because the watch stops leaves no note on the line.
+					stopping = true;
 					leaveAlone = false;
+					stop();
+					stopping = false;
+					watching = false;
 				};
+
+				watching = true;
+				stopWatch = stopped;
+
+				return stopped;
 			},
 		};
 

@@ -237,8 +237,14 @@ export function createHandDesk({
 
 			if (watch.stopped || watch.wait?.id !== current.id || still?.id !== current.id) return nothingWaiting;
 			if (watch.answered.has(current.id)) return nothingWaiting;
+			// Marked before the write so two answers at once write once; a write that fails can be tried again.
 			watch.answered.add(current.id);
-			await writeAnswer(watch.runDir, { id: current.id, how, note });
+			try {
+				await writeAnswer(watch.runDir, { id: current.id, how, note });
+			} catch (error) {
+				watch.answered.delete(current.id);
+				throw error;
+			}
 
 			return null;
 		},
