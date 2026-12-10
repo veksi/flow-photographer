@@ -151,6 +151,11 @@ async function waitUntil(done: () => boolean, limitMs = 15_000) {
 	while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
+/** Set once the capture manager exists: what quitting needs of a run that goes. */
+let captureRun: { running: () => boolean; stop: () => Promise<void> } | null = null;
+/** The most a quit waits for a run to end. */
+const quitWaitMs = 5000;
+
 /**
  * Projects, login and the browser install. Registered once the app is ready, since the store
  * needs the app's folders.
@@ -235,6 +240,8 @@ function registerProjectHandlers() {
 		place: (input) => placer.place(input),
 		notify: notifyUnfocused,
 	});
+
+	captureRun = { running: () => capture.runningProjectId() !== null, stop: () => capture.stop() };
 
 	const share = createShareManager({
 		projects: store,
@@ -508,6 +515,20 @@ ipcMain.handle(channels.applyUpdate, async () => {
 
 /** False until the build is in place: the Dock icon must not open a window onto a missing or failed build. */
 let windowsAllowed = false;
+
+let quitting = false;
+
+// A run that goes (Claude, its tool server and the visible browser) must not outlive the app: cancel it and give
+// it a moment to end, then quit anyway.
+app.on('before-quit', (event) => {
+	if (quitting || !captureRun?.running()) return;
+
+	quitting = true;
+	event.preventDefault();
+	void Promise.race([captureRun.stop(), new Promise((resolve) => setTimeout(resolve, quitWaitMs))])
+		.catch(() => undefined)
+		.then(() => app.quit());
+});
 
 app.on('window-all-closed', () => {
 	if (process.platform !== 'darwin') app.quit();

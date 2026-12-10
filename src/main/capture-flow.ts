@@ -117,6 +117,11 @@ const saveFailed = "Couldn't save the screenshot.";
 const stepBudget = stepsPerScreen;
 const progressEveryMs = 2000;
 const clockEveryMs = 250;
+/**
+ * What the runner may let a Claude run last. The flow's own clock (Claude's time, without the time waited for the
+ * designer) ends a run that takes too long, and a pause has no limit, so the runner's own timeout must never come first.
+ */
+export const claudeRunLimitMs = 24 * 60 * 60_000;
 
 type Wanted = FlowJob['screens'][number];
 
@@ -517,8 +522,9 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	 * Whether the screens a first try left get a try on Opus. Never after an expired login, a cancel or
 	 * the app stopping the run for what it used (a plan limit included), and never when a guardrail
 	 * refused any step of the run: the log doesn't say which screen a step was for, so none of the screens
-	 * left is tried again. A stronger model never gets to push past a guard. Any other refusal (a missing
-	 * element, the step budget) is what the retry is for.
+	 * left is tried again. Nor after a run in which the designer was asked: a new session would ask for the same
+	 * step again. A stronger model never gets to push past a guard. Any other refusal (a missing element, the step
+	 * budget) is what the retry is for.
 	 */
 	function canRetry(run: ClaudeRun | null): boolean {
 		return (
@@ -528,7 +534,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			!outcome.expired &&
 			!signal.aborted &&
 			!deps.stopped() &&
-			!run.guardRefused
+			!run.guardRefused &&
+			!run.asked
 		);
 	}
 
@@ -714,7 +721,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				model: retryBudgetMs === undefined ? deps.model : 'opus',
 			});
 			const result = await deps
-				.runClaude(args, { cwd, signal: AbortSignal.any([signal, timeout.signal]) })
+				.runClaude(args, { cwd, signal: AbortSignal.any([signal, timeout.signal]), timeoutMs: claudeRunLimitMs })
 				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
 
 			stopWatching();
@@ -794,6 +801,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				/** A guardrail refused a step anywhere in the run, whichever screen it was for. */
 				guardRefused: output.log.some(refusedByGuard),
 				blocked: output.blocked.length > 0,
+				/** The designer was asked for a step during the run, however it ended. */
+				asked: deps.desk.asked(),
 				/** The run was cut off by its time limit. */
 				timedOut: timeout.signal.aborted,
 			};

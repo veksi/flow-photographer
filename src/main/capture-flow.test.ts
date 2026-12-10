@@ -13,7 +13,7 @@ import type { Access, Detector, Flow, Masking, Recipe, RunWait, Screen, ScreenRe
 import { variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
 import { probeAddress } from './probe.ts';
-import { expiredReason, opusRetryBudgetMs, takeFlow } from './capture-flow.ts';
+import { claudeRunLimitMs, expiredReason, opusRetryBudgetMs, takeFlow } from './capture-flow.ts';
 import type { FlowDeps, FlowJob } from './capture-flow.ts';
 import { readRunSettings } from './capture-tools/run-dir.ts';
 import type { RunSettings } from './capture-tools/run-dir.ts';
@@ -153,7 +153,12 @@ function jobOf(s: Setup, flow: Flow, options: { usesSession?: boolean; signal?: 
 }
 
 /** A desk with nobody at it: nothing waits, nothing is paused. */
-const idleDesk: FlowDesk = { watch: () => () => undefined, gate: async () => undefined, waitedMs: () => 0 };
+const idleDesk: FlowDesk = {
+	watch: () => () => undefined,
+	gate: async () => undefined,
+	waitedMs: () => 0,
+	asked: () => false,
+};
 
 function depsOf(s: Setup, runClaude: RunClaude, overrides: Partial<FlowDeps> = {}): FlowDeps {
 	assert.ok(server && browser);
@@ -2151,5 +2156,46 @@ test(
 		);
 		assert.equal(stored?.recipe?.end.path, '/entry/{by-hand}');
 		assert.ok(!JSON.stringify([stored, attempt]).includes(token));
+	}
+);
+
+test("the capture run gives the runner a time limit that never comes before the flow's own", { skip }, async (t) => {
+	const s = await setup(t);
+	const limits: (number | undefined)[] = [];
+	const runner: RunClaude = async (_args, options) => {
+		limits.push(options.timeoutMs);
+
+		return { ok: false, code: 1, stdout: '', stderr: 'stopped' };
+	};
+
+	await takeFlow(jobOf(s, offersFlow()), depsOf(s, runner));
+	assert.ok(limits.length >= 1);
+	assert.ok(claudeRunLimitMs >= 24 * 60 * 60_000);
+	assert.deepEqual([...new Set(limits)], [claudeRunLimitMs]);
+});
+
+test(
+	'a pass in which the designer was asked is not tried again on Opus when it misses a screen',
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const designer = designerOf(t);
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/entry/example' });
+
+			const result = await handOver(tools);
+
+			assert.equal(result.isError, false);
+
+			return { screens: [{ id: 'sign', outcome: 'couldnt' as const, reason: 'Not on the page.' }] };
+		}, designer.overrides);
+		const outcome = await takeFlow(
+			jobOf(s, entryFlow('sign')),
+			depsOf(s, fake, { desk: designer.desk, retryOnOpus: true })
+		);
+
+		assert.equal(designer.state.asked, 1);
+		assert.equal(fake.calls.length, 1, 'no second run asks for the same step');
+		assert.equal(outcome.couldnt, 1);
 	}
 );

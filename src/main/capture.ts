@@ -158,7 +158,13 @@ export function createCaptureManager({
 	deskPollMs?: number;
 }) {
 	/** `placing` is the placement's own controller while the run places: a cancel then stops only that. */
-	let running: { projectId: string; controller: AbortController; placing: AbortController | null } | null = null;
+	let running: {
+		projectId: string;
+		controller: AbortController;
+		placing: AbortController | null;
+		/** Resolves when the run has ended and `running` is cleared. */
+		ended: Promise<void>;
+	} | null = null;
 	/** The desk of the run that goes, and what it needs to say about the run. */
 	let hand: { desk: HandDesk; watching: () => boolean; waiting: () => boolean; emitPausing: () => void } | null = null;
 
@@ -479,7 +485,16 @@ export function createCaptureManager({
 		};
 		let usage: HubRun | null = null;
 
-		running = { projectId, controller, placing: null };
+		let markEnded = (): void => {};
+
+		running = {
+			projectId,
+			controller,
+			placing: null,
+			ended: new Promise<void>((resolve) => {
+				markEnded = resolve;
+			}),
+		};
 
 		let projectName = '';
 		/** The last line of progress, without the note to leave the browser window alone. */
@@ -488,6 +503,8 @@ export function createCaptureManager({
 		let watching = false;
 		let stopping = false;
 		let current: RunWait | null = null;
+		/** The line that says a pause was asked is on show, and no wait has replaced it. */
+		let pausingShown = false;
 		let stopWatch = (): void => {};
 		const say = (message: string) => {
 			lastLine = message;
@@ -501,6 +518,7 @@ export function createCaptureManager({
 				current = wait;
 
 				if (wait) {
+					pausingShown = false;
 					emit({
 						projectId,
 						state: wait.kind === 'asked' ? 'waiting' : 'paused',
@@ -518,6 +536,7 @@ export function createCaptureManager({
 		const flowDesk: FlowDesk = {
 			gate: (gateSignal) => desk.gate(gateSignal),
 			waitedMs: () => desk.waitedMs(),
+			asked: () => desk.asked(),
 			watch: (runDir, flow) => {
 				const stop = desk.watch(runDir, flow);
 
@@ -528,6 +547,9 @@ export function createCaptureManager({
 					stop();
 					stopping = false;
 					watching = false;
+					// The run ended without taking the pause: the line must not stay; the next gate holds it.
+					if (pausingShown && lastLine !== null) say(lastLine);
+					pausingShown = false;
 				};
 
 				watching = true;
@@ -541,7 +563,10 @@ export function createCaptureManager({
 			desk,
 			watching: () => watching,
 			waiting: () => current !== null,
-			emitPausing: () => emit({ projectId, state: 'running', message: handSentences.pausing }),
+			emitPausing: () => {
+				pausingShown = true;
+				emit({ projectId, state: 'running', message: handSentences.pausing });
+			},
 		};
 
 		try {
@@ -664,6 +689,7 @@ export function createCaptureManager({
 			stopWatch();
 			hand = null;
 			running = null;
+			markEnded();
 			// A run that ended before its summary: `finish` does nothing when the summary already ended it.
 			await usage?.finish(signal.aborted ? 'cancelled' : 'failed');
 		}
@@ -676,6 +702,17 @@ export function createCaptureManager({
 		cancel() {
 			if (running?.placing) running.placing.abort();
 			else running?.controller.abort();
+		},
+
+		/** Stops whatever goes, placement included, and resolves once the run has ended. */
+		async stop() {
+			const run = running;
+
+			if (!run) return;
+
+			run.placing?.abort();
+			run.controller.abort();
+			await run.ended;
 		},
 
 		/** Stops the placement and nothing else. */

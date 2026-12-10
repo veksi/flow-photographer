@@ -1805,3 +1805,67 @@ test('flows with a step by hand are taken first, the rest in list order', async 
 	);
 	assert.equal(last(s)?.state, 'done');
 });
+
+test('capture: stop cancels the run that goes and resolves once it has ended', async (t) => {
+	let s: Setup;
+
+	s = await setup(t, some, {
+		handlers: {
+			a: async (job) => {
+				await eventually(() => job.signal.aborted);
+				await new Promise((resolve) => setTimeout(resolve, 30));
+
+				return {};
+			},
+		},
+	});
+
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await eventually(() => s.jobs.length === 1);
+	assert.equal(s.manager.runningProjectId(), s.projectId);
+	await s.manager.stop();
+	assert.equal(s.manager.runningProjectId(), null, 'the run had ended when stop resolved');
+	assert.equal(last(s)?.state, 'cancelled');
+	await run;
+});
+
+test('capture: stop with no run resolves at once', async (t) => {
+	const s = await setup(t, some);
+
+	await s.manager.stop();
+	assert.deepEqual(s.events, []);
+});
+
+test('capture: the line that says a pause was asked goes when the run ends without taking it', async (t) => {
+	const two = [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')])];
+	let s: Setup;
+
+	s = await setup(t, two, {
+		handlers: {
+			a: async (_job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await s.manager.pause();
+				// Claude made no further tool call: the folder goes with the pause never taken.
+				stop();
+
+				return { taken: 1 };
+			},
+		},
+	});
+
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await eventually(() => s.events.some((event) => event.state === 'paused'));
+
+	const pausing = s.events.findIndex((event) => event.message === "Pausing at Claude's next step…");
+
+	assert.ok(pausing >= 0);
+	assert.equal(s.events[pausing + 1]?.state, 'running');
+	assert.equal(s.events[pausing + 1]?.message, "Flow 1 of 2 · Taking 'Flow a'…", 'the progress line is back');
+	assert.equal(s.events.at(-1)?.wait?.kind, 'between', 'and the pause holds before the next flow');
+	assert.equal(await s.manager.answer({ how: 'continue', note: '' }), null);
+	await run;
+});
