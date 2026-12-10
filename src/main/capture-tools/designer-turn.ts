@@ -49,6 +49,21 @@ export async function designerTurn(options: {
 	};
 	let closed = false;
 
+	const closeOtherTabs = async () => {
+		for (const tab of page.context().pages()) {
+			if (tab !== page) await tab.close().catch(() => undefined);
+		}
+	};
+	// Each `return await leave(…)` below must be awaited here: the `finally` then closes the guard only after it.
+	/** An end other than Done: the page is not left on another host, where Claude's next call would read it. */
+	const leave = async (end: TurnEnd): Promise<TurnEnd> => {
+		await closeOtherTabs();
+
+		if (!isSameHost(page.url(), options.base)) await page.goto('about:blank').catch(() => undefined);
+
+		return end;
+	};
+
 	await writeWait(runDir, wait);
 	guard.setOpen(true);
 
@@ -68,19 +83,17 @@ export async function designerTurn(options: {
 			const fits = answer && (answer.how === 'done' || answer.how === (kind === 'asked' ? 'skip' : 'continue'));
 
 			if (answer && fits) {
-				if (answer.how === 'skip') return { how: 'skip', why: 'skipped' };
-				if (answer.how === 'continue') return { how: 'continue', note: answer.note };
+				if (answer.how === 'skip') return await leave({ how: 'skip', why: 'skipped' });
+				if (answer.how === 'continue') return await leave({ how: 'continue', note: answer.note });
 
-				for (const tab of page.context().pages()) {
-					if (tab !== page) await tab.close().catch(() => undefined);
-				}
+				await closeOtherTabs();
 
 				if (isSameHost(page.url(), options.base)) return { how: 'done', note: answer.note };
 
 				await writeWait(runDir, { ...wait, error: handSentences.offHost });
 			}
 
-			if (deadline !== null && now() >= deadline) return { how: 'skip', why: 'timeout' };
+			if (deadline !== null && now() >= deadline) return await leave({ how: 'skip', why: 'timeout' });
 
 			await delay(pollMs);
 		}

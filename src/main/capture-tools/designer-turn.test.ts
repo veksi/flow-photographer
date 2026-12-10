@@ -9,7 +9,7 @@ import { handSentences } from '../../shared/by-hand.ts';
 import { designerTurn } from './designer-turn.ts';
 import type { TurnEnd } from './designer-turn.ts';
 import type { Guard } from './guards.ts';
-import { readWait, takeAnswer, writeAnswer } from './wait-files.ts';
+import { readWait, writeAnswer } from './wait-files.ts';
 import type { AnswerFile, WaitFile } from './wait-files.ts';
 
 const base = 'http://127.0.0.1:3000/';
@@ -31,6 +31,7 @@ function stubPage() {
 		const other = {
 			closed: false,
 			close: async () => {
+				calls.push('closeTab');
 				other.closed = true;
 			},
 		};
@@ -53,6 +54,10 @@ function stubPage() {
 
 			return state.url;
 		},
+		goto: async (address: string) => {
+			calls.push(`goto ${address}`);
+			state.url = address;
+		},
 		context: () => {
 			calls.push('context');
 
@@ -63,11 +68,17 @@ function stubPage() {
 	return { page: page as unknown as Page, calls, state, tab };
 }
 
-/** A guard that records every `setOpen`. */
-function stubGuard() {
+/** A guard that records every `setOpen`, also into the list of calls of a page when one is given. */
+function stubGuard(calls: string[] = []) {
 	const opened: boolean[] = [];
+	const guard = {
+		setOpen: (open: boolean) => {
+			opened.push(open);
+			calls.push(`setOpen ${open}`);
+		},
+	};
 
-	return { guard: { setOpen: (open: boolean) => opened.push(open) } as unknown as Guard, opened };
+	return { guard: guard as unknown as Guard, opened };
 }
 
 /** Waits until the wait file is there (and, when `check` is given, until it passes). */
@@ -209,9 +220,13 @@ test('Continue ends a paused turn, and is dropped in an asked one', async (t) =>
 	});
 	const wait = await answerWhenWaiting(asked, { how: 'continue', note: '' });
 
-	await delay(50);
+	// The dropped answer is gone, and the turn still waits.
+	for (let attempt = 0; attempt < 200 && (await stat(path.join(asked, 'answer.json')).catch(() => null)); attempt++) {
+		await delay(5);
+	}
+
+	await delay(30);
 	assert.equal(settled, false);
-	assert.equal(await takeAnswer(asked, wait.id), null);
 
 	await writeAnswer(asked, { id: wait.id, how: 'skip', note: '' });
 	assert.deepEqual(await askedEnd, { how: 'skip', why: 'skipped' });
@@ -374,4 +389,91 @@ test('a wait file never holds the address of the page', async (t) => {
 
 	state.closed = true;
 	await ended;
+});
+
+/** What the app does to the page after the designer's turn, up to and including the guard closing. */
+const afterTurn = (calls: string[]) =>
+	calls.slice(calls.indexOf('setOpen true') + 1).filter((call) => call === 'closeTab' || /^(goto|setOpen)/.test(call));
+
+test('Skip with the page on another host leaves it on about:blank and closes the other tabs', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, calls, state, tab } = stubPage();
+	const one = tab();
+	const two = tab();
+	const ended = turn(runDir, page, stubGuard(calls).guard);
+
+	state.url = 'https://login.example.org/code';
+	await answerWhenWaiting(runDir, { how: 'skip', note: '' });
+
+	assert.deepEqual(await ended, { how: 'skip', why: 'skipped' });
+	assert.equal(state.url, 'about:blank');
+	assert.equal(one.closed && two.closed, true);
+	assert.deepEqual(afterTurn(calls), ['closeTab', 'closeTab', 'goto about:blank', 'setOpen false']);
+});
+
+test('the time limit does the same', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, calls, state, tab } = stubPage();
+	const other = tab();
+	let clock = 0;
+	const ended = turn(runDir, page, stubGuard(calls).guard, { waitMs: 50, now: () => clock });
+
+	state.url = 'https://login.example.org/code';
+	await waitFor(runDir);
+	clock = 50;
+
+	assert.deepEqual(await ended, { how: 'skip', why: 'timeout' });
+	assert.equal(state.url, 'about:blank');
+	assert.equal(other.closed, true);
+	assert.deepEqual(afterTurn(calls), ['closeTab', 'goto about:blank', 'setOpen false']);
+});
+
+test('Continue with the page on another host leaves it on about:blank', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, calls, state, tab } = stubPage();
+	const other = tab();
+	const ended = turn(runDir, page, stubGuard(calls).guard, { kind: 'paused' });
+
+	state.url = 'https://login.example.org/code';
+	await answerWhenWaiting(runDir, { how: 'continue', note: '' });
+
+	assert.deepEqual(await ended, { how: 'continue', note: '' });
+	assert.equal(state.url, 'about:blank');
+	assert.equal(other.closed, true);
+	assert.deepEqual(afterTurn(calls), ['closeTab', 'goto about:blank', 'setOpen false']);
+});
+
+test('Skip with the page on the test address leaves the page where it is', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, calls, state, tab } = stubPage();
+	const other = tab();
+	const ended = turn(runDir, page, stubGuard(calls).guard);
+
+	await answerWhenWaiting(runDir, { how: 'skip', note: '' });
+	await ended;
+
+	assert.equal(state.url, `${base}offers`);
+	assert.equal(other.closed, true);
+	assert.equal(
+		calls.some((call) => call.startsWith('goto')),
+		false
+	);
+	assert.equal(calls.at(-1), 'setOpen false');
+});
+
+test('a closed page is not sent anywhere and its tabs are left alone', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, calls, state, tab } = stubPage();
+	const other = tab();
+	const ended = turn(runDir, page, stubGuard(calls).guard);
+
+	await waitFor(runDir);
+	state.closed = true;
+	await ended;
+
+	assert.equal(other.closed, false);
+	assert.deepEqual(
+		calls.filter((call) => call.startsWith('goto') || call === 'closeTab' || call === 'setOpen false'),
+		[]
+	);
 });

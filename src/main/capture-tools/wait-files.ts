@@ -107,7 +107,8 @@ export async function takeAnswer(runDir: string, id: string): Promise<AnswerFile
 	} catch {
 		return null;
 	} finally {
-		await rm(claimed, { force: true });
+		// A file that can't be removed never costs the answer just read.
+		await rm(claimed, { force: true }).catch(() => undefined);
 	}
 }
 
