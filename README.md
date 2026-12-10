@@ -54,7 +54,7 @@ A scan can find a flow or screen that looks like one you hid, for example a flow
 
 Each flow shows whether it starts logged in or logged out. Claude decides this from the route guards. When it can't tell, the app opens the start page without a login to check. You can change it on the flow.
 
-Each flow has **Notes for Claude** in its editor, up to 2000 characters. Use them to say how a screen is reached: "Pick the second client, not the first." They are kept with the flow in the same flow list, a scan or a Refresh never changes them, and they travel when you share the project. The notes are sent to Claude every time it works on the flow, so never write a password, a code or a link there. The app refuses an address starting with `http://` or `https://`, and control characters. A path such as `/offers/new` is fine.
+Each flow has **Notes for Claude** in its editor, up to 2000 characters. Use them to say how a screen is reached: "Pick the second client, not the first." They are kept with the flow in the same flow list, a scan or a Refresh never changes them, and they travel when you share the project. The notes are sent to Claude every time it works on the flow, so never write a password, a code or a link there. The app refuses an address starting with `http://`, `https://` or `www.`, and control characters. A path such as `/offers/new` is fine. A flow that opens from a link only a person has, such as one in an email, needs a note for Claude saying so: without it, Claude reports the screen as not reachable instead of asking you.
 
 Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
 

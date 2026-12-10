@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { handSentences } from '../../../shared/by-hand.ts';
+import { handSentences, maxHandNote } from '../../../shared/by-hand.ts';
 import type { RunAnswer, RunWait as Wait } from '../../../shared/types.ts';
 import { errorText } from '../../lib/text.ts';
 import { Button } from '../../ui/Button.tsx';
@@ -77,7 +77,7 @@ export function RunWait({
 			{between && <p className="m-0">{handSentences.between}</p>}
 			{!between && <p className="m-0">{browserLines[asked ? 'asked' : 'paused']}</p>}
 			{wait.inexact && <p className="m-0">{handSentences.inexact}</p>}
-			{asked && wait.lastNote && <p className="m-0">{`Last time you wrote: ${wait.lastNote}`}</p>}
+			{asked && wait.lastNote && <p className="m-0">{`Last time you wrote: "${wait.lastNote}"`}</p>}
 			{!between && (
 				<Field
 					label="What you did (kept with the recipe, shown next time and to teammates)"
@@ -88,6 +88,7 @@ export function RunWait({
 						id={id}
 						value={note}
 						onChange={(event) => setNote(event.target.value)}
+						maxLength={maxHandNote}
 						aria-invalid={shown ? true : undefined}
 						aria-describedby={`${shown ? `${id}-error ` : ''}${id}-hint`}
 					/>

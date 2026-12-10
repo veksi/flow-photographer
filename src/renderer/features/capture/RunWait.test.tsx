@@ -38,7 +38,7 @@ test("an asked wait shows the flow, the screen, Claude's line, the last note and
 	expect(
 		screen.getByText('A browser window is open on that page. Do the step there, then come back here.')
 	).toBeInTheDocument();
-	expect(screen.getByText('Last time you wrote: Typed the code.')).toBeInTheDocument();
+	expect(screen.getByText('Last time you wrote: "Typed the code."')).toBeInTheDocument();
 	expect(
 		screen.getByLabelText('What you did (kept with the recipe, shown next time and to teammates)')
 	).toBeInTheDocument();
@@ -162,4 +162,10 @@ test('the inexact line shows only when set', () => {
 	setup(paused());
 
 	expect(screen.queryByText(/may not be exactly/)).not.toBeInTheDocument();
+});
+
+test('the note field takes at most 500 characters', () => {
+	setup(asked());
+
+	expect(screen.getByRole('textbox')).toHaveAttribute('maxlength', '500');
 });
