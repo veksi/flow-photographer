@@ -261,15 +261,18 @@ export async function readRunOutput(runDir: string): Promise<RunOutput> {
 		const listed = Array.isArray(record['others']) ? record['others'] : [];
 		const others: CapturedScreen['others'] = [];
 
+		// A picture that is missing ends the list there, so each entry kept is the one its place names.
 		for (const [position, other] of listed.entries()) {
-			if (!isObject(other) || !isString(other['variant']) || !isMaskReport(other['report'])) continue;
+			if (!isObject(other) || !isString(other['variant']) || !isMaskReport(other['report'])) break;
 
 			const there = await access(capturedOtherPng(runDir, index, position + 1)).then(
 				() => true,
 				() => false
 			);
 
-			if (there) others.push({ variant: other['variant'], report: other['report'] });
+			if (!there) break;
+
+			others.push({ variant: other['variant'], report: other['report'] });
 		}
 
 		captured.push({ ...(record as unknown as CapturedScreen), others });

@@ -2197,3 +2197,77 @@ test("the page is back at the pass's own width after a capture", { skip }, async
 	assert.equal(designerPage().viewportSize()?.width, 1440);
 	assert.equal(await designerPage().evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), false);
 });
+
+test(
+	'a heading with a part from the designer is covered in what is stored and in the replay answer',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const longToken = 'tokAbCdEfGhIjKlMnOp';
+		const headed = 'hello {by-hand}';
+		const recipe = {
+			steps: [
+				{ do: 'open', value: '/entry/example' },
+				{ ...storedHand, hand: { ...storedHand.hand, end: { path: '/entry/{by-hand}', heading: headed } } },
+			] as RecipeStep[],
+			end: { path: '/entry/{by-hand}', status: 200, heading: 'another heading' },
+		};
+		const { tools, runDir } = await session(t, { recipes: { 'new-offer': recipe } });
+		const answer = tools.call('replay', { screenId: 'new-offer' });
+
+		await asDesigner(runDir, async (page) => {
+			await makeEntry(page, longToken);
+			await page.evaluate((word) => {
+				const heading = document.querySelector('h1');
+
+				if (heading) heading.textContent = `Hello ${word}`;
+			}, longToken);
+		});
+
+		const result = await answer;
+
+		assert.equal(result.isError, true);
+		assert.equal(
+			result.text,
+			'The stored steps ended on another page: The heading was "hello {by-hand}", not "another heading". Go on with the other tools.'
+		);
+
+		await ok(tools, 'capture', { screenId: 'new-offer' });
+
+		const [captured] = (await readRunOutput(runDir)).captured;
+
+		assert.equal(captured?.recipe.end.heading, headed);
+		assert.equal(captured?.recipe.steps[1]?.hand?.end.heading, headed);
+		await assertNotInRunFolder(runDir, longToken, longToken.toLowerCase());
+	}
+);
+
+test(
+	'a replay with no step by hand that outlives the call answers still playing, and the same call again answers its end',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const recipe = {
+			steps: [
+				{ do: 'open', value: '/offers' },
+				{ do: 'wait', ms: 2000 },
+			] as RecipeStep[],
+			end: { path: '/offers', status: 200, heading: 'offers' },
+		};
+		const { tools } = await session(t, { recipes: { 'new-offer': recipe } }, { waitChunkMs: 300 });
+		const playing =
+			'The stored steps are still playing. Call replay("new-offer") again to wait for them, and nothing else.';
+
+		assert.deepEqual(await tools.call('replay', { screenId: 'new-offer' }), { text: playing, isError: false });
+		assert.deepEqual(await tools.call('look', {}), { text: playing, isError: false });
+
+		let result = await tools.call('replay', { screenId: 'new-offer' });
+
+		for (let tries = 0; result.text === playing && tries < 100; tries++) {
+			result = await tools.call('replay', { screenId: 'new-offer' });
+		}
+
+		assert.deepEqual(result, {
+			text: 'Played the stored steps. Now on /offers (200). Call capture("new-offer").',
+			isError: false,
+		});
+	}
+);

@@ -39,6 +39,7 @@ import {
 	matchesEnd,
 	maxSteps,
 	maxWaitMs,
+	normalizeHeading,
 	pathPattern,
 	pressKeys,
 } from './recipe.ts';
@@ -199,6 +200,8 @@ export const toolDefinitions: ToolDefinition[] = [
 
 const sentences = {
 	stillWaiting: 'Still waiting for the designer. Call hand_over again to keep waiting, and nothing else.',
+	stillPlaying: (id: string) =>
+		`The stored steps are still playing. Call replay("${id}") again to wait for them, and nothing else.`,
 	handReason: `hand_over() needs one line saying what is needed, at most ${maxHandReason} characters.`,
 	handLimit: `The designer was already asked ${maxHandOvers} times in this flow. Return the screens left as couldn't reach.`,
 	skipped: `The designer skipped this step. Return the screens that need it as couldn't reach, with the reason "${handSentences.skipped}"`,
@@ -292,6 +295,9 @@ interface Turn {
 
 /** A replay that is kept while the designer does a step of it: the call that started it may stop waiting for it. */
 interface Replay {
+	screenId: string;
+	/** The steps still to play hold a step by hand. */
+	hand: boolean;
 	/** What the replay answers; set when it is over, before anyone has answered for it. */
 	end: Outcome | null;
 	/** Settles, never rejects, once `end` is set. */
@@ -883,7 +889,7 @@ export function createToolSession(options: {
 		let end: EndCheck;
 
 		try {
-			const seen = await endCheckOf(page, status);
+			const seen = await endOfPage(page, status);
 
 			end = { ...seen, path: covered.coverPath(seen.path), loginPage: login };
 		} catch {
@@ -949,6 +955,9 @@ export function createToolSession(options: {
 	}
 
 	const stillWaiting = (): Outcome => ({ text: sentences.stillWaiting, isError: false, detail: '' });
+	/** A kept replay that is not over at a call's deadline: waiting for the designer, or still playing. */
+	const stillOpen = (kept: Replay): Outcome =>
+		kept.hand ? stillWaiting() : { text: sentences.stillPlaying(kept.screenId), isError: false, detail: '' };
 	const closedAnswer = (): Outcome => refused(sentences.closed, '');
 	const closedEnd: TurnEnd = { how: 'skip', why: 'closed' };
 
@@ -1093,9 +1102,24 @@ export function createToolSession(options: {
 		outline = [];
 	}
 
+	/**
+	 * What the page shows now. The heading is covered before it is made lower case (a part a step by hand brought
+	 * in is matched as it was written), so what is kept, compared or told never holds one.
+	 */
+	async function endOfPage(page: Page, status: number): Promise<EndCheck> {
+		const seen = await endCheckOf(page, status);
+		const heading = await page.evaluate(() => {
+			const visible = [...document.querySelectorAll('h1')].find((element) => element.checkVisibility());
+
+			return (visible?.textContent?.trim() || document.title).slice(0, 2000);
+		});
+
+		return { ...seen, heading: normalizeHeading(covered.coverText(heading).slice(0, 200)) };
+	}
+
 	/** What a step by hand is kept as: Claude's line, the designer's words, and where the page was after it. */
 	async function handStepOf(waited: Turn, note: string, page: Page, guard: Guard): Promise<HandStep> {
-		const heading = await endCheckOf(page, guard.status()).then(
+		const heading = await endOfPage(page, guard.status()).then(
 			(end) => end.heading,
 			() => ''
 		);
@@ -1182,7 +1206,8 @@ export function createToolSession(options: {
 	async function playRecipe(
 		screenId: string,
 		stored: { steps: RecipeStep[]; end: EndCheck },
-		rest: RecipeStep[]
+		rest: RecipeStep[],
+		kept: Replay
 	): Promise<Outcome> {
 		const detail = short(screenId);
 		/** What the play stopped with at a step by hand, when it did. */
@@ -1277,8 +1302,8 @@ export function createToolSession(options: {
 
 		addUpTo(rest.length);
 
-		// An address the page was on before a step by hand has nothing secret in it.
-		if (isHttp(page.url())) covered.see(page.url());
+		// An address the page was on before a step by hand has nothing secret in it; after one, it is the designer's.
+		if (!kept.hand && isHttp(page.url())) covered.see(page.url());
 
 		const recovered = await backOnHost(page);
 		const refusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
@@ -1289,7 +1314,7 @@ export function createToolSession(options: {
 		let why: string | null;
 
 		try {
-			const seen = await endCheckOf(page, guard.status());
+			const seen = await endOfPage(page, guard.status());
 
 			why =
 				login === null
@@ -1336,17 +1361,14 @@ export function createToolSession(options: {
 
 		const rest = stored.steps.slice(steps.length);
 
-		if (!rest.some((step) => step.do === 'hand')) {
-			const answer = await playRecipe(screenId, stored, rest);
+		const kept: Replay = {
+			screenId,
+			hand: rest.some((step) => step.do === 'hand'),
+			end: null,
+			over: Promise.resolve(),
+		};
 
-			outline = [];
-
-			return answer;
-		}
-
-		const kept: Replay = { end: null, over: Promise.resolve() };
-
-		kept.over = playRecipe(screenId, stored, rest)
+		kept.over = playRecipe(screenId, stored, rest, kept)
 			.catch(() =>
 				refused("Couldn't replay: the browser did not answer. Call look() to see where the page is.", detail)
 			)
@@ -1357,7 +1379,7 @@ export function createToolSession(options: {
 
 		const end = await waitFor(kept, deadline - Date.now(), closedAnswer());
 
-		if (end === null) return stillWaiting();
+		if (end === null) return stillOpen(kept);
 
 		replaying = null;
 		outline = [];
@@ -1392,11 +1414,14 @@ export function createToolSession(options: {
 			if (replaying) {
 				const kept = replaying;
 
-				if (kept.end === null && name !== 'hand_over') return stillWaiting();
+				// The designer's wait is looked in on by `hand_over`; a play that is not at one, by `replay` of the same screen.
+				const own = (name === 'hand_over' && kept.hand) || (name === 'replay' && args['screenId'] === kept.screenId);
+
+				if (kept.end === null && !own) return stillOpen(kept);
 
 				const end = await waitFor(kept, deadline - Date.now(), closedAnswer());
 
-				if (end === null) return stillWaiting();
+				if (end === null) return stillOpen(kept);
 
 				replaying = null;
 				outline = [];

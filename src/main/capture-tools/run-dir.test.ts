@@ -123,14 +123,28 @@ test('a capture with others is read back with them, and one whose PNG is missing
 	const others = [
 		{ variant: 'narrow', report },
 		{ variant: 'dark', report },
+		{ variant: 'wide', report },
 	];
+	const pictures = ['one', 'two', 'three'];
 
-	await writeCapture(runDir, capturedOf(others), Buffer.from('main'), [Buffer.from('one'), Buffer.from('two')]);
-	assert.equal((await readFile(capturedOtherPng(runDir, 0, 2))).toString(), 'two');
+	await writeCapture(
+		runDir,
+		capturedOf(others),
+		Buffer.from('main'),
+		pictures.map((text) => Buffer.from(text))
+	);
 	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.others, others);
 
-	await rm(capturedOtherPng(runDir, 0, 1));
-	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.others, [others[1]]);
+	// A picture that is missing ends the list there: each entry kept still names its own file by its place.
+	await rm(capturedOtherPng(runDir, 0, 2));
+
+	const kept = (await readRunOutput(runDir)).captured[0]?.others ?? [];
+
+	assert.deepEqual(kept, [others[0]]);
+
+	for (const [position] of kept.entries()) {
+		assert.equal((await readFile(capturedOtherPng(runDir, 0, position + 1))).toString(), pictures[position]);
+	}
 });
 
 test('a capture record from before others reads with an empty list', async (t) => {
