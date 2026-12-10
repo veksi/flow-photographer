@@ -61,3 +61,12 @@ export function isSubset(choice: Variants, of: Variants): boolean {
 		languages(choice).every((language) => known.includes(language))
 	);
 }
+
+/** The variants grouped by language, in the order each language's first variant comes; each group keeps the order given. */
+export function byLanguage(variants: Variant[]): Variant[][] {
+	const groups = new Map<string | null, Variant[]>();
+
+	for (const variant of variants) groups.set(variant.language, [...(groups.get(variant.language) ?? []), variant]);
+
+	return [...groups.values()];
+}

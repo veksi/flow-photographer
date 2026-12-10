@@ -11,6 +11,7 @@ import type {
 	ExplainState,
 	Flow,
 	Project,
+	RecipeBook,
 	RunAnswer,
 	RunSummary,
 	RunWait,
@@ -22,6 +23,7 @@ import type {
 import { chosenVariants, isSubset, variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
 import { expiredReason, takeFlow } from './capture-flow.ts';
+import { hasHandStep } from './capture-tools/recipe.ts';
 import { screensInScope } from './capture-scope.ts';
 import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import type { CaptureStore } from './captures.ts';
@@ -57,15 +59,26 @@ const unreachable = "The test address can't be reached. Check the address, and w
 const leaveAloneSuffix = ' · Leave the browser window alone: it closes by itself.';
 
 type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
-/** What `takeFlow` is given; the desk joins `FlowDeps` itself in a later step. */
-type TakeFlow = (
-	job: FlowJob,
-	deps: Parameters<typeof takeFlow>[1] & { desk: FlowDesk }
-) => ReturnType<typeof takeFlow>;
+type TakeFlow = typeof takeFlow;
 
 /** The flows and live screens a scope names, in list order, each screen once. `place` counts a flow's live screens. */
 function jobsOf(project: Project, flows: Flow[], scope: CaptureScope): Job[] {
 	return screensInScope(flows, scope).map(({ flow, screens }) => ({ project, flow, screens }));
+}
+
+/**
+ * The jobs whose wanted screens include one with a step by hand (by the recipe of the project's first variant, the
+ * shared one) first, in list order, then the rest in list order: the designer is there for the start of a run.
+ */
+function handFirst(jobs: Job[], book: RecipeBook): Job[] {
+	const needsHand = ({ flow, screens }: Job) =>
+		screens.some(({ screen }) => {
+			const recipe = book.screens[screenStoreKey(flow.id, screen.id)]?.recipe;
+
+			return !!recipe && hasHandStep(recipe);
+		});
+
+	return [...jobs.filter(needsHand), ...jobs.filter((job) => !needsHand(job))];
 }
 
 interface RunContext {
@@ -104,7 +117,7 @@ export function createCaptureManager({
 	launchServer = launchBrowserServer,
 	connect = connectBrowser,
 	browserInstalled = isBrowserInstalled,
-	take = takeFlow as TakeFlow,
+	take = takeFlow,
 	commitOf = async (appRepo) => (await comparedCommit(appRepo)).commit,
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
@@ -552,7 +565,7 @@ export function createCaptureManager({
 			}
 
 			const flowList = (await flows.get(projectId)).flows;
-			const jobs = jobsOf(project, flowList, scope);
+			const jobs = handFirst(jobsOf(project, flowList, scope), await recipes.get(projectId));
 
 			if (!jobs.length) return emit({ projectId, state: 'failed', message: 'Nothing to take.' });
 			if (!(await browserInstalled())) {

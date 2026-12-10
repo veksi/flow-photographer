@@ -5,10 +5,11 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Browser, BrowserServer } from 'playwright-core';
+import { handSentences } from '../shared/by-hand.ts';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { detectors } from '../shared/types.ts';
-import type { Access, Detector, Flow, Masking, Recipe, Screen, ScreenRef, Variants } from '../shared/types.ts';
+import type { Access, Detector, Flow, Masking, Recipe, RunWait, Screen, ScreenRef, Variants } from '../shared/types.ts';
 import { variantList } from '../shared/variants.ts';
 import { connectBrowser, isBrowserInstalled, launchBrowserServer } from './browser.ts';
 import { probeAddress } from './probe.ts';
@@ -19,6 +20,8 @@ import type { RunSettings } from './capture-tools/run-dir.ts';
 import { toolServerEnv } from './capture-tools/server.ts';
 import { captureFile, createCaptureStore } from './captures.ts';
 import type { RunClaude } from './claude.ts';
+import { createHandDesk } from './hand-desk.ts';
+import type { FlowDesk } from './hand-desk.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
 import { fakeClaude } from './testing/fake-claude.ts';
@@ -149,6 +152,9 @@ function jobOf(s: Setup, flow: Flow, options: { usesSession?: boolean; signal?: 
 	};
 }
 
+/** A desk with nobody at it: nothing waits, nothing is paused. */
+const idleDesk: FlowDesk = { watch: () => () => undefined, gate: async () => undefined, waitedMs: () => 0 };
+
 function depsOf(s: Setup, runClaude: RunClaude, overrides: Partial<FlowDeps> = {}): FlowDeps {
 	assert.ok(server && browser);
 
@@ -169,6 +175,7 @@ function depsOf(s: Setup, runClaude: RunClaude, overrides: Partial<FlowDeps> = {
 		onScreen: () => undefined,
 		flowTimeoutMs: 10 * 60_000,
 		now: () => '2026-11-30T12:00:00.000Z',
+		desk: idleDesk,
 		...overrides,
 	};
 }
@@ -1704,3 +1711,445 @@ test('the retry gets a share of the flow time in proportion to its screens', () 
 	assert.equal(opusRetryBudgetMs(2 * minute, 1, 4), 2 * minute);
 	assert.equal(opusRetryBudgetMs(2500, 1, 1), 2500);
 });
+
+const asking = 'Needs a link from the dashboard.';
+const token = 'tokAbCdEfGh';
+const stillWaiting = 'Still waiting for the designer. Call hand_over again to keep waiting, and nothing else.';
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+async function until(check: () => boolean) {
+	for (let tries = 0; !check(); tries += 1) {
+		assert.ok(tries < 600, 'Gave up waiting.');
+		await pause(25);
+	}
+}
+
+/** A recipe with a step by hand: open the entry, the designer makes it, and the page it leads to. */
+const entryRecipe: Recipe = {
+	steps: [
+		{ do: 'open', value: '/entry/example' },
+		{
+			do: 'hand',
+			hand: { reason: asking, note: 'Made an entry.', end: { path: '/entry/{by-hand}', heading: 'your documents' } },
+		},
+	],
+	end: { path: '/entry/{by-hand}', status: 200, heading: 'your documents' },
+	language: null,
+	savedAt: '2026-11-30T10:00:00.000Z',
+	broken: null,
+};
+
+const entryFlow = (...ids: string[]) =>
+	flowOf(
+		'entry',
+		'/entry/example',
+		ids.map((id) => screenOf(id, id))
+	);
+
+/**
+ * A designer at the desk of a run: a real desk, and the visible browsers the tools open through it. Each
+ * wait that asks gets answered after `delayMs`, as `how` says (`done` after making an entry in the page, or
+ * not at all with `how: null`).
+ */
+function designerOf(
+	t: TestContext,
+	{ delayMs = 0, how = 'done' }: { delayMs?: number; how?: 'done' | 'skip' | null } = {}
+) {
+	const waits: RunWait[] = [];
+	const browsers: Browser[] = [];
+	const state = { asked: 0, error: '' };
+	const desk = createHandDesk({
+		pollMs: 20,
+		onWait: (wait) => void (wait && waits.push(wait)),
+		onAsked: () => {
+			state.asked += 1;
+			if (how) void respond(how).catch((error: unknown) => (state.error = String(error)));
+		},
+	});
+
+	async function respond(answer: 'done' | 'skip') {
+		await pause(delayMs);
+
+		if (answer === 'done') {
+			const page = browsers.at(-1)?.contexts().at(-1)?.pages()[0];
+
+			assert.ok(page, 'The designer has a page.');
+			await page.goto(`${site.url}entry/${token}`);
+			await page.getByLabel('One-time code').fill('123456');
+			await page.getByRole('button', { name: 'Verify' }).click();
+			await page.getByRole('heading', { name: 'Your documents' }).waitFor();
+		}
+
+		assert.equal(await desk.answer({ how: answer, note: 'Made an entry.' }), null);
+	}
+
+	t.after(() => Promise.all(browsers.map((open) => open.close().catch(() => undefined))));
+
+	return {
+		desk,
+		waits,
+		browsers,
+		state,
+		overrides: {
+			launchVisible: async () => {
+				assert.ok(server);
+
+				const opened = await connectBrowser(server.wsEndpoint());
+
+				browsers.push(opened);
+
+				return opened;
+			},
+		},
+	};
+}
+
+/** `hand_over` called again, as Claude does at a still-waiting answer, until the wait is over. */
+async function handOver(tools: Tools, reason = asking) {
+	let result = await tools.call('hand_over', { reason });
+
+	for (let tries = 0; result.text === stillWaiting && tries < 400; tries++) result = await tools.call('hand_over', {});
+
+	return result;
+}
+
+/** `replay` of a screen, kept waiting on the way the same way. */
+async function replayOf(tools: Tools, screenId: string) {
+	let result = await tools.call('replay', { screenId });
+
+	for (let tries = 0; result.text === stillWaiting && tries < 400; tries++) result = await tools.call('hand_over', {});
+
+	if (result.isError) throw new Error(`replay ${screenId} was refused: ${result.text}`);
+
+	return result.text;
+}
+
+/** Claude's part for screens with stored steps: replay, then capture; the answer for each. */
+const replayScript =
+	(...ids: string[]) =>
+	async (tools: Tools) => {
+		for (const id of ids) {
+			await replayOf(tools, id);
+			await ok(tools, 'capture', { screenId: id });
+		}
+
+		return { screens: ids.map((id) => ({ id, outcome: 'reached' as const })) };
+	};
+
+/** The browser of the deps, counting the contexts a replay opens (the tools use a connection of their own). */
+function countingBrowser(real: Browser) {
+	const counts = { contexts: 0 };
+	const proxy = new Proxy(real, {
+		get(target, property) {
+			const value = Reflect.get(target, property, target);
+
+			if (property === 'newContext') {
+				return (...args: unknown[]) => {
+					counts.contexts += 1;
+
+					return value.apply(target, args);
+				};
+			}
+
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+
+	return { browser: proxy, counts };
+}
+
+const fourVariants: Variants = { widths: [1440, 390], themes: ['light', 'dark'], languages: [] };
+const twoByTwo: Variants = { widths: [1440, 390], themes: ['light'], languages: ['en', 'hr'] };
+
+test(
+	'a screen whose recipe has a step by hand goes to Claude with its stored steps and is not replayed',
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const designer = designerOf(t);
+		const seen: { settings?: RunSettings; prompt?: string } = {};
+		const fake = fakeClaude(async (tools, prompt) => {
+			seen.settings = await runSettingsOf(fake);
+			seen.prompt = prompt;
+
+			return replayScript('sign')(tools);
+		}, designer.overrides);
+
+		assert.ok(browser);
+		await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+		const counting = countingBrowser(browser);
+		const outcome = await takeFlow(
+			jobOf(s, entryFlow('sign')),
+			depsOf(s, fake, { desk: designer.desk, browser: counting.browser })
+		);
+
+		assert.deepEqual(Object.keys(seen.settings?.recipes ?? {}), ['sign']);
+		assert.equal(seen.settings?.visible, true);
+		assert.match(seen.prompt ?? '', /It has stored steps: call replay with its id, then capture\./);
+		assert.equal(counting.counts.contexts, 0);
+		assert.equal(fake.calls.length, 1);
+		assert.equal(designer.state.error, '');
+		assert.deepEqual({ taken: outcome.taken, images: outcome.images }, { taken: 1, images: 1 });
+	}
+);
+
+test(
+	'one pass takes every width and theme: the designer is asked once and every image is saved',
+	{ skip },
+	async (t) => {
+		const s = await setup(t, { variants: fourVariants });
+		const designer = designerOf(t);
+		const fake = fakeClaude(replayScript('sign'), designer.overrides);
+
+		await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+		const counting = countingBrowser(browser as Browser);
+		const outcome = await takeFlow(
+			jobOf(s, entryFlow('sign')),
+			depsOf(s, fake, { desk: designer.desk, browser: counting.browser })
+		);
+
+		assert.equal(outcome.images, 4);
+		assert.equal(fake.calls.length, 1);
+		assert.equal(designer.state.asked, 1);
+		assert.deepEqual(outcome.missedImages, []);
+		assert.equal(counting.counts.contexts, 0);
+
+		for (const variant of variantList(fourVariants)) {
+			assert.ok(await exists(captureFile(s.folder, 'entry', 1, 'sign', variant.name)), variant.name);
+		}
+	}
+);
+
+test('a second language gets a pass of its own with its own variants', { skip }, async (t) => {
+	const s = await setup(t, { variants: twoByTwo });
+	const designer = designerOf(t);
+	const settings: RunSettings[] = [];
+	const fake = fakeClaude(async (tools) => {
+		settings.push(await runSettingsOf(fake));
+
+		return replayScript('sign')(tools);
+	}, designer.overrides);
+
+	await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+	const outcome = await takeFlow(jobOf(s, entryFlow('sign')), depsOf(s, fake, { desk: designer.desk }));
+
+	assert.equal(fake.calls.length, 2);
+	assert.equal(designer.state.asked, 2);
+	assert.deepEqual(
+		settings.map((one) => one.variants.map((variant) => variant.name)),
+		[['1440-en', '390-en'].map((name) => name), ['1440-hr', '390-hr']]
+	);
+	assert.deepEqual(
+		settings.map((one) => one.variant.name),
+		['1440-en', '1440-hr']
+	);
+	assert.equal(outcome.images, 4);
+	assert.deepEqual(outcome.missedImages, []);
+});
+
+test(
+	'a screen taken with a step by hand is not replayed for the other variants of its language',
+	{ skip },
+	async (t) => {
+		const s = await setup(t, { variants: fourVariants });
+		const designer = designerOf(t);
+		const fake = fakeClaude(replayScript('sign'), designer.overrides);
+
+		await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+		const counting = countingBrowser(browser as Browser);
+
+		await takeFlow(jobOf(s, entryFlow('sign')), depsOf(s, fake, { desk: designer.desk, browser: counting.browser }));
+
+		assert.equal(counting.counts.contexts, 0);
+		assert.equal(fake.calls.length, 1);
+	}
+);
+
+test('a screen with no step by hand in the same flow is replayed as before', { skip }, async (t) => {
+	const s = await setup(t, { variants: { widths: [1440, 390], themes: ['light'], languages: [] } });
+	const designer = designerOf(t);
+	const fake = fakeClaude(replayScript('sign'), designer.overrides);
+	const flow = flowOf('entry', '/entry/example', [screenOf('plain', 'Plain'), screenOf('sign', 'Sign')]);
+
+	await s.recipes.save(s.project.id, refFor('entry', 'plain'), null, openRecipe('/offers/new', 'new offer'));
+	await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+	const counting = countingBrowser(browser as Browser);
+	const outcome = await takeFlow(jobOf(s, flow), depsOf(s, fake, { desk: designer.desk, browser: counting.browser }));
+
+	// The plain screen is replayed in each of the two widths; the other one never is.
+	assert.equal(counting.counts.contexts, 2);
+	assert.equal(fake.calls.length, 1);
+	assert.equal(outcome.images, 4);
+	assert.deepEqual(outcome.missedImages, []);
+	assert.ok(await exists(captureFile(s.folder, 'entry', 1, 'plain', '390')));
+	assert.ok(await exists(captureFile(s.folder, 'entry', 2, 'sign', '390')));
+});
+
+test("the time waited for the designer does not count against the flow's time", { skip }, async (t) => {
+	const s = await setup(t);
+	const designer = designerOf(t, { delayMs: 3000 });
+	const fake = fakeClaude(replayScript('sign'), designer.overrides);
+
+	await s.recipes.save(s.project.id, refFor('entry', 'sign'), null, entryRecipe);
+
+	const outcome = await takeFlow(
+		jobOf(s, entryFlow('sign')),
+		depsOf(s, fake, { desk: designer.desk, flowTimeoutMs: 2000 })
+	);
+	const attempt = await attemptOf(s, 'entry', 'sign');
+
+	assert.equal(designer.state.error, '');
+	assert.equal(attempt?.outcome, 'taken');
+	assert.equal(outcome.taken, 1);
+});
+
+test(
+	"a skipped step leaves its screens couldn't reach with the reason, and is not retried on Opus",
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const designer = designerOf(t, { how: 'skip' });
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/entry/example' });
+
+			const result = await handOver(tools);
+
+			assert.equal(result.isError, true);
+
+			return { screens: [{ id: 'sign', outcome: 'couldnt' as const, reason: handSentences.skipped }] };
+		}, designer.overrides);
+		const outcome = await takeFlow(
+			jobOf(s, entryFlow('sign')),
+			depsOf(s, fake, { desk: designer.desk, retryOnOpus: true })
+		);
+		const attempt = await attemptOf(s, 'entry', 'sign');
+
+		assert.equal(attempt?.outcome, 'couldnt');
+		assert.equal(attempt?.reason, 'Needs a step by hand, which was skipped.');
+		assert.equal(fake.calls.length, 1);
+		assert.equal(outcome.couldnt, 1);
+	}
+);
+
+test("the time limit of a wait gives the reason with Claude's line", { skip }, async (t) => {
+	const s = await setup(t);
+	const designer = designerOf(t, { how: null });
+	const fake = fakeClaude(async (tools) => {
+		await ok(tools, 'open', { path: '/entry/example' });
+
+		const result = await handOver(tools);
+
+		assert.equal(result.isError, true);
+
+		return { screens: [{ id: 'sign', outcome: 'couldnt' as const, reason: handSentences.timedOut(asking) }] };
+	}, designer.overrides);
+
+	await takeFlow(
+		jobOf(s, entryFlow('sign')),
+		depsOf(s, fake, { desk: designer.desk, retryOnOpus: true, handWaitMs: 60 })
+	);
+
+	const attempt = await attemptOf(s, 'entry', 'sign');
+
+	assert.equal(attempt?.reason, 'Waited 10 minutes for you at: Needs a link from the dashboard.');
+	assert.equal(fake.calls.length, 1);
+});
+
+test(
+	'cancel during a wait closes the visible browser, keeps what was taken and removes the run folder',
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const designer = designerOf(t, { how: null });
+		const controller = new AbortController();
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/entry/example' });
+			await handOver(tools);
+
+			return { screens: [] };
+		}, designer.overrides);
+		const flow = flowOf('entry', '/entry/example', [screenOf('plain', 'Plain'), screenOf('sign', 'Sign')]);
+
+		await s.recipes.save(s.project.id, refFor('entry', 'plain'), null, openRecipe('/offers/new', 'new offer'));
+
+		const run = takeFlow(jobOf(s, flow, { signal: controller.signal }), depsOf(s, fake, { desk: designer.desk }));
+
+		await until(() => designer.state.asked > 0);
+		controller.abort();
+
+		const outcome = await run;
+
+		assert.equal(outcome.images, 1);
+		assert.ok(await exists(captureFile(s.folder, 'entry', 1, 'plain', 'default')));
+		assert.equal(await attemptOf(s, 'entry', 'sign'), null);
+		assert.equal(designer.browsers.at(-1)?.isConnected(), false);
+		assert.deepEqual(await readdir(path.join(s.dataDir, 'runs')), []);
+	}
+);
+
+test('a pause during a replay holds before the next screen', { skip }, async (t) => {
+	const s = await setup(t);
+	const designer = designerOf(t);
+	const seen: string[] = [];
+	const fake = fakeClaude(async () => {
+		throw new Error('Claude is not needed.');
+	});
+
+	await s.recipes.save(s.project.id, refFor('offers', 'new-offer'), null, offerRecipe);
+	await s.recipes.save(s.project.id, refFor('offers', 'offer-42'), null, offer42Recipe);
+
+	const run = takeFlow(
+		jobOf(s, offersFlow()),
+		depsOf(s, fake, {
+			desk: designer.desk,
+			onScreen: (name) => {
+				seen.push(name);
+				if (name === 'New offer') void designer.desk.pause();
+			},
+		})
+	);
+
+	await until(() => designer.waits.some((wait) => wait.kind === 'between'));
+	await pause(300);
+	assert.deepEqual(seen, ['New offer']);
+	assert.equal(await designer.desk.answer({ how: 'continue', note: '' }), null);
+
+	const outcome = await run;
+
+	assert.deepEqual(seen, ['New offer', 'Offer 42']);
+	assert.equal(outcome.taken, 2);
+});
+
+test(
+	"the recipe saved after a step by hand has the hand step and no part of the designer's address",
+	{ skip },
+	async (t) => {
+		const s = await setup(t);
+		const designer = designerOf(t);
+		const fake = fakeClaude(async (tools) => {
+			await ok(tools, 'open', { path: '/entry/example' });
+			await handOver(tools);
+			await ok(tools, 'capture', { screenId: 'sign' });
+
+			return { screens: [{ id: 'sign', outcome: 'reached' as const }] };
+		}, designer.overrides);
+
+		await takeFlow(jobOf(s, entryFlow('sign')), depsOf(s, fake, { desk: designer.desk }));
+
+		const stored = await recipesOf(s, 'entry', 'sign');
+		const attempt = await attemptOf(s, 'entry', 'sign');
+
+		assert.equal(designer.state.error, '');
+		assert.deepEqual(
+			stored?.recipe?.steps.map((step) => step.do),
+			['open', 'hand']
+		);
+		assert.equal(stored?.recipe?.end.path, '/entry/{by-hand}');
+		assert.ok(!JSON.stringify([stored, attempt]).includes(token));
+	}
+);

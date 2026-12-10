@@ -16,6 +16,7 @@ import type {
 	Flow,
 	FlowList,
 	MaskReport,
+	Recipe,
 	Screen,
 	ScreenRef,
 	SessionStatus,
@@ -28,7 +29,6 @@ import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import { captureFile, createCaptureStore } from './captures.ts';
 import type { RunClaude } from './claude.ts';
 import type { FigmaPlacer } from './figma-place.ts';
-import type { FlowDesk } from './hand-desk.ts';
 import { clearWait, takePause, writeWait } from './capture-tools/wait-files.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
@@ -100,7 +100,7 @@ const zero = (): FlowOutcome => ({
 	expired: false,
 });
 
-type Deps = Parameters<typeof takeFlow>[1] & { desk: FlowDesk };
+type Deps = Parameters<typeof takeFlow>[1];
 
 type Handler = (job: FlowJob, deps: Deps) => Promise<Partial<FlowOutcome>> | Partial<FlowOutcome>;
 
@@ -1772,4 +1772,36 @@ test('capture: a watch stopped while a wait is current leaves no note on the lin
 
 	assert.ok(after.length > 0, 'a line follows the wait');
 	for (const event of after) assert.ok(!event.message?.includes('Leave the browser window alone'), event.message);
+});
+
+test('flows with a step by hand are taken first, the rest in list order', async (t) => {
+	const s = await setup(t, [
+		flowOf('a', [screenOf('a1')]),
+		flowOf('b', [screenOf('b1'), screenOf('b2')]),
+		flowOf('c', [screenOf('c1')]),
+		flowOf('d', [screenOf('d1')]),
+	]);
+	const store = createRecipeStore({ dataDir: path.join(s.root, 'data') });
+	const recipe = (steps: Recipe['steps']): Recipe => ({
+		steps,
+		end: { path: '/entry/{by-hand}', status: 200, heading: 'your documents' },
+		language: null,
+		savedAt: '2026-11-30T10:00:00.000Z',
+		broken: null,
+	});
+	const hand = recipe([
+		{ do: 'open', value: '/entry/example' },
+		{ do: 'hand', hand: { reason: 'A code.', note: '', end: { path: '/entry/{by-hand}', heading: 'your documents' } } },
+	]);
+
+	await store.save(s.projectId, { flowId: 'a', screenId: 'a1' }, null, recipe([{ do: 'open', value: '/a' }]));
+	await store.save(s.projectId, { flowId: 'b', screenId: 'b2' }, null, hand);
+	await store.save(s.projectId, { flowId: 'd', screenId: 'd1' }, null, hand);
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	assert.deepEqual(
+		s.jobs.map((job) => job.flow.id),
+		['b', 'd', 'a', 'c']
+	);
+	assert.equal(last(s)?.state, 'done');
 });

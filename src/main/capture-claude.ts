@@ -67,6 +67,8 @@ export interface CapturePromptInput {
 	screens: Screen[];
 	/** The steps an earlier run used to reach a screen, by screen id. */
 	hints: ReadonlyMap<string, RecipeStep[]>;
+	/** The ids of the screens with stored steps, which the replay tool plays; they get no list of steps. */
+	stored: ReadonlySet<string>;
 	variant: Variant;
 	/** The project's enabled detectors; a hint's typed values are masked with them, like what the tools return. */
 	masking: Detector[];
@@ -74,13 +76,15 @@ export interface CapturePromptInput {
 	stepBudget: number;
 }
 
-function screenLines({ screens, hints, masking }: CapturePromptInput): string {
+function screenLines({ screens, hints, stored, masking }: CapturePromptInput): string {
 	return screens
 		.map((screen) => {
 			const steps = hints.get(screen.id);
-			const hint = steps?.length
-				? `\n  An earlier run reached it with these steps. Try them first: ${steps.map((step) => maskString(describeStep(step), masking).text).join('; ')}.`
-				: '';
+			const hint = stored.has(screen.id)
+				? ' It has stored steps: call replay with its id, then capture.'
+				: steps?.length
+					? `\n  An earlier run reached it with these steps. Try them first: ${steps.map((step) => maskString(describeStep(step), masking).text).join('; ')}.`
+					: '';
 
 			return `- ${screen.id}: "${screen.name}", a ${screen.kind}.${hint}`;
 		})
@@ -109,6 +113,9 @@ How to work:
 - Reach each screen from the flow's start, then call capture with its id, once per screen.
 - A "state" is a state of a page, such as an open modal, a validation error or an empty list. It may need test data typed in. Use made-up test data, such as jane.doe@example.com.
 - You never type a password or a code and never try to log in: the browser is already logged in when the flow needs it. A login page can be a screen to take, such as the flow's own Log in page: capture it without typing into it. If a tool says the login expired, return the screens left as couldn't reach.
+- When only a person can do the next step (a code, a link from an SMS or an email, something made on another site, a login), call hand_over with one line saying what is needed. Never use it for something you can do yourself. After it, go on from the page the designer left.
+- When a tool answers "Still waiting for the designer", call hand_over again and do nothing else until it says how the wait ended.
+- A path with {by-hand} in it is a page the designer opened: use such a path as it is.
 - Stay on ${base}. The tools refuse other addresses.
 - ${submits}
 - Use at most ${stepBudget} actions for each screen. When a screen needs more, return it as couldn't reach with the reason "${guardSentences.tooManySteps}" and go on to the next.

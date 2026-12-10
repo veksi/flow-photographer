@@ -118,6 +118,7 @@ const input = {
 			],
 		],
 	]),
+	stored: new Set<string>(),
 	variant,
 	masking: [] as Detector[],
 	allowFormSubmit: false,
@@ -280,4 +281,33 @@ test('notes go into the prompt as written, above the rules', () => {
 
 test('a flow without notes has no notes block', () => {
 	assert.doesNotMatch(capturePrompt(input), /The designer left these notes/);
+});
+
+test('the prompt says when to hand over to the designer, to keep waiting, and what a {by-hand} path is', () => {
+	const prompt = capturePrompt(input);
+
+	assert.ok(
+		prompt.includes(
+			'When only a person can do the next step (a code, a link from an SMS or an email, something made on another site, a login), call hand_over with one line saying what is needed. Never use it for something you can do yourself. After it, go on from the page the designer left.'
+		)
+	);
+	assert.ok(
+		prompt.includes(
+			'When a tool answers "Still waiting for the designer", call hand_over again and do nothing else until it says how the wait ended.'
+		)
+	);
+	assert.ok(prompt.includes('A path with {by-hand} in it is a page the designer opened: use such a path as it is.'));
+});
+
+test('a screen with stored steps gets the replay line and no list of steps', () => {
+	const prompt = capturePrompt({ ...input, stored: new Set(['new-offer']) });
+
+	assert.match(
+		prompt,
+		/- new-offer: "New offer", a page\. It has stored steps: call replay with its id, then capture\.\n/
+	);
+	assert.doesNotMatch(prompt, /An earlier run reached it/);
+	assert.doesNotMatch(prompt, /Click test id/);
+	// The other screen has no stored steps.
+	assert.equal(prompt.split('It has stored steps').length, 2);
 });

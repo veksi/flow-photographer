@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseScreenStoreKey, screenStoreKey } from '../shared/screen-key.ts';
 import type { Variants } from '../shared/types.ts';
-import { chosenVariants, defaultVariants, isSubset, variantCount, variantList } from '../shared/variants.ts';
+import {
+	byLanguage,
+	chosenVariants,
+	defaultVariants,
+	isSubset,
+	variantCount,
+	variantList,
+} from '../shared/variants.ts';
 
 // The shared code is tested here: `node --test` collects only `src/main`.
 
@@ -102,4 +109,20 @@ test('screen keys round-trip any id', () => {
 	assert.equal(parseScreenStoreKey('["a"]'), null);
 	assert.equal(parseScreenStoreKey('["a",1]'), null);
 	assert.equal(parseScreenStoreKey('{"flowId":"a","screenId":"b"}'), null);
+});
+
+test('byLanguage groups the variants by language, in the order each language first comes', () => {
+	const variant = (name: string, width: 390 | 1440, language: string | null) => ({
+		name,
+		width,
+		theme: 'light' as const,
+		language,
+	});
+	const a = variant('1440-light', 1440, null);
+	const b = variant('390-light', 390, null);
+	const c = variant('1440-light-hr', 1440, 'hr');
+
+	assert.deepEqual(byLanguage([a, b, c]), [[a, b], [c]]);
+	assert.deepEqual(byLanguage([a, c, b]), [[a, b], [c]]);
+	assert.deepEqual(byLanguage([]), []);
 });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright-core';
-import { handWaitMs } from '../shared/by-hand.ts';
+import { handWaitMs as defaultHandWaitMs } from '../shared/by-hand.ts';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { detectors } from '../shared/types.ts';
@@ -22,14 +22,14 @@ import type {
 	TriedStep,
 	Variant,
 } from '../shared/types.ts';
-import { variantList } from '../shared/variants.ts';
+import { byLanguage, variantList } from '../shared/variants.ts';
 import { isSameHost } from './address.ts';
 import { captureArgs, capturePrompt, parseCaptureResult, writeMcpConfig } from './capture-claude.ts';
 import { openFlowContext } from './capture-tools/context.ts';
 import { maskedScreenshot } from './capture-tools/mask.ts';
-import { stepsPerScreen } from './capture-tools/recipe.ts';
+import { hasHandStep, stepsPerScreen } from './capture-tools/recipe.ts';
 import { replayRecipe, savedLoginGone } from './capture-tools/replay.ts';
-import { capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
+import { capturedOtherPng, capturedPng, readRunOutput, writeRunSettings } from './capture-tools/run-dir.ts';
 import type { LogLine } from './capture-tools/run-dir.ts';
 import { toolServerEnv } from './capture-tools/server.ts';
 import { guardRefusals } from './capture-tools/tools.ts';
@@ -37,6 +37,7 @@ import { captureFile } from './captures.ts';
 import type { CaptureStore } from './captures.ts';
 import { claudeFailure } from './claude.ts';
 import type { RunClaude } from './claude.ts';
+import type { FlowDesk } from './hand-desk.ts';
 import { firstLine } from './probe.ts';
 import type { RecipeStore } from './recipes.ts';
 import type { RunResult } from './run.ts';
@@ -86,6 +87,10 @@ export interface FlowDeps {
 	/** 10 * 60_000. */
 	flowTimeoutMs: number;
 	now: () => string;
+	/** What a Claude run waits on for the designer: its time is not the flow's. */
+	desk: FlowDesk;
+	/** How long a hand-over waits for the designer; a test shortens it. */
+	handWaitMs?: number;
 }
 
 export interface FlowOutcome {
@@ -111,6 +116,7 @@ const unanswered = "Claude didn't say how this screen went.";
 const saveFailed = "Couldn't save the screenshot.";
 const stepBudget = stepsPerScreen;
 const progressEveryMs = 2000;
+const clockEveryMs = 250;
 
 type Wanted = FlowJob['screens'][number];
 
@@ -128,8 +134,11 @@ export function opusRetryBudgetMs(flowTimeoutMs: number, retried: number, total:
 const refusedByGuard = (step: TriedStep): boolean =>
 	step.refused !== null && guardRefusals.some((sentence) => step.refused?.startsWith(sentence));
 
-/** A screen a replay left for Claude: with the recipe that failed (null when there was none), and whether the replay blocked a write. */
-type Left = { wanted: Wanted; failed: Recipe | null; blocked: boolean };
+/**
+ * A screen a replay left for Claude: with the recipe that failed (null when there was none), the recipe when it holds a
+ * step by hand (never replayed alone: Claude plays it with the replay tool), and whether the replay blocked a write.
+ */
+type Left = { wanted: Wanted; failed: Recipe | null; hand: Recipe | null; blocked: boolean };
 
 type Replayed =
 	| { ok: true; png: Buffer; report: MaskReport; blocked: BlockedWrite[] }
@@ -330,7 +339,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	 * when the flow is stopped.
 	 */
 	async function replayAll(variant: Variant, screens: Wanted[]) {
-		const left: { wanted: Wanted; failed: Recipe | null; blocked: boolean }[] = [];
+		const left: Left[] = [];
 		const taken: Wanted[] = [];
 		/** Leaves this screen and the rest untried; a recipe already broken stays so. */
 		const stopAt = (index: number) =>
@@ -338,17 +347,33 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				...screens.slice(index).map((rest) => {
 					const recipe = recipeFor(rest.screen, variant);
 
-					return { wanted: rest, failed: recipe?.broken ? recipe : null, blocked: false };
+					return {
+						wanted: rest,
+						failed: recipe?.broken ? recipe : null,
+						hand: recipe && hasHandStep(recipe) ? recipe : null,
+						blocked: false,
+					};
 				})
 			);
 
 		for (const [index, wanted] of screens.entries()) {
 			const recipe = recipeFor(wanted.screen, variant);
 
-			if (!recipe || recipe.broken !== null) {
-				left.push({ wanted, failed: recipe, blocked: false });
+			if (recipe && hasHandStep(recipe)) {
+				left.push({ wanted, failed: recipe.broken === null ? null : recipe, hand: recipe, blocked: false });
 				continue;
 			}
+			if (!recipe || recipe.broken !== null) {
+				left.push({ wanted, failed: recipe, hand: null, blocked: false });
+				continue;
+			}
+			if (signal.aborted) {
+				stopAt(index);
+				break;
+			}
+
+			// A pause asked between screens holds the run here.
+			await deps.desk.gate(signal);
 			if (signal.aborted) {
 				stopAt(index);
 				break;
@@ -391,7 +416,12 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 			// A recipe shared by all variants that fails in another one is still good for the default.
 			if (kept !== undefined) await deps.recipes.markBroken(project.id, refOf(wanted.screen), kept, result.reason);
-			left.push({ wanted, failed: { ...recipe, broken: result.reason }, blocked: result.blocked.length > 0 });
+			left.push({
+				wanted,
+				failed: { ...recipe, broken: result.reason },
+				hand: null,
+				blocked: result.blocked.length > 0,
+			});
 		}
 
 		return { taken, left };
@@ -420,16 +450,25 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	// 1. The run's first variant, by replay.
 	const first = await replayAll(defaultVariant, job.screens);
 	const taken = [...first.taken];
+	// The variants of the run in each language: a pass with a step by hand takes all of one language's at once.
+	const groups = byLanguage(job.variants);
+	const firstGroup = groups[0] ?? [defaultVariant];
+	/** The screens a Claude run took with a step by hand: never replayed alone, so their other variants came from that run. */
+	const handTaken = new Set<string>();
 
 	// 2. The default variant, by Claude: on the flow's model, then once more on Opus for the screens it couldn't reach.
 	if (first.left.length) {
-		const run = outcome.expired || signal.aborted ? null : await claudeRun(defaultVariant, first.left);
+		const run =
+			outcome.expired || signal.aborted ? null : await claudeRun(defaultVariant, first.left, { variants: firstGroup });
+
+		for (const id of run?.handCaptured ?? []) handTaken.add(id);
 		const unreached = await recordClaudeRun(run, first.left, deps.model, { holdUnreached: canRetry(run) });
 
 		if (unreached.length) {
 			const budget = opusRetryBudgetMs(deps.flowTimeoutMs, unreached.length, first.left.length);
-			const retry = await claudeRun(defaultVariant, unreached, budget);
+			const retry = await claudeRun(defaultVariant, unreached, { budgetMs: budget, variants: firstGroup });
 
+			for (const id of retry.handCaptured) handTaken.add(id);
 			await recordClaudeRun(retry, unreached, 'opus');
 		}
 	}
@@ -442,9 +481,19 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 
 		book = await deps.recipes.get(project.id);
 
-		const { left } = await replayAll(variant, inOrder);
+		const group = groups.find((members) => members.includes(variant)) ?? [variant];
+		// The first variant of another language is a pass of its own, with the screens taken by hand; for the rest of
+		// a language those screens were taken in the pass.
+		const leader = group[0] === variant;
+		const screens = leader ? inOrder : inOrder.filter(({ screen }) => !handTaken.has(screen.id));
 
-		if (left.length && !outcome.expired && !signal.aborted && claudeTimeLeft() > 0) await claudeRun(variant, left);
+		if (!screens.length) continue;
+
+		const { left } = await replayAll(variant, screens);
+
+		if (left.length && !outcome.expired && !signal.aborted && claudeTimeLeft() > 0) {
+			await claudeRun(variant, left, { variants: leader ? group : [variant] });
+		}
 	}
 
 	// Each screen taken should have an image in every variant; a variant left out keeps its old one.
@@ -563,17 +612,22 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 	 * One `claude -p` for the screens left in a variant. What it captured is saved, also when the run
 	 * failed or was stopped. Its recipes are kept for every variant (the default) or for this one.
 	 *
-	 * `retryBudgetMs`: set for the retry on Opus, which gets a time budget of its own instead of what is
-	 * left of the flow's.
+	 * `budgetMs`: set for the retry on Opus, which gets a time budget of its own instead of what is left of the flow's.
+	 * `variants`: the variants of one language to take in a single pass, the first being `variant`; a step by hand
+	 * done in the pass is then taken in all of them.
+	 *
+	 * The time the designer was waited for is not the run's: it counts neither against the budget nor in `claudeMs`.
 	 */
 	async function claudeRun(
 		variant: Variant,
-		left: { wanted: Wanted; failed: Recipe | null }[],
-		retryBudgetMs?: number
+		left: Left[],
+		{ budgetMs: retryBudgetMs, variants = [variant] }: { budgetMs?: number; variants?: Variant[] } = {}
 	) {
 		const runDir = path.join(deps.dataDir, 'runs', randomUUID());
 		const screens = left.map(({ wanted }) => wanted);
 		let ticker: ReturnType<typeof setInterval> | undefined;
+		let clock: ReturnType<typeof setInterval> | undefined;
+		let stopWatching: (() => void) | undefined;
 		/** Set when the run is over, so a check still in flight never reports a screen after it. */
 		let runEnded = false;
 
@@ -590,10 +644,16 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				allowFormSubmit: project.allowFormSubmit,
 				allowedWritePaths: project.allowedWritePaths,
 				stepBudget,
-				visible: false,
-				handWaitMs,
-				variants: [variant],
-				recipes: {},
+				visible: left.some(({ hand }) => hand !== null),
+				handWaitMs: deps.handWaitMs ?? defaultHandWaitMs,
+				variants,
+				recipes: Object.fromEntries(
+					left.flatMap(({ wanted, failed, hand }): [string, Pick<Recipe, 'steps' | 'end'>][] => {
+						const recipe = hand ?? failed;
+
+						return recipe ? [[wanted.screen.id, { steps: recipe.steps, end: recipe.end }]] : [];
+					})
+				),
 			});
 
 			const mcpConfig = await writeMcpConfig(runDir, {
@@ -603,8 +663,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				[toolServerEnv.session]: usesSession ? (deps.sessionPath ?? '') : '',
 			});
 			const hints = new Map(
-				left.flatMap(({ wanted, failed }): [string, RecipeStep[]][] =>
-					failed ? [[wanted.screen.id, failed.steps]] : []
+				left.flatMap(({ wanted, failed, hand }): [string, RecipeStep[]][] =>
+					failed && !hand ? [[wanted.screen.id, failed.steps]] : []
 				)
 			);
 			const prompt = capturePrompt({
@@ -612,6 +672,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				flow,
 				screens: screens.map(({ screen }) => screen),
 				hints,
+				stored: new Set(left.flatMap(({ wanted, hand }) => (hand ? [wanted.screen.id] : []))),
 				variant,
 				masking: detectors.filter((detector) => project.masking.detectors[detector]),
 				allowFormSubmit: project.allowFormSubmit,
@@ -630,8 +691,22 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			void progress();
 			ticker = setInterval(() => void progress(), progressEveryMs);
 
+			stopWatching = deps.desk.watch(runDir, {
+				id: flow.id,
+				name: flow.name,
+				screens: screens.map(({ screen }) => ({ id: screen.id, name: screen.name })),
+			});
+
 			const startedAt = Date.now();
-			const timeout = AbortSignal.timeout(Math.max(retryBudgetMs ?? claudeTimeLeft(), 0));
+			const budget = Math.max(retryBudgetMs ?? claudeTimeLeft(), 0);
+			const timeout = new AbortController();
+			const spent = () => Date.now() - startedAt - deps.desk.waitedMs();
+			const check = () => {
+				if (spent() >= budget) timeout.abort();
+			};
+
+			check();
+			clock = setInterval(check, clockEveryMs);
 			const args = captureArgs({
 				prompt,
 				mcpConfig,
@@ -639,11 +714,15 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				model: retryBudgetMs === undefined ? deps.model : 'opus',
 			});
 			const result = await deps
-				.runClaude(args, { cwd, signal: AbortSignal.any([signal, timeout]) })
+				.runClaude(args, { cwd, signal: AbortSignal.any([signal, timeout.signal]) })
 				.catch((error: unknown): RunResult => ({ ok: false, code: null, stdout: '', stderr: firstLine(error) }));
 
+			stopWatching();
+			stopWatching = undefined;
+			clearInterval(clock);
+
 			// The retry's time is its own: the other variants still have what the first try left.
-			if (retryBudgetMs === undefined) claudeMs += Date.now() - startedAt;
+			if (retryBudgetMs === undefined) claudeMs += Math.max(spent(), 0);
 			runEnded = true;
 			clearInterval(ticker);
 
@@ -666,6 +745,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			}
 
 			const captured = new Map<string, { tried: TriedStep[]; blocked: boolean }>();
+			/** The screens taken with a step by hand. */
+			const handCaptured = new Set<string>();
 			/** The screens Claude reached whose screenshot could not be saved. */
 			const unsaved = new Map<string, { tried: TriedStep[]; blocked: boolean }>();
 			const order = [...output.captured].sort((a, b) => a.at.localeCompare(b.at));
@@ -689,6 +770,15 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 					shot.at
 				);
 
+				// A step by hand was done in this pass: the other widths and themes were taken on the same page.
+				for (const [place, other] of shot.others.entries()) {
+					const target = variants.find((candidate) => candidate.name === other.variant);
+					const png = await readFile(capturedOtherPng(runDir, shot.index, place + 1)).catch(() => null);
+
+					if (target && png) await trySave(wanted, target, png, other.report, shot.at);
+				}
+				if (savedImage && hasHandStep(shot.recipe)) handCaptured.add(wanted.screen.id);
+
 				await deps.recipes.save(project.id, refOf(wanted.screen), isShared(variant) ? null : variant.name, shot.recipe);
 				if (savedImage) captured.set(wanted.screen.id, reached);
 				else unsaved.set(wanted.screen.id, reached);
@@ -697,6 +787,7 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 			return {
 				captured,
 				unsaved,
+				handCaptured,
 				answers,
 				failure: parsed?.ok ? null : parsed ? parsed.message : claudeFailure(result, 'reach the screens'),
 				leftTried: triedAfter(output.log, order.at(-1)?.screenId ?? null),
@@ -704,11 +795,13 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				guardRefused: output.log.some(refusedByGuard),
 				blocked: output.blocked.length > 0,
 				/** The run was cut off by its time limit. */
-				timedOut: timeout.aborted,
+				timedOut: timeout.signal.aborted,
 			};
 		} finally {
 			runEnded = true;
 			clearInterval(ticker);
+			clearInterval(clock);
+			stopWatching?.();
 			await rm(runDir, { recursive: true, force: true });
 		}
 	}
