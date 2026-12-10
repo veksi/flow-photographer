@@ -34,7 +34,8 @@ interface Watched {
 	flow: { id: string; name: string; screens: { id: string; name: string }[] };
 	/** The wait file as last read. */
 	wait: WaitFile | null;
-	view: string | null;
+	/** The wait file as last read, as text: its refusal count changes it even when the window's view does not. */
+	text: string | null;
 	/** The wait ids an answer was written for. */
 	answered: Set<string>;
 	/** A pause was asked of this run and no pause wait has shown yet: the run may not have taken it. */
@@ -97,7 +98,7 @@ export function createHandDesk({
 		if (!watch.wait) return;
 		waited += Math.max(0, now() - watch.since);
 		watch.wait = null;
-		watch.view = null;
+		watch.text = null;
 		if (report) onWait(null);
 	}
 
@@ -112,14 +113,14 @@ export function createHandDesk({
 		if (wait.kind === 'paused') watch.pauseAsked = false;
 
 		const view = viewOf(watch, wait);
-		const text = JSON.stringify(view);
+		const text = JSON.stringify(wait);
 
 		if (watch.wait?.id !== wait.id) {
 			// One wait replaced by another is not a gap in between.
 			endWait(watch, false);
 			watch.since = now();
 			watch.wait = wait;
-			watch.view = text;
+			watch.text = text;
 			onWait(view);
 			if (wait.kind === 'asked') {
 				askedInRun = true;
@@ -130,10 +131,10 @@ export function createHandDesk({
 		}
 
 		watch.wait = wait;
-		if (text !== watch.view) {
-			// The tool changed the wait under the same id (a refused Done adds its error): it can be answered again.
+		if (text !== watch.text) {
+			// The tool changed the wait under the same id (a refused Done adds its error and counts up): it can be answered again.
 			watch.answered.delete(wait.id);
-			watch.view = text;
+			watch.text = text;
 			onWait(view);
 		}
 	}
@@ -176,7 +177,7 @@ export function createHandDesk({
 				runDir,
 				flow,
 				wait: null,
-				view: null,
+				text: null,
 				answered: new Set(),
 				pauseAsked: false,
 				since: now(),

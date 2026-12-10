@@ -48,6 +48,7 @@ export async function designerTurn(options: {
 		inexact: options.inexact,
 		deadline: deadline === null ? null : new Date(deadline).toISOString(),
 		error: null,
+		refused: 0,
 	};
 	let closed = false;
 
@@ -102,6 +103,7 @@ export async function designerTurn(options: {
 					return { how: 'done', note: answer.note };
 				}
 
+				wait.refused += 1;
 				await writeWait(runDir, { ...wait, error: otherTabOnHost ? handSentences.otherTab : handSentences.offHost });
 			}
 

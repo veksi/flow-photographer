@@ -24,6 +24,7 @@ const wait: WaitFile = {
 	inexact: false,
 	deadline: '2026-12-10T10:00:00.000Z',
 	error: null,
+	refused: 0,
 };
 
 test('a wait is read back as written, and cleared', async (t) => {

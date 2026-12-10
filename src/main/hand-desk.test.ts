@@ -27,6 +27,7 @@ const waitOf = (id: string, extra: Partial<WaitFile> = {}): WaitFile => ({
 	inexact: false,
 	deadline: '2026-12-10T12:10:00.000Z',
 	error: null,
+	refused: 0,
 	...extra,
 });
 
@@ -269,6 +270,27 @@ test('after a refused Done keeps the same wait with an error, Done and Skip are 
 	await until(() => waits.length === 3);
 	assert.equal(await desk.answer({ how: 'skip', note: '' }), null);
 	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'skip', note: '' });
+});
+
+test('after two refusals with the same sentence, Done is taken again each time', async (t) => {
+	const { runDir, waits, desk } = await setup(t);
+	const error = 'Stop on a page of the test app, then click Done.';
+
+	t.after(desk.watch(runDir, flow));
+	await writeWait(runDir, waitOf('w1'));
+	await until(() => waits.length === 1);
+	assert.equal(await desk.answer({ how: 'done', note: 'first' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'first' });
+	await writeWait(runDir, waitOf('w1', { error, refused: 1 }));
+	await until(() => waits.length === 2);
+	assert.equal(await desk.answer({ how: 'done', note: 'second' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'second' });
+	await writeWait(runDir, waitOf('w1', { error, refused: 2 }));
+	await until(() => waits.length === 3);
+	assert.equal(await desk.answer({ how: 'done', note: 'third' }), null);
+	assert.deepEqual(await takeAnswer(runDir, 'w1'), { id: 'w1', how: 'done', note: 'third' });
+	// The count is not shown in the window.
+	assert.ok(waits.every((wait) => wait === null || !('refused' in wait)));
 });
 
 test('a pause a stopped watch never took is held for the next gate', async (t) => {

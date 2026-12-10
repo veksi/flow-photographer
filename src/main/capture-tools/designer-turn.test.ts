@@ -183,6 +183,33 @@ test('Done on another host is refused and the turn goes on', async (t) => {
 	await waitIsGone(runDir);
 });
 
+test('two refusals in one turn write different waits: the count goes up', async (t) => {
+	const runDir = await runFolder(t);
+	const { page, state } = stubPage();
+	const ended = turn(runDir, page, stubGuard().guard);
+
+	state.url = 'https://login.example.org/code';
+
+	const first = await answerWhenWaiting(runDir, { how: 'done', note: 'Too early.' });
+
+	assert.equal(first.refused, 0);
+
+	const once = await waitFor(runDir, (wait) => wait.refused === 1);
+
+	await writeAnswer(runDir, { id: first.id, how: 'done', note: 'Still too early.' });
+
+	const twice = await waitFor(runDir, (wait) => wait.refused === 2);
+
+	assert.equal(once.error, handSentences.offHost);
+	assert.equal(twice.error, handSentences.offHost);
+	assert.equal(twice.id, first.id);
+	assert.notDeepEqual(twice, once);
+
+	state.url = `${base}dashboard`;
+	await writeAnswer(runDir, { id: first.id, how: 'done', note: 'Back on the app.' });
+	assert.deepEqual(await ended, { how: 'done', note: 'Back on the app.' });
+});
+
 test('Skip ends an asked turn, and is dropped in a paused one', async (t) => {
 	const asked = await runFolder(t);
 	const first = stubGuard();

@@ -24,6 +24,8 @@ export interface WaitFile {
 	deadline: string | null;
 	/** Why the last Done was refused. */
 	error: string | null;
+	/** How many Dones this wait refused: a second refusal with the same sentence still changes the file. */
+	refused: number;
 }
 
 export interface AnswerFile {
@@ -50,7 +52,8 @@ function isWaitFile(value: unknown): value is WaitFile {
 		isNullableString(value['lastNote']) &&
 		typeof value['inexact'] === 'boolean' &&
 		isNullableString(value['deadline']) &&
-		isNullableString(value['error'])
+		isNullableString(value['error']) &&
+		typeof value['refused'] === 'number'
 	);
 }
 

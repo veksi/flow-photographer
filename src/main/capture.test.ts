@@ -1584,6 +1584,7 @@ const askedWait = {
 	inexact: false,
 	deadline: '2026-12-10T12:10:00.000Z',
 	error: null,
+	refused: 0,
 };
 
 async function eventually(check: () => boolean) {
