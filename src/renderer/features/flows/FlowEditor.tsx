@@ -39,6 +39,7 @@ export function FlowEditor({
 	const [name, setName] = useState(draft?.name ?? '');
 	const [start, setStart] = useState(draft?.start ?? '/');
 	const [access, setAccess] = useState<Access>(existing?.access ?? 'unknown');
+	const [notes, setNotes] = useState(existing?.notes ?? '');
 	const { rows, focusKey, addRow, move, change, remove, restore } = useScreenRows(
 		draft?.screens ?? [],
 		new Set(existing?.screens.filter((screen) => screen.missing).map((screen) => screen.id))
@@ -54,14 +55,14 @@ export function FlowEditor({
 	const { save, saving, errors, invalid, formError, setFormError } = useSaveFlow(
 		project.id,
 		existing,
-		{ name, start, access, rows },
+		{ name, start, access, notes, rows },
 		onSaved
 	);
 	const { setFlowState, saving: deleting } = useSetFlowState(project.id, { onSaved, onFailed: setFormError });
 	const busy = saving || deleting;
 
 	// What the editor opened with is the first render's form, which `useState` keeps.
-	const form = JSON.stringify([name, start, access, rows.map((row) => [row.name, row.kind, row.deleted])]);
+	const form = JSON.stringify([name, start, access, notes, rows.map((row) => [row.name, row.kind, row.deleted])]);
 	const [opened] = useState(form);
 
 	return (
@@ -81,10 +82,12 @@ export function FlowEditor({
 							name={name}
 							start={start}
 							access={access}
+							notes={notes}
 							errors={errors}
 							onName={setName}
 							onStart={setStart}
 							onAccess={setAccess}
+							onNotes={setNotes}
 						/>
 						<div className="flex flex-wrap items-center empty:hidden">
 							<CaptureStatus project={project} />

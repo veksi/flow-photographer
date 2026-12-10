@@ -16,7 +16,7 @@ import type { ScreenRow } from './screenRow.ts';
 export function useSaveFlow(
 	projectId: string,
 	existing: Flow | undefined,
-	form: { name: string; start: string; access: Access; rows: ScreenRow[] },
+	form: { name: string; start: string; access: Access; notes: string; rows: ScreenRow[] },
 	onSaved: (list: FlowList) => void
 ) {
 	const bridge = useBridge();
@@ -24,7 +24,7 @@ export function useSaveFlow(
 	const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
 	const [formError, setFormError] = useState('');
 	const [saving, setSaving] = useState(false);
-	const { name, start, access, rows } = form;
+	const { name, start, access, notes, rows } = form;
 
 	/** Saves this flow alone, then hands over the saved list; or shows what was refused. */
 	async function save(event: FormEvent) {
@@ -36,6 +36,7 @@ export function useSaveFlow(
 			start: start.trim(),
 			// Only a choice the designer made, or a new flow's: a scan may have filled in the stored one meanwhile.
 			...((!existing || access !== existing.access) && { access }),
+			notes,
 			state: existing?.state ?? 'active',
 			screens: rows.map((row) => ({
 				...(row.id && { id: row.id }),

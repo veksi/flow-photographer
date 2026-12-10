@@ -1,6 +1,6 @@
-export type EditFieldName = 'name' | 'start' | 'access';
+export type EditFieldName = 'name' | 'start' | 'access' | 'notes';
 
-const fieldNames: string[] = ['name', 'start', 'access'];
+const fieldNames: string[] = ['name', 'start', 'access', 'notes'];
 
 /** What the flow editor shows for a refused save. `badRows` are positions in the editor's screen list. */
 export interface EditErrors {
