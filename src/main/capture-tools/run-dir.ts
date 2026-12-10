@@ -22,6 +22,10 @@ export interface RunSettings {
 	allowedWritePaths: string[];
 	/** Actions per screen: 40. */
 	stepBudget: number;
+	/** Start in a visible browser: the flow has a step the designer does by hand. */
+	visible: boolean;
+	/** How long a hand-over waits for the designer, in milliseconds. */
+	handWaitMs: number;
 }
 
 export interface CapturedScreen {
@@ -101,7 +105,10 @@ function isRunSettings(value: unknown): value is RunSettings {
 		typeof value['allowFormSubmit'] === 'boolean' &&
 		isStrings(value['allowedWritePaths']) &&
 		Number.isInteger(value['stepBudget']) &&
-		(value['stepBudget'] as number) > 0
+		(value['stepBudget'] as number) > 0 &&
+		typeof value['visible'] === 'boolean' &&
+		Number.isInteger(value['handWaitMs']) &&
+		(value['handWaitMs'] as number) > 0
 	);
 }
 

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { startToolServer } from '../capture-tools/server.ts';
+import type { ToolServerOverrides } from '../capture-tools/server.ts';
 import type { ToolResult, ToolSession } from '../capture-tools/tools.ts';
 import type { RunClaude } from '../claude.ts';
 import { firstLine } from '../probe.ts';
@@ -37,7 +38,11 @@ async function serverEnv(args: string[]): Promise<NodeJS.ProcessEnv> {
 	return env;
 }
 
-export function fakeClaude(script: FakeScript): RunClaude & { calls: { args: string[]; cwd: string }[] } {
+/** `overrides` go to the tool server, such as a `launchVisible` that gives the designer's browser. */
+export function fakeClaude(
+	script: FakeScript,
+	overrides: ToolServerOverrides = {}
+): RunClaude & { calls: { args: string[]; cwd: string }[] } {
 	const calls: { args: string[]; cwd: string }[] = [];
 	const fake: RunClaude = async (args, { cwd, signal }) => {
 		calls.push({ args, cwd });
@@ -47,7 +52,7 @@ export function fakeClaude(script: FakeScript): RunClaude & { calls: { args: str
 		let session: ToolSession;
 
 		try {
-			session = await startToolServer(await serverEnv(args));
+			session = await startToolServer(await serverEnv(args), overrides);
 		} catch (error) {
 			return { ok: false, code: 1, stderr: firstLine(error), stdout: '' };
 		}

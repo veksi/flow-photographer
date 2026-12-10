@@ -41,6 +41,14 @@ export function launchChromium(headless: boolean): Promise<Browser> {
 }
 
 /**
+ * The browser a designer does a step by hand in: the same build as the hidden one, with a window.
+ * Scrollbars are hidden so a screenshot taken in it looks like one taken headless.
+ */
+export function launchVisibleChromium(): Promise<Browser> {
+	return chromium.launch({ headless: false, channel: 'chromium', args: ['--hide-scrollbars'] });
+}
+
+/**
  * A browser other processes can connect to, for a run that takes screenshots. It listens on
  * 127.0.0.1 only, on a free port, under an unguessable path. Whoever has the endpoint controls the
  * browser, so it goes only through env and is never logged.

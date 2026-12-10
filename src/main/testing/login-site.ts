@@ -20,6 +20,13 @@ import { createServer } from 'node:http';
  * heading and an email from `/late-data`), `/no-shot` (its script breaks the masking, so a
  * screenshot of it fails), `/sw.js`, `/file.txt`, and `/api/*` and `/graphql`, which record every
  * write they receive in `writes` (`"POST /api/offers"`) and answer `200 {}`.
+ *
+ * For the steps only a person can do: `/entry/<token>` (a made-up link from an email; `example` is not
+ * a link anyone made: 404) shows a one-time-code field and a Verify button, which posts to
+ * `/entry/<token>/verify`; that sets the cookie `verified=<token>` and goes back to `/entry/<token>`,
+ * which then shows `Your documents` with a link to `/entry/<token>/sign`. `/wizard` keeps its three
+ * steps in a script variable, so only a page that went through them shows `Step 3`. `/once` shows its
+ * button the first time each address is asked for, so a recipe with a click on it can't be played again.
  */
 
 const page = (title: string, body: string) =>
@@ -180,6 +187,37 @@ const spaPage = page(
 	</script>`
 );
 
+const entryCodePage = (token: string) =>
+	page(
+		'Enter the code',
+		`<h1>Enter the code</h1>
+		<form method="post" action="/entry/${escapeHtml(token)}/verify">
+			<label>One-time code <input name="code" type="text" autocomplete="one-time-code"></label>
+			<button type="submit">Verify</button>
+		</form>`
+	);
+
+const entryDocumentsPage = (token: string) =>
+	page('Your documents', `<h1>Your documents</h1><a href="/entry/${escapeHtml(token)}/sign">Sign a document</a>`);
+
+/** The steps live in a script variable: a page loaded again starts at the first. */
+const wizardPage = page(
+	'Wizard',
+	`<h1 id="title">Step 1</h1>
+	<button type="button" id="next">Next</button>
+	<script>
+		let step = 1;
+
+		document.getElementById('next').addEventListener('click', () => {
+			step = Math.min(3, step + 1);
+			document.getElementById('title').textContent = 'Step ' + step;
+		});
+	</script>`
+);
+
+const oncePage = (first: boolean) =>
+	page('Once', `<h1>Once</h1>${first ? '<button type="button">Go once</button>' : '<p>Gone.</p>'}`);
+
 /** A page whose own script replaces `Symbol.for`, which the masking needs: its screenshot fails. */
 const noShotPage = page('No shot', `<h1>No shot</h1><script>Symbol.for = () => { throw new Error('No.'); };</script>`);
 
@@ -220,6 +258,8 @@ export function startLoginSite(): Promise<LoginSite> {
 	// "Log out now" ends the session here too, so a saved session stops working until the next login.
 	let revoked = false;
 	let otherUrl = '';
+	/** The addresses `/once` was asked for. */
+	const askedOnce = new Set<string>();
 	const server = createServer((request, response) => {
 		const loggedIn = !revoked && /(?:^|;\s*)sid=test(?:;|$)/.test(request.headers.cookie ?? '');
 		const redirect = (location: string, headers: Record<string, string> = {}) => {
@@ -237,6 +277,7 @@ export function startLoginSite(): Promise<LoginSite> {
 			response.end(body);
 		};
 		const method = request.method ?? 'GET';
+		const entry = /^\/entry\/([^/]+)(\/verify|\/sign)?$/.exec(pathname);
 
 		if (pathname === '/login' && method === 'POST') {
 			// The form's content is read and thrown away.
@@ -250,6 +291,14 @@ export function startLoginSite(): Promise<LoginSite> {
 
 			request.resume();
 			request.on('end', () => text('application/json', '{}'));
+		} else if (entry && entry[1] !== 'example' && entry[2] === '/verify' && method === 'POST') {
+			const token = entry[1] ?? '';
+
+			request.resume();
+			request.on('end', () => {
+				response.writeHead(303, { Location: `/entry/${token}`, 'Set-Cookie': `verified=${token}; Path=/` });
+				response.end();
+			});
 		} else if (pathname === '/offers') html(offersPage(otherUrl));
 		else if (pathname === '/offers/new') html(newOfferPage);
 		else if (pathname === '/offers/42') html(page('Offer 42', '<h1>Offer 42</h1>'));
@@ -272,7 +321,22 @@ export function startLoginSite(): Promise<LoginSite> {
 		else if (pathname === '/code') html(codePage);
 		else if (pathname === '/late') html(latePage);
 		else if (pathname === '/spa') html(spaPage);
-		else if (pathname === '/no-shot') html(noShotPage);
+		else if (entry && entry[1] !== 'example' && entry[2] === '/sign') html(page('Sign', '<h1>Sign</h1>'));
+		else if (entry && entry[1] !== 'example' && entry[2] === undefined) {
+			const token = entry[1] ?? '';
+			const verified = request.headers.cookie?.split(/;\s*/).includes(`verified=${token}`) === true;
+
+			html(verified ? entryDocumentsPage(token) : entryCodePage(token));
+		} else if (entry && entry[1] === 'example') {
+			response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+			response.end(page('Not found', '<h1>Not found</h1>'));
+		} else if (pathname === '/wizard') html(wizardPage);
+		else if (pathname === '/once') {
+			const first = !askedOnce.has(request.url ?? '');
+
+			askedOnce.add(request.url ?? '');
+			html(oncePage(first));
+		} else if (pathname === '/no-shot') html(noShotPage);
 		else if (pathname === '/late-data') {
 			setTimeout(() => text('application/json', JSON.stringify({ email: 'jane.doe@example.com' })), 300);
 		} else if (pathname === '/sw.js') text('text/javascript', serviceWorker);

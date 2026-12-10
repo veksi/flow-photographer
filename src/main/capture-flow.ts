@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright-core';
+import { handWaitMs } from '../shared/by-hand.ts';
 import { guardSentences } from '../shared/guard-sentences.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
 import { detectors } from '../shared/types.ts';
@@ -589,6 +590,8 @@ export async function takeFlow(job: FlowJob, deps: FlowDeps): Promise<FlowOutcom
 				allowFormSubmit: project.allowFormSubmit,
 				allowedWritePaths: project.allowedWritePaths,
 				stepBudget,
+				visible: false,
+				handWaitMs,
 			});
 
 			const mcpConfig = await writeMcpConfig(runDir, {

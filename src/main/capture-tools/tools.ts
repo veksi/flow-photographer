@@ -1,13 +1,23 @@
 import type { Browser, Page } from 'playwright-core';
+import {
+	cleanDesignerText,
+	designerTextProblem,
+	handSentences,
+	maxHandOvers,
+	maxHandReason,
+} from '../../shared/by-hand.ts';
 import { guardSentences } from '../../shared/guard-sentences.ts';
 import { detectors } from '../../shared/types.ts';
-import type { EndCheck, RecipeStep } from '../../shared/types.ts';
+import type { BlockedWrite, EndCheck, HandStep, RecipeStep } from '../../shared/types.ts';
 import { isSameHost } from '../address.ts';
-import { connectBrowser } from '../browser.ts';
+import { connectBrowser, launchVisibleChromium } from '../browser.ts';
 import { isLoginPage, probeLoginFields } from '../login-page.ts';
 import { probeAddress } from '../probe.ts';
 import { openFlowContext } from './context.ts';
 import type { FlowContext } from './context.ts';
+import { createCovered } from './covered.ts';
+import { designerTurn } from './designer-turn.ts';
+import type { TurnEnd } from './designer-turn.ts';
 import type { Guard } from './guards.ts';
 import { maskString, maskedScreenshot } from './mask.ts';
 import {
@@ -21,19 +31,37 @@ import {
 	submitRefusal,
 } from './outline.ts';
 import type { Action, OutlineItem } from './outline.ts';
-import { endCheckOf, isLocalPath, isRecipe, maxSteps, maxWaitMs, pressKeys } from './recipe.ts';
+import { endCheckOf, isLocalPath, isRecipe, maxSteps, maxWaitMs, pathPattern, pressKeys } from './recipe.ts';
 import { appendLog, markExpired, writeBlocked, writeCapture } from './run-dir.ts';
 import type { RunSettings } from './run-dir.ts';
+import { openVisible } from './visible.ts';
+import { takePause } from './wait-files.ts';
 
 /**
- * The nine tools Claude drives the browser with, and every guardrail of the spec, enforced here
+ * The ten tools Claude drives the browser with, and every guardrail of the spec, enforced here
  * rather than asked for in the prompt: one host, no login, no writes or submits unless allowed, no
  * file pickers, dialogs dismissed, a step budget, a session check when a step lands on a login page
  * or on another host, and personal data covered in everything Claude reads. A refusal is a result
  * with `isError` and one plain sentence, so Claude can try another way.
+ *
+ * `hand_over` stops the run at a step only a person can do. The page moves into a visible browser, the
+ * guards are lifted for the designer's turn (`designer-turn.ts`) and the run goes on in that same page.
+ * Nothing the designer's step brought into an address (a token in the path, a query value) is ever
+ * returned, logged or recorded: every address goes through `covered` first.
  */
 
-export const toolNames = ['open', 'look', 'click', 'fill', 'choose', 'press', 'wait', 'back', 'capture'] as const;
+export const toolNames = [
+	'open',
+	'look',
+	'click',
+	'fill',
+	'choose',
+	'press',
+	'wait',
+	'back',
+	'capture',
+	'hand_over',
+] as const;
 export type ToolName = (typeof toolNames)[number];
 
 export interface ToolDefinition {
@@ -131,9 +159,29 @@ export const toolDefinitions: ToolDefinition[] = [
 			additionalProperties: false,
 		},
 	},
+	{
+		name: 'hand_over',
+		description:
+			'Asks the designer to do a step only a person can do: a code, a link from an SMS or an email, something made on another site. Give one line saying what is needed. The call waits for them.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				reason: { type: 'string', description: `One line saying what is needed, at most ${maxHandReason} characters.` },
+			},
+			additionalProperties: false,
+		},
+	},
 ];
 
 const sentences = {
+	stillWaiting: 'Still waiting for the designer. Call hand_over again to keep waiting, and nothing else.',
+	handReason: `hand_over() needs one line saying what is needed, at most ${maxHandReason} characters.`,
+	handLimit: `The designer was already asked ${maxHandOvers} times in this flow. Return the screens left as couldn't reach.`,
+	skipped: `The designer skipped this step. Return the screens that need it as couldn't reach, with the reason "${handSentences.skipped}"`,
+	timedOut: (reason: string) =>
+		`Nobody answered in 10 minutes. Return the screens that need this step as couldn't reach, with the reason "${handSentences.timedOut(reason)}".`,
+	closed: `${handSentences.closed} Return the screens left as couldn't reach, with the reason "${handSentences.closed}"`,
+	closedTools: 'The tools are closed.',
 	openPath: 'Use a path on the test address, starting with /.',
 	press: 'Press only Enter, Escape, Tab or an arrow key.',
 	budget: `${guardSentences.tooManySteps}. Return this screen as couldn't reach with the reason "${guardSentences.tooManySteps}", then open() the next one.`,
@@ -157,8 +205,13 @@ export const guardRefusals: readonly string[] = [
 	secretFieldRefusal,
 	submitRefusal,
 	filePickerRefusal,
+	'The designer skipped this step.',
+	'Nobody answered in 10 minutes.',
+	handSentences.closed,
 ];
 
+/** A tool call waits for the designer this long, then says the wait goes on: Claude Code moves a call that runs past two minutes to the background and loses its result. */
+const defaultWaitChunkMs = 90_000;
 /** Each action gets this long to find its element, act, and for its page to load. */
 const actionTimeoutMs = 10_000;
 /** How long the guard gets to bring a page back from another host. */
@@ -191,7 +244,34 @@ interface Outcome {
 
 const refused = (text: string, detail: string): Outcome => ({ text, isError: true, detail });
 
-type Actions = Exclude<ToolName, 'look' | 'capture'>;
+type Actions = Exclude<ToolName, 'look' | 'capture' | 'hand_over'>;
+
+/** One turn of the designer, kept by the session while tool calls look in on it. */
+interface Turn {
+	kind: 'asked' | 'paused';
+	/** Claude's line; for a pause, the line a step by hand of it is kept with. */
+	reason: string;
+	/** Set when the turn is over, before anyone has answered for it. */
+	end: TurnEnd | null;
+	/** Settles, never rejects, once `end` is set. */
+	over: Promise<void>;
+}
+
+/** Blocked writes by method and path, a repeated one's count joined as given. */
+function tallyBlocked(entries: BlockedWrite[], join: (first: number, second: number) => number): BlockedWrite[] {
+	const tally = new Map<string, BlockedWrite>();
+
+	for (const entry of entries) {
+		const key = `${entry.method} ${entry.path}`;
+		const known = tally.get(key);
+
+		tally.set(key, { ...entry, count: known ? join(known.count, entry.count) : entry.count });
+	}
+
+	return [...tally.values()].toSorted(
+		(a, b) => b.count - a.count || a.path.localeCompare(b.path) || a.method.localeCompare(b.method)
+	);
+}
 
 export function createToolSession(options: {
 	browser: Browser;
@@ -203,8 +283,14 @@ export function createToolSession(options: {
 	settings: RunSettings;
 	/** True while the saved session is still good. Default: `probeAddress` over its own connection. */
 	checkSession?: () => Promise<boolean>;
+	/** Starts the browser the designer works in. Default: `launchVisibleChromium`. */
+	launchVisible?: () => Promise<Browser>;
+	/** The longest a tool call waits for the designer. Default: 90 seconds. */
+	waitChunkMs?: number;
 }): ToolSession {
 	const { browser, base, runDir, sessionPath, settings } = options;
+	const launchVisible = options.launchVisible ?? launchVisibleChromium;
+	const chunkMs = options.waitChunkMs ?? defaultWaitChunkMs;
 	const origin = new URL(base).origin;
 	const usesSession = settings.flow.usesSession;
 	const enabled = detectors.filter((detector) => settings.masking.detectors[detector]);
@@ -221,7 +307,28 @@ export function createToolSession(options: {
 			return !(result.ok && result.loginPage);
 		});
 
+	const contextOptions = {
+		variant: settings.variant,
+		storageStatePath: usesSession ? sessionPath : null,
+		guard: { base, allowFormSubmit: settings.allowFormSubmit, allowedWritePaths: settings.allowedWritePaths },
+	};
+	/** The parts of an address a step by hand brought in. Everything returned, logged or recorded goes through it. */
+	const covered = createCovered();
+
 	let opened: Promise<FlowContext> | null = null;
+	/** The browser the designer works in, once the run has moved into it. */
+	let visibleBrowser: Browser | null = null;
+	/** The designer closed the window: every call is answered so, and no page is touched. */
+	let windowClosed = false;
+	/** What the hidden pass blocked before the run moved into the visible browser. */
+	let carriedBlocked: BlockedWrite[] = [];
+	/** The visible page could not be brought exactly to where the run stopped; said by the next turn. */
+	let inexact = false;
+	let turn: Turn | null = null;
+	let handOvers = 0;
+	/** A turn has ended: pages Claude did not choose may be in the history. */
+	let afterTurn = false;
+	const taken = new Set<string>();
 	let closing: Promise<void> | null = null;
 	let queue: Promise<unknown> = Promise.resolve();
 	/** The last outline, so refs resolve. */
@@ -243,17 +350,72 @@ export function createToolSession(options: {
 		return true;
 	}
 
+	/** The steps played again in a visible browser. */
+	const playOptions = () => ({
+		testAddress: base,
+		language: settings.variant.language,
+		allowFormSubmit: settings.allowFormSubmit,
+		covered,
+	});
+
+	/** A flow's first context, in the visible browser when its settings say so. */
+	async function openFirst(): Promise<FlowContext> {
+		if (!settings.visible) return openFlowContext(browser, contextOptions);
+
+		const made = await openVisible({ launch: launchVisible, context: contextOptions, steps: [], play: playOptions() });
+
+		visibleBrowser = made.browser;
+
+		return made.flow;
+	}
+
 	function open() {
-		opened ??= openFlowContext(browser, {
-			variant: settings.variant,
-			storageStatePath: usesSession ? sessionPath : null,
-			guard: { base, allowFormSubmit: settings.allowFormSubmit, allowedWritePaths: settings.allowedWritePaths },
-		}).catch((error: unknown) => {
+		opened ??= openFirst().catch((error: unknown) => {
 			opened = null;
 			throw error;
 		});
 
 		return opened;
+	}
+
+	/**
+	 * The blocked writes of the whole run so far, their paths covered. The visible pass plays the steps again, so a
+	 * write the hidden pass blocked counts as the larger of the two passes.
+	 */
+	const blocked = (flow: FlowContext) => {
+		const pass = (list: BlockedWrite[]) =>
+			tallyBlocked(
+				list.map((entry) => ({ ...entry, path: covered.coverPath(entry.path) })),
+				(first, second) => first + second
+			);
+
+		return tallyBlocked([...pass(carriedBlocked), ...pass(flow.guard.blockedWrites())], Math.max);
+	};
+
+	/**
+	 * The page the steps so far lead to, in the visible browser: the same flow context options, the steps played
+	 * again, and the hidden context closed. A page that keeps its place in memory is reached this way, not by address.
+	 */
+	async function makeVisible(): Promise<void> {
+		if (visibleBrowser) return;
+
+		const hidden = opened ? await opened.catch(() => null) : null;
+		const made = await openVisible({
+			launch: launchVisible,
+			context: contextOptions,
+			steps: hidden ? structuredClone(steps) : [],
+			play: playOptions(),
+		});
+
+		// What the play said or stopped is not for Claude.
+		made.flow.guard.takeDialogs();
+		made.flow.guard.takeRefusal();
+		visibleBrowser = made.browser;
+		inexact = made.inexact;
+		carriedBlocked = hidden ? hidden.guard.blockedWrites() : [];
+		outline = [];
+		opened = Promise.resolve(made.flow);
+		await hidden?.context.close().catch(() => undefined);
 	}
 
 	/** Loaded, and no request in flight for a moment, so late data is on the page. */
@@ -292,7 +454,7 @@ export function createToolSession(options: {
 
 	/** Where the page is and its status, for Claude. */
 	const where = (page: Page, guard: Guard) =>
-		isHttp(page.url()) ? `${pathOf(page.url())} (${guard.status()})` : 'an empty page';
+		isHttp(page.url()) ? `${covered.coverPath(pathOf(page.url()))} (${guard.status()})` : 'an empty page';
 
 	/** Dialogs dismissed since the last call, as sentences for Claude. */
 	const dialogNotes = (guard: Guard) =>
@@ -370,9 +532,15 @@ export function createToolSession(options: {
 	/** The actions, each without the budget, settling or the expiry rule: `act()` adds those. */
 	const actionTools: Record<Actions, (page: Page, guard: Guard, args: Record<string, unknown>) => Promise<Outcome>> = {
 		async open(page, guard, { path }) {
-			if (!isLocalPath(path)) return refused(sentences.openPath, short(String(path ?? '')));
+			// A marker stands for a part a step by hand brought in; the page is opened with the part itself.
+			const filled = typeof path === 'string' ? covered.fill(path) : null;
 
-			const url = new URL(path, origin);
+			if (!isLocalPath(path) || filled === null || !isLocalPath(filled)) {
+				return refused(sentences.openPath, covered.coverText(short(String(path ?? ''))));
+			}
+
+			const shown = short(covered.coverPath(filled));
+			const url = new URL(filled, origin);
 
 			try {
 				await page.goto(url.href, { timeout: actionTimeoutMs, waitUntil: 'load' });
@@ -382,14 +550,14 @@ export function createToolSession(options: {
 				const landed =
 					isHttp(page.url()) && isSameHost(page.url(), base) && new URL(page.url()).pathname === url.pathname;
 
-				if (!landed) return { text: `Couldn't open ${short(path)}.`, isError: true, detail: short(path) };
+				if (!landed) return { text: `Couldn't open ${shown}.`, isError: true, detail: shown };
 			}
 
 			return {
 				text: `Opened ${where(page, guard)}.`,
 				isError: false,
-				step: { do: 'open', value: path },
-				detail: short(path),
+				step: { do: 'open', value: covered.coverPath(filled) },
+				detail: shown,
 			};
 		},
 
@@ -491,10 +659,15 @@ export function createToolSession(options: {
 			// from the app, and its query or hash may hold a token or a code Claude never saw, so only text
 			// Claude typed itself (an earlier open of this very address) is kept whole; otherwise the path.
 			const landed = page.url();
+
+			// After a step by hand, the history holds pages the designer went through, whose parts nobody learned.
+			if (afterTurn) covered.learn(landed);
+
 			const typed = steps.findLast(
-				(step) => step.do === 'open' && new URL(step.value ?? '', origin).href === landed
+				(step) =>
+					step.do === 'open' && new URL(covered.fill(step.value ?? '') ?? step.value ?? '', origin).href === landed
 			)?.value;
-			const path = typed ?? pathOf(landed);
+			const path = covered.coverPath(typed ?? pathOf(landed));
 
 			if (!isLocalPath(path)) {
 				return refused("That page's address can't be kept in a recipe. Call open() with a path.", '');
@@ -518,7 +691,7 @@ export function createToolSession(options: {
 
 		// Arguments that can never work are refused before they count against the budget.
 		const malformed =
-			(name === 'open' && !isLocalPath(args['path'])) ||
+			(name === 'open' && !(isLocalPath(args['path']) && covered.fill(args['path']) !== null)) ||
 			(name === 'press' && !pressKeys.some((key) => key === args['key']));
 
 		if (malformed) return actionTools[name](page, guard, args);
@@ -544,6 +717,9 @@ export function createToolSession(options: {
 
 		if (name !== 'wait') await settle();
 
+		// An address the page was on before a step by hand has nothing secret in it.
+		if (isHttp(page.url())) covered.see(page.url());
+
 		const recovered = await backOnHost(page);
 		const guardRefusal = guard.takeRefusal() ?? (recovered ? null : sentences.offHost);
 		const notes = dialogNotes(guard);
@@ -562,7 +738,7 @@ export function createToolSession(options: {
 		const landedOnOwnPath =
 			name === 'open' &&
 			isHttp(page.url()) &&
-			new URL(page.url()).pathname === new URL(String(args['path']), origin).pathname;
+			new URL(page.url()).pathname === new URL(covered.fill(String(args['path'])) ?? '/', origin).pathname;
 
 		// With a good session, the page is an in-app page (Change password), and the step goes through.
 		if (usesSession && wasLogin === false && isLogin === true && !landedOnOwnPath && (await sessionGone())) {
@@ -601,7 +777,7 @@ export function createToolSession(options: {
 
 		const text = formatOutline(
 			items,
-			{ path: pathOf(page.url()), title: await page.title(), status: guard.status() },
+			{ path: covered.coverPath(pathOf(page.url())), title: await page.title(), status: guard.status() },
 			enabled
 		);
 
@@ -656,7 +832,9 @@ export function createToolSession(options: {
 		let end: EndCheck;
 
 		try {
-			end = { ...(await endCheckOf(page, status)), loginPage: login };
+			const seen = await endCheckOf(page, status);
+
+			end = { ...seen, path: covered.coverPath(seen.path), loginPage: login };
 		} catch {
 			return refused("Couldn't read this page. Call capture() again.", detail);
 		}
@@ -682,18 +860,218 @@ export function createToolSession(options: {
 
 		await writeCapture(runDir, { screenId, index, at, recipe, report: shot.report }, shot.png);
 		lastCapture = screenId;
+		taken.add(screenId);
 		actions = 0;
 		overBudget = false;
 
 		return { text: [`Took the screenshot of "${screenId}".`, ...dialogNotes(guard)].join(' '), isError: false, detail };
 	}
 
-	async function handle(name: string, args: Record<string, unknown>): Promise<Outcome> {
+	const stillWaiting = (): Outcome => ({ text: sentences.stillWaiting, isError: false, detail: '' });
+	const closedAnswer = (): Outcome => refused(sentences.closed, '');
+
+	/** The flow context closed, and the visible browser with it when the run moved into one. */
+	async function closeFlow(): Promise<void> {
+		const flow = await opened?.catch(() => null);
+
+		await flow?.context.close().catch(() => undefined);
+		await visibleBrowser?.close().catch(() => undefined);
+	}
+
+	/** The window is gone, closed by the designer: nothing runs unguarded in what is left, and no later call touches a page. */
+	async function windowGone(): Promise<void> {
+		windowClosed = true;
+		await closeFlow();
+	}
+
+	/**
+	 * The designer's turn, started and kept: a call waits for it at most `chunkMs`, and whichever call is
+	 * there when it ends, or the next one, answers for it. It never rejects: a turn that can't be kept
+	 * ends as a closed window.
+	 */
+	function startTurn(flow: FlowContext, kind: Turn['kind'], reason: string): Turn {
+		const started: Turn = { kind, reason, end: null, over: Promise.resolve() };
+		const wasInexact = inexact;
+
+		inexact = false;
+		started.over = designerTurn({
+			runDir,
+			page: flow.page,
+			guard: flow.guard,
+			base,
+			kind,
+			reason: kind === 'asked' ? reason : '',
+			screenId: settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
+			lastNote: null,
+			inexact: wasInexact,
+			waitMs: kind === 'asked' ? settings.handWaitMs : null,
+		})
+			.catch((): TurnEnd => ({ how: 'skip', why: 'closed' }))
+			.then((end) => {
+				started.end = end;
+			});
+		turn = started;
+
+		return started;
+	}
+
+	/** The turn's end, or null when it is still open after `ms`. */
+	async function endOf(waited: Turn, ms: number): Promise<TurnEnd | null> {
+		if (waited.end === null) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+
+			await Promise.race([
+				waited.over,
+				new Promise<void>((done) => {
+					timer = setTimeout(done, Math.max(0, ms));
+				}),
+			]);
+			clearTimeout(timer);
+		}
+
+		return waited.end;
+	}
+
+	/** The page is the run's again. False when the window is gone. */
+	async function takeBack(end: TurnEnd): Promise<boolean> {
+		turn = null;
+		outline = [];
+
+		if (end.how === 'skip' && end.why === 'closed') {
+			await windowGone();
+
+			return false;
+		}
+
+		afterTurn = true;
+
+		const { page } = await open();
+
+		// The designer may have taken the page anywhere on the test host: what is new in its address is theirs.
+		if (isHttp(page.url())) covered.learn(page.url());
+
+		return true;
+	}
+
+	/** What a step by hand is kept as: Claude's line, the designer's words, and where the page was after it. */
+	async function handStepOf(waited: Turn, note: string, page: Page, guard: Guard): Promise<HandStep> {
+		const heading = await endCheckOf(page, guard.status()).then(
+			(end) => end.heading,
+			() => ''
+		);
+		const words = cleanDesignerText(note);
+
+		return {
+			reason: covered.coverText(waited.reason).slice(0, maxHandReason),
+			note: designerTextProblem(words, 'note') === null ? covered.coverText(words) : '',
+			end: { path: covered.coverPath(pathPattern(page.url())), heading },
+		};
+	}
+
+	/** What a turn that ended is answered with, and the step it adds. */
+	async function answerEnd(ended: Turn, end: TurnEnd): Promise<Outcome> {
+		if (!(await takeBack(end))) return closedAnswer();
+
+		const { page, guard } = await open();
+
+		if (end.how === 'skip') {
+			return refused(end.why === 'skipped' ? sentences.skipped : sentences.timedOut(ended.reason), short(ended.reason));
+		}
+
+		if (end.how === 'continue') {
+			return {
+				text: `The designer let the run go on. Now on ${where(page, guard)}. Call look() again.`,
+				isError: false,
+				detail: '',
+			};
+		}
+
+		await settle();
+		steps.push({ do: 'hand', hand: await handStepOf(ended, end.note, page, guard) });
+
+		const now = where(page, guard);
+
+		return {
+			text:
+				ended.kind === 'asked'
+					? `The designer did the step. Now on ${now}. Call look().`
+					: `The designer paused the run and did a step by hand. Now on ${now}. Call look() again.`,
+			isError: false,
+			detail: short(ended.reason),
+		};
+	}
+
+	/** `hand_over`: the page moves into the visible browser and the designer gets a turn. */
+	async function handOver(args: Record<string, unknown>, deadline: number): Promise<Outcome> {
+		const reason = typeof args['reason'] === 'string' ? args['reason'].trim() : '';
+
+		if (reason === '' || reason.length > maxHandReason) return refused(sentences.handReason, '');
+
+		if (handOvers >= maxHandOvers) return refused(sentences.handLimit, short(reason));
+
+		await makeVisible();
+
+		if (closing) return refused(sentences.closedTools, '');
+
+		const flow = await open();
+
+		// An address the page was on before the step by hand has nothing secret in it.
+		if (isHttp(flow.page.url())) covered.see(flow.page.url());
+
+		handOvers++;
+
+		const asked = startTurn(flow, 'asked', reason);
+		const end = await endOf(asked, deadline - Date.now());
+
+		return end === null ? stillWaiting() : answerEnd(asked, end);
+	}
+
+	async function handle(name: string, args: Record<string, unknown>, deadline: number): Promise<Outcome> {
 		if (!toolNames.includes(name as ToolName)) return refused(`Unknown tool: ${short(name)}.`, '');
 
 		if (expired) return refused(sentences.expired, '');
 
+		if (windowClosed) return closedAnswer();
+
 		try {
+			// A window closed between two turns is as good as one closed in a turn.
+			if (visibleBrowser && (await open()).page.isClosed()) {
+				await windowGone();
+
+				return closedAnswer();
+			}
+
+			let met: Turn | null = null;
+
+			// A pause takes hold here, at the next call. One asked while the designer has the page is dropped.
+			if ((await takePause(runDir)) && !turn && !closing) {
+				await makeVisible();
+
+				const flow = await open();
+
+				if (isHttp(flow.page.url())) covered.see(flow.page.url());
+
+				met = startTurn(flow, 'paused', handSentences.pausedByYou);
+			}
+
+			if (turn) {
+				const waited = turn;
+				const own = name === 'hand_over' || waited === met;
+
+				// While the designer has the page, a call that is not about the wait does nothing.
+				if (waited.end === null && !own) return stillWaiting();
+
+				const end = await endOf(waited, deadline - Date.now());
+
+				if (end === null) return stillWaiting();
+
+				// A pause that ended with Continue while the call that met it was waiting: the call runs as if nothing happened.
+				if (!(waited === met && end.how === 'continue')) return await answerEnd(waited, end);
+
+				if (!(await takeBack(end))) return closedAnswer();
+			}
+
+			if (name === 'hand_over') return await handOver(args, deadline);
 			if (name === 'look') return await look();
 			if (name === 'capture') return await capture(args);
 
@@ -705,32 +1083,32 @@ export function createToolSession(options: {
 
 	async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
 		const afterCapture = lastCapture;
-		const outcome = await handle(name, args ?? {});
-		// What Claude reads goes through the same detectors as look(): names, dialogs, quoted text.
-		const text = maskString(outcome.text, enabled).text;
+		const outcome = await handle(name, args ?? {}, Date.now() + chunkMs);
+		// What Claude reads goes through the same detectors as look(): names, dialogs, quoted text. Then the parts
+		// a step by hand brought into an address are covered; a path was covered where it was made.
+		const shown = (text: string) => covered.coverText(maskString(text, enabled).text);
+		const text = shown(outcome.text);
 
 		await appendLog(runDir, {
 			tool: short(name, 40),
-			detail: maskString(outcome.detail, enabled).text,
+			detail: shown(outcome.detail),
 			refused: outcome.isError ? text : null,
 			afterCapture,
 		});
 
-		if (opened) {
-			const { guard } = await opened.catch(() => ({ guard: null }));
+		const flow = await opened?.catch(() => null);
 
-			if (guard) await writeBlocked(runDir, guard.blockedWrites());
-		}
+		if (flow) await writeBlocked(runDir, blocked(flow));
 
 		return { text, isError: outcome.isError };
 	}
 
 	return {
 		call(name, args) {
-			if (closing) return Promise.resolve({ text: 'The tools are closed.', isError: true });
+			if (closing) return Promise.resolve({ text: sentences.closedTools, isError: true });
 
 			// One at a time: the tools share one page.
-			const result = queue.then(() => call(name, args));
+			const result = queue.then(() => (closing ? { text: sentences.closedTools, isError: true } : call(name, args)));
 
 			queue = result.catch(() => undefined);
 
@@ -739,12 +1117,19 @@ export function createToolSession(options: {
 
 		close() {
 			closing ??= (async () => {
+				const waiting = turn;
+
+				// A call waiting for the designer ends with the window; the others finish first.
+				if (waiting && waiting.end === null) await closeFlow();
+
 				await queue;
 
 				const flow = await opened?.catch(() => null);
 
-				await writeBlocked(runDir, flow ? flow.guard.blockedWrites() : []);
-				await flow?.context.close().catch(() => undefined);
+				await writeBlocked(runDir, flow ? blocked(flow) : []);
+				await closeFlow();
+				await waiting?.over;
+				await turn?.over;
 			})();
 
 			return closing;

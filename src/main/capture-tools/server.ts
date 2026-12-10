@@ -1,3 +1,4 @@
+import type { Browser } from 'playwright-core';
 import { connectBrowser } from '../browser.ts';
 import { firstLine } from '../probe.ts';
 import { serveMcp } from './mcp.ts';
@@ -20,8 +21,17 @@ export const toolServerEnv = {
 	session: 'FLOW_CAPTURE_SESSION',
 } as const;
 
+/** What a test puts in place of the app's own parts. */
+export interface ToolServerOverrides {
+	/** Starts the browser the designer works in; default: a visible Chromium. */
+	launchVisible?: () => Promise<Browser>;
+}
+
 /** Connects to the run's browser and returns the tools; closing them also disconnects. */
-export async function startToolServer(env: NodeJS.ProcessEnv): Promise<ToolSession> {
+export async function startToolServer(
+	env: NodeJS.ProcessEnv,
+	overrides: ToolServerOverrides = {}
+): Promise<ToolSession> {
 	const required = (name: string) => {
 		const value = env[name];
 
@@ -38,7 +48,15 @@ export async function startToolServer(env: NodeJS.ProcessEnv): Promise<ToolSessi
 	let tools: ToolSession;
 
 	try {
-		tools = createToolSession({ browser, endpoint, base, runDir, sessionPath, settings });
+		tools = createToolSession({
+			browser,
+			endpoint,
+			base,
+			runDir,
+			sessionPath,
+			settings,
+			...(overrides.launchVisible ? { launchVisible: overrides.launchVisible } : {}),
+		});
 	} catch (error) {
 		await browser.close().catch(() => undefined);
 		throw error;
