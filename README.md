@@ -54,6 +54,8 @@ A scan can find a flow or screen that looks like one you hid, for example a flow
 
 Each flow shows whether it starts logged in or logged out. Claude decides this from the route guards. When it can't tell, the app opens the start page without a login to check. You can change it on the flow.
 
+Each flow has **Notes for Claude** in its editor, up to 2000 characters. Use them to say how a screen is reached: "Pick the second client, not the first." They are kept with the flow in the same flow list, a scan or a Refresh never changes them, and they travel when you share the project. The notes are sent to Claude every time it works on the flow, so never write a password, a code or a link there. The app refuses an address starting with `http://` or `https://`, and control characters. A path such as `/offers/new` is fine.
+
 Flow lists are kept in `~/Library/Application Support/Flow Photographer/flows/`.
 
 ## Screenshots
@@ -70,6 +72,28 @@ Settings are in the project form, under Screenshots:
 - **Cover personal data.** Emails, IBANs, phone numbers and card numbers are covered before the picture is taken, and so is every password field. **Also cover** takes CSS selectors, one per line, for anything else. The viewer can outline what was covered.
 - **Allowed write paths.** While a run goes, the browser blocks every request except GET, HEAD and OPTIONS, so the app can't create or change data, and the summary lists what was blocked. GraphQL queries go through; only mutations are blocked. Apps that read data with POST (a search, say) need their paths listed here, for example `/api/search`. A listed path allows every path that starts with it: `/api/search` also allows `/api/searches`. Writes over WebSockets are not inspected.
 - **Claude may submit forms.** Off by default. Turn it on only for a test environment: a submit can create or change data, and with it on the app's writes are no longer blocked. A login form is never submitted.
+
+### When Claude needs you
+
+Some steps only a person can do: a link sent by email, a code sent by SMS, signing a contract. When Claude reaches one, the run stops and asks you. The project page, the flow editor and the sidebar say **Waiting for you**, with Claude's one line about what it needs, and the app sends a notification when its window is not in front.
+
+A browser window opens on the page where the run stopped. Do the step there, then come back to the app and write what you did in **What you did**, such as "Typed the SMS code for the test client." Never write a code, a password or a link there. The note is kept with the recipe, shown to you the next time the same step comes up, and goes to your teammates when you share the project. Then choose **Done, continue**. **Skip** leaves the screens that need the step and goes on with the other flows, and **Cancel run** ends the run. The app never types, clicks or reads anything in that window while you have it. After **Done**, it closes by itself when Claude has taken the screens, so leave it alone.
+
+You have 10 minutes. After that the screens that need the step are marked "Waited 10 minutes for you", and the run goes on with the other flows. Claude can ask for at most 3 steps by hand per flow in one run.
+
+**Pause** in the run's status line stops the run whenever you want. While Claude is working, the pause takes hold at its next step, and the browser window opens where it stopped: look, or do a step. **Continue** goes on as it was, and **I did a step, continue** keeps your step in the recipe as a step by hand. While the app replays recipes, or between flows, the pause holds after the current screen and no window opens ("Paused between screens."). A pause has no time limit.
+
+A flow with a step by hand is marked **Needs you** in the Flows panel, and the run sheet says how many such flows it has. They are taken first, so you are asked while you are still at the computer. Such a flow is taken in one browser from start to end, with every width and theme of a language in one pass.
+
+What the step produced is never kept. A link, a token or a cookie that your step brought in is not written to any file, log, recipe or share, and Claude does not get it: it sees `{by-hand}` instead, and the app keeps the real value in memory until the run ends. The recipe keeps your note and the shape of the page it led to, not the page.
+
+The limits of this:
+
+- Every run of such a flow needs you, once for each step by hand and language. Nothing is reused between runs.
+- Such a flow needs Claude on every run, because its screens are not replayed for free. Playing the stored steps costs few tokens.
+- The other widths and themes are taken by resizing the page, not by loading it again. An app that picks its layout only when a page loads may look different from a fresh load at that width.
+- A step that can be done once uses up its entry. A link that works once, or a contract that can be signed once, needs a new entry for the next run.
+- The browser window is brought to the same place by playing the steps again. With **Claude may submit forms** on, steps before the pause that submit something run twice. When the window may not be exactly where the run stopped, the app says so.
 
 Screenshots go to `<screenshot folder>/<flow>/<NN>-<screen>/<variant>.png`, where NN is the screen's place in its flow. A screenshot that is replaced moves to the previous slot first, so the app can tell whether a screen changed. What each run did lives in `captures/`, and the recipes in `recipes/`, both next to `projects.json`.
 
@@ -211,7 +235,7 @@ The app runs once at a time. When your own copy is already open, `pnpm start`, `
 
 The window has a dark, a light and a System theme. Pick one with the switch at the bottom of the sidebar. System follows the Mac's appearance. The choice is kept in the window's local storage.
 
-With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` opens a page: `project`, `flow` or `form` open the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok, and `settings` or `usage` open the Settings or the Usage page. Any other value is ignored. A normal run reads neither.
+With `FLOW_SNAPSHOT` set, two more variables are read: `FLOW_THEME` (`dark` or `light`) picks the theme instead of the saved one, and `FLOW_VIEW` opens a page: `project`, `flow` or `form` open the newest project, its first flow's editor, or its edit form, even when the setup check is not all ok, `waiting` opens the newest project's page with a made-up run waiting for you, and `settings` or `usage` open the Settings or the Usage page. Any other value is ignored. A normal run reads neither.
 
 - `src/main/`: the Electron main process, in TypeScript that Electron runs as it is. Everything that runs commands or touches the Mac lives here. Tests sit next to the code (`*.test.ts`).
 - `src/preload/`: `preload.ts`, built to `dist/preload.cjs`. The only bridge to the window. Keep it to a few named functions.
