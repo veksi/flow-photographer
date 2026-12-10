@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -80,7 +80,15 @@ async function session(
 	t: TestContext,
 	overrides: Partial<RunSettings> = {},
 	/** `base`: a test address other than a login site's, such as the app of `startSsoSite`. */
-	options: { checkSession?: () => Promise<boolean>; site?: LoginSite; base?: string; waitChunkMs?: number } = {}
+	options: {
+		checkSession?: () => Promise<boolean>;
+		site?: LoginSite;
+		base?: string;
+		waitChunkMs?: number;
+		actionReserveMs?: number;
+		/** How long starting the visible browser takes. */
+		launchDelay?: number;
+	} = {}
 ): Promise<{ tools: ToolSession; runDir: string; settings: RunSettings; site: LoginSite }> {
 	assert.ok(browser && server);
 
@@ -111,10 +119,13 @@ async function session(
 		launchVisible: async () => {
 			launches++;
 
+			if (options.launchDelay) await new Promise((done) => setTimeout(done, options.launchDelay));
+
 			return designer;
 		},
 		...(options.checkSession ? { checkSession: options.checkSession } : {}),
 		...(options.waitChunkMs === undefined ? {} : { waitChunkMs: options.waitChunkMs }),
+		...(options.actionReserveMs === undefined ? {} : { actionReserveMs: options.actionReserveMs }),
 	});
 
 	target.writes.length = 0;
@@ -1258,6 +1269,8 @@ test('the sentences of a skip, a time limit and a closed window each start a ref
 		);
 	}
 
+	// A flow that used up its hand-overs is not retried: Opus would ask the designer again.
+	assert.ok(guardRefusals.some((sentence) => fourthSentence.startsWith(sentence)));
 	assert.ok(!guardRefusals.some((sentence) => stillWaiting.startsWith(sentence)));
 });
 
@@ -1485,7 +1498,8 @@ test(
 		await ok(tools, 'open', { path: '/entry/example' });
 
 		const first = await tools.call('hand_over', { reason: asking });
-		const wait = await readWait(runDir);
+		// The turn starts in the background: the browser may still be starting at the first answer.
+		const wait = await until(() => readWait(runDir));
 
 		assert.deepEqual(first, { text: stillWaiting, isError: false });
 		assert.ok(wait);
@@ -1563,7 +1577,7 @@ test('a pause that outlives its call: Continue is answered by the next hand_over
 	await ok(tools, 'open', { path: '/offers' });
 	await requestPause(runDir);
 	assert.deepEqual(await tools.call('look', {}), { text: stillWaiting, isError: false });
-	assert.equal((await readWait(runDir))?.kind, 'paused');
+	assert.equal((await until(() => readWait(runDir))).kind, 'paused');
 
 	await asDesigner(runDir, undefined, { how: 'continue' });
 	await until(async () => ((await readWait(runDir)) === null ? true : null));
@@ -1681,7 +1695,7 @@ test('closing the session during a wait ends it and closes the visible browser',
 	await until(() => readWait(runDir));
 	await tools.close();
 
-	assert.equal((await answer).isError, true);
+	assert.deepEqual(await answer, { text: closedSentence, isError: true });
 	assert.deepEqual(visible?.contexts(), []);
 	assert.equal(await readWait(runDir), null);
 });
@@ -1702,3 +1716,274 @@ test('a session whose settings say visible starts in the visible browser', { ski
 	assert.equal((await answer).isError, false);
 	assert.equal(launches, 1);
 });
+
+/** Fails when a file of the run folder holds one of the texts. */
+async function assertNotInRunFolder(runDir: string, ...texts: string[]) {
+	for (const file of await readdir(runDir, { recursive: true })) {
+		if (!/\.(json|jsonl)$/.test(file)) continue;
+
+		const content = await readFile(path.join(runDir, file), 'utf8');
+
+		for (const text of texts) assert.ok(!content.includes(text), `${file} holds ${text}`);
+	}
+}
+
+test(
+	'closing during the start of the visible browser for a pause ends at once and leaves nothing open',
+	{
+		skip,
+		timeout: 30_000,
+	},
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { launchDelay: 1500 });
+
+		await ok(tools, 'open', { path: '/offers' });
+		await requestPause(runDir);
+
+		const call = tools.call('look', {});
+
+		await pause(300);
+
+		const started = Date.now();
+
+		await tools.close();
+
+		assert.ok(Date.now() - started < 8000, 'close does not wait out a chunk');
+		assert.deepEqual(await call, { text: closedSentence, isError: true });
+		assert.equal(await readWait(runDir), null);
+		assert.deepEqual(visible?.contexts(), []);
+	}
+);
+
+test(
+	'Continue with less than the reserve left: still waiting, and the next hand_over says the run goes on',
+	{
+		skip,
+		timeout: 30_000,
+	},
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { waitChunkMs: 5000, actionReserveMs: 10_000 });
+
+		await ok(tools, 'open', { path: '/offers' });
+		await requestPause(runDir);
+
+		const started = Date.now();
+		const call = tools.call('look', {});
+
+		await asDesigner(runDir, undefined, { how: 'continue' });
+
+		// Answered when Continue came, not when the chunk ran out; the look did not run.
+		assert.deepEqual(await call, { text: stillWaiting, isError: false });
+		assert.ok(Date.now() - started < 4000);
+
+		assert.deepEqual(await tools.call('hand_over', {}), {
+			text: 'The designer let the run go on. Now on /offers (200). Call look() again.',
+			isError: false,
+		});
+		assert.match(await ok(tools, 'look'), /^Page: \/offers \(200\)/);
+	}
+);
+
+test(
+	'two calls sent at once during a wait are both answered within one chunk',
+	{ skip, timeout: 30_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { waitChunkMs: 1000 });
+
+		await ok(tools, 'open', { path: '/offers' });
+
+		const started = Date.now();
+		const both = await Promise.all([
+			tools.call('hand_over', { reason: asking }),
+			tools.call('hand_over', { reason: asking }),
+		]);
+
+		assert.deepEqual(both, [
+			{ text: stillWaiting, isError: false },
+			{ text: stillWaiting, isError: false },
+		]);
+		assert.ok(Date.now() - started < 1700, `took ${Date.now() - started} ms`);
+
+		const designer = asDesigner(runDir);
+
+		assert.equal((await answered(tools, {})).isError, false);
+		await designer;
+	}
+);
+
+test(
+	'a slow start of the visible browser is waited for like the turn: still waiting, then the same turn',
+	{
+		skip,
+		timeout: 60_000,
+	},
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { waitChunkMs: 200, launchDelay: 700 });
+
+		await ok(tools, 'open', { path: '/entry/example' });
+
+		const started = Date.now();
+
+		assert.deepEqual(await tools.call('hand_over', { reason: asking }), { text: stillWaiting, isError: false });
+		assert.ok(Date.now() - started < 600, `took ${Date.now() - started} ms`);
+
+		const designer = asDesigner(runDir, (page) => makeEntry(page), { note: typed });
+
+		assert.deepEqual(await answered(tools, { reason: 'Another line, not looked at.' }), {
+			text: doneSentence,
+			isError: false,
+		});
+		await designer;
+		assert.equal(launches, 1);
+
+		// One hand-over was counted: two more are asked, the fourth is refused.
+		for (const time of [1, 2]) {
+			const again = answered(tools, { reason: `Again ${time}.` });
+
+			await asDesigner(runDir, undefined, { how: 'skip' });
+			assert.equal((await again).text, skippedSentence);
+		}
+
+		assert.equal(await refused(tools, 'hand_over', { reason: 'One more.' }), fourthSentence);
+	}
+);
+
+test(
+	'a window closed between two calls ends the session before the next call',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { waitChunkMs: 40 });
+
+		await ok(tools, 'open', { path: '/offers' });
+		assert.deepEqual(await tools.call('hand_over', { reason: asking }), { text: stillWaiting, isError: false });
+		await until(() => readWait(runDir));
+
+		// The window goes; the context and the browser stay until the session closes them.
+		await designerPage().close();
+		await until(async () => (visible?.contexts().length === 0 ? true : null));
+
+		assert.deepEqual(await tools.call('look', {}), { text: closedSentence, isError: true });
+	}
+);
+
+test('a redirect still going when Done is clicked is learned too', { skip, timeout: 60_000 }, async (t) => {
+	const { tools, runDir } = await session(t);
+
+	await ok(tools, 'open', { path: '/entry/example' });
+
+	const answer = tools.call('hand_over', { reason: asking });
+
+	await asDesigner(
+		runDir,
+		async (page) => {
+			await page.goto(`${site.url}hop/tokFromAbcd/tokToEfghi`);
+		},
+		{ note: typed }
+	);
+	assert.deepEqual(await answer, { text: doneSentence, isError: false });
+
+	await ok(tools, 'capture', { screenId: 'new-offer' });
+
+	assert.deepEqual((await readRunOutput(runDir)).captured[0]?.recipe.steps[1], {
+		do: 'hand',
+		hand: { reason: asking, note: typed, end: { path: '/entry/{by-hand}', heading: 'enter the code' } },
+	});
+	await assertNotInRunFolder(runDir, 'tokFromAbcd', 'tokToEfghi');
+});
+
+test(
+	'every address the designer passed through is covered, not only the last',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t);
+
+		await ok(tools, 'open', { path: '/entry/example' });
+
+		const answer = tools.call('hand_over', { reason: asking });
+
+		await asDesigner(
+			runDir,
+			async (page) => {
+				await page.goto(`${site.url}entry/tokOneAbcd`);
+				await page.goto(`${site.url}entry/tokTwoEfgh`);
+			},
+			{ note: typed }
+		);
+
+		// The last address keeps the first marker.
+		assert.deepEqual(await answer, { text: doneSentence, isError: false });
+		assert.equal(await ok(tools, 'open', { path: '/entry/tokOneAbcd/sign' }), 'Opened /entry/{by-hand-2}/sign (200).');
+
+		const { log } = await readRunOutput(runDir);
+
+		assert.ok(log.some((line) => line.tool === 'open' && line.detail === '/entry/{by-hand-2}/sign'));
+		await assertNotInRunFolder(runDir, 'tokOneAbcd', 'tokTwoEfgh');
+	}
+);
+
+test(
+	'a Done that could not be answered is answered once by the next hand_over',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t, {}, { waitChunkMs: 40 });
+
+		await ok(tools, 'open', { path: '/entry/example' });
+		assert.deepEqual(await tools.call('hand_over', { reason: asking }), { text: stillWaiting, isError: false });
+
+		// The first look at the page after the turn fails once.
+		await until(() => readWait(runDir));
+
+		const page = designerPage();
+		const url = page.url.bind(page);
+		let failNext = false;
+
+		page.url = () => {
+			if (failNext) {
+				failNext = false;
+
+				throw new Error('The page did not answer.');
+			}
+
+			return url();
+		};
+
+		await asDesigner(runDir, (designer) => makeEntry(designer), { note: typed });
+		await until(async () => ((await readWait(runDir)) === null ? true : null));
+		failNext = true;
+
+		assert.equal(
+			await refused(tools, 'hand_over', {}),
+			"Couldn't hand_over: the browser did not answer. Call look() to see where the page is."
+		);
+		assert.deepEqual(await tools.call('hand_over', {}), { text: doneSentence, isError: false });
+		assert.equal(await readWait(runDir), null);
+
+		await ok(tools, 'capture', { screenId: 'new-offer' });
+
+		const steps = (await readRunOutput(runDir)).captured[0]?.recipe.steps ?? [];
+
+		assert.deepEqual(
+			steps.map((step) => step.do),
+			['open', 'hand']
+		);
+	}
+);
+
+test(
+	'a turn that fails is logged without an address and ends as a closed window',
+	{ skip, timeout: 60_000 },
+	async (t) => {
+		const { tools, runDir } = await session(t);
+
+		await ok(tools, 'open', { path: '/offers' });
+		// A folder where the wait file goes: writing the wait fails.
+		await mkdir(path.join(runDir, 'wait.json'));
+
+		assert.deepEqual(await tools.call('hand_over', { reason: asking }), { text: closedSentence, isError: true });
+
+		const { log } = await readRunOutput(runDir);
+
+		assert.ok(log.some((line) => line.tool === 'hand_over' && line.detail === 'turn failed' && line.refused === null));
+		assert.deepEqual(visible?.contexts(), []);
+	}
+);

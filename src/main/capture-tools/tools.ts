@@ -1,4 +1,4 @@
-import type { Browser, Page } from 'playwright-core';
+import type { Browser, Frame, Page } from 'playwright-core';
 import {
 	cleanDesignerText,
 	designerTextProblem,
@@ -208,10 +208,14 @@ export const guardRefusals: readonly string[] = [
 	'The designer skipped this step.',
 	'Nobody answered in 10 minutes.',
 	handSentences.closed,
+	// A flow that used up its hand-overs is not retried: Opus would ask the designer again.
+	sentences.handLimit,
 ];
 
 /** A tool call waits for the designer this long, then says the wait goes on: Claude Code moves a call that runs past two minutes to the background and loses its result. */
 const defaultWaitChunkMs = 90_000;
+/** What an action may need after a wait: goto, settling, coming back from another host, a session check. */
+const defaultActionReserveMs = 30_000;
 /** Each action gets this long to find its element, act, and for its page to load. */
 const actionTimeoutMs = 10_000;
 /** How long the guard gets to bring a page back from another host. */
@@ -253,8 +257,10 @@ interface Turn {
 	reason: string;
 	/** Set when the turn is over, before anyone has answered for it. */
 	end: TurnEnd | null;
-	/** Settles, never rejects, once `end` is set. */
+	/** Settles, never rejects, once `end` is set. Covers the whole turn: becoming visible, then the designer's turn. */
 	over: Promise<void>;
+	/** Every address on the test host the page was on in the turn. Only in memory. */
+	visited: Set<string>;
 }
 
 /** Blocked writes by method and path, a repeated one's count joined as given. */
@@ -285,12 +291,15 @@ export function createToolSession(options: {
 	checkSession?: () => Promise<boolean>;
 	/** Starts the browser the designer works in. Default: `launchVisibleChromium`. */
 	launchVisible?: () => Promise<Browser>;
-	/** The longest a tool call waits for the designer. Default: 90 seconds. */
+	/** The longest a tool call stays open, from the moment it comes in: 90 seconds. */
 	waitChunkMs?: number;
+	/** A call that was waiting for a pause to end runs its own action only with this much of its time left: 30 seconds. */
+	actionReserveMs?: number;
 }): ToolSession {
 	const { browser, base, runDir, sessionPath, settings } = options;
 	const launchVisible = options.launchVisible ?? launchVisibleChromium;
 	const chunkMs = options.waitChunkMs ?? defaultWaitChunkMs;
+	const reserveMs = options.actionReserveMs ?? defaultActionReserveMs;
 	const origin = new URL(base).origin;
 	const usesSession = settings.flow.usesSession;
 	const enabled = detectors.filter((detector) => settings.masking.detectors[detector]);
@@ -326,6 +335,11 @@ export function createToolSession(options: {
 	let inexact = false;
 	let turn: Turn | null = null;
 	let handOvers = 0;
+	/** Ends every wait of a call when `close()` starts. */
+	let closeStarted: () => void = () => undefined;
+	const closeSignal = new Promise<void>((done) => {
+		closeStarted = done;
+	});
 	/** A turn has ended: pages Claude did not choose may be in the history. */
 	let afterTurn = false;
 	const taken = new Set<string>();
@@ -869,6 +883,7 @@ export function createToolSession(options: {
 
 	const stillWaiting = (): Outcome => ({ text: sentences.stillWaiting, isError: false, detail: '' });
 	const closedAnswer = (): Outcome => refused(sentences.closed, '');
+	const closedEnd: TurnEnd = { how: 'skip', why: 'closed' };
 
 	/** The flow context closed, and the visible browser with it when the run moved into one. */
 	async function closeFlow(): Promise<void> {
@@ -878,36 +893,74 @@ export function createToolSession(options: {
 		await visibleBrowser?.close().catch(() => undefined);
 	}
 
-	/** The window is gone, closed by the designer: nothing runs unguarded in what is left, and no later call touches a page. */
+	/** The window is gone: nothing runs unguarded in what is left, and no later call touches a page. */
 	async function windowGone(): Promise<void> {
 		windowClosed = true;
 		await closeFlow();
 	}
 
 	/**
-	 * The designer's turn, started and kept: a call waits for it at most `chunkMs`, and whichever call is
-	 * there when it ends, or the next one, answers for it. It never rejects: a turn that can't be kept
-	 * ends as a closed window.
+	 * The designer's turn, started and kept. What it keeps is the whole of it: the run moving into the visible
+	 * browser, then the designer's turn. A call waits for it at most until its own deadline; whichever call is there
+	 * when it ends, or the next one, answers for it. It never rejects: a turn that can't be kept ends as a closed
+	 * window, and a closed window closes the flow right here, whether or not a call is waiting.
 	 */
-	function startTurn(flow: FlowContext, kind: Turn['kind'], reason: string): Turn {
-		const started: Turn = { kind, reason, end: null, over: Promise.resolve() };
-		const wasInexact = inexact;
+	function startTurn(kind: Turn['kind'], reason: string): Turn {
+		const started: Turn = { kind, reason, end: null, over: Promise.resolve(), visited: new Set() };
 
-		inexact = false;
-		started.over = designerTurn({
-			runDir,
-			page: flow.page,
-			guard: flow.guard,
-			base,
-			kind,
-			reason: kind === 'asked' ? reason : '',
-			screenId: settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
-			lastNote: null,
-			inexact: wasInexact,
-			waitMs: kind === 'asked' ? settings.handWaitMs : null,
-		})
-			.catch((): TurnEnd => ({ how: 'skip', why: 'closed' }))
-			.then((end) => {
+		started.over = (async (): Promise<TurnEnd> => {
+			await makeVisible();
+
+			// Closed while the browser was starting: no window for the designer.
+			if (closing) return closedEnd;
+
+			const { page, guard } = await open();
+
+			// An address the page was on before a step by hand has nothing secret in it.
+			if (isHttp(page.url())) covered.see(page.url());
+
+			const wasInexact = inexact;
+			// Nothing but the address of each page the designer passes through, kept in memory.
+			const watch = (frame: Frame) => {
+				if (frame === page.mainFrame() && isHttp(frame.url()) && isSameHost(frame.url(), base)) {
+					started.visited.add(frame.url());
+				}
+			};
+
+			inexact = false;
+			page.on('framenavigated', watch);
+
+			try {
+				return await designerTurn({
+					runDir,
+					page,
+					guard,
+					base,
+					kind,
+					reason: kind === 'asked' ? reason : '',
+					screenId: settings.screens.find((screen) => !taken.has(screen.id))?.id ?? null,
+					lastNote: null,
+					inexact: wasInexact,
+					waitMs: kind === 'asked' ? settings.handWaitMs : null,
+				});
+			} finally {
+				page.off('framenavigated', watch);
+			}
+		})()
+			.catch(async (): Promise<TurnEnd> => {
+				// Said without any address; the turn goes on as a closed window.
+				await appendLog(runDir, {
+					tool: 'hand_over',
+					detail: 'turn failed',
+					refused: null,
+					afterCapture: lastCapture,
+				}).catch(() => undefined);
+
+				return closedEnd;
+			})
+			.then(async (end) => {
+				if (end.how === 'skip' && end.why === 'closed') await windowGone();
+
 				started.end = end;
 			});
 		turn = started;
@@ -915,42 +968,50 @@ export function createToolSession(options: {
 		return started;
 	}
 
-	/** The turn's end, or null when it is still open after `ms`. */
+	/** The turn's end, or null when it is still open after `ms`. A close of the session ends it as a closed window. */
 	async function endOf(waited: Turn, ms: number): Promise<TurnEnd | null> {
-		if (waited.end === null) {
-			let timer: ReturnType<typeof setTimeout> | undefined;
+		if (waited.end !== null) return waited.end;
 
-			await Promise.race([
-				waited.over,
-				new Promise<void>((done) => {
-					timer = setTimeout(done, Math.max(0, ms));
-				}),
-			]);
-			clearTimeout(timer);
-		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const end = await Promise.race([
+			waited.over.then(() => waited.end),
+			new Promise<null>((done) => {
+				timer = setTimeout(() => done(null), Math.max(0, ms));
+			}),
+			closeSignal.then((): TurnEnd => closedEnd),
+		]);
 
-		return waited.end;
+		clearTimeout(timer);
+
+		return end;
 	}
 
-	/** The page is the run's again. False when the window is gone. */
-	async function takeBack(end: TurnEnd): Promise<boolean> {
-		turn = null;
-		outline = [];
-
-		if (end.how === 'skip' && end.why === 'closed') {
-			await windowGone();
-
-			return false;
-		}
+	/**
+	 * The page is the run's again: it has settled, and what is new in the addresses it was on is the designer's. The
+	 * last address is learned first, so its parts keep the low marker numbers. False when the window is gone. The turn
+	 * is not let go of here: a failure before the caller has the step recorded leaves it for the next call to answer.
+	 */
+	async function takeBack(ended: Turn, end: TurnEnd): Promise<boolean> {
+		if (end.how === 'skip' && end.why === 'closed') return false;
 
 		afterTurn = true;
 
 		const { page } = await open();
 
-		// The designer may have taken the page anywhere on the test host: what is new in its address is theirs.
+		// A redirect from the designer's last action may still be on its way.
+		await settle();
+
 		if (isHttp(page.url())) covered.learn(page.url());
 
+		for (const url of ended.visited) covered.learn(url);
+
 		return true;
+	}
+
+	/** The turn is answered for: the page is Claude's again. */
+	function letGo(): void {
+		turn = null;
+		outline = [];
 	}
 
 	/** What a step by hand is kept as: Claude's line, the designer's words, and where the page was after it. */
@@ -970,15 +1031,19 @@ export function createToolSession(options: {
 
 	/** What a turn that ended is answered with, and the step it adds. */
 	async function answerEnd(ended: Turn, end: TurnEnd): Promise<Outcome> {
-		if (!(await takeBack(end))) return closedAnswer();
+		if (!(await takeBack(ended, end))) return closedAnswer();
 
 		const { page, guard } = await open();
 
 		if (end.how === 'skip') {
+			letGo();
+
 			return refused(end.why === 'skipped' ? sentences.skipped : sentences.timedOut(ended.reason), short(ended.reason));
 		}
 
 		if (end.how === 'continue') {
+			letGo();
+
 			return {
 				text: `The designer let the run go on. Now on ${where(page, guard)}. Call look() again.`,
 				isError: false,
@@ -986,8 +1051,11 @@ export function createToolSession(options: {
 			};
 		}
 
-		await settle();
-		steps.push({ do: 'hand', hand: await handStepOf(ended, end.note, page, guard) });
+		// The step is recorded before the turn is let go of, and nothing after it can fail.
+		const hand = await handStepOf(ended, end.note, page, guard);
+
+		steps.push({ do: 'hand', hand });
+		letGo();
 
 		const now = where(page, guard);
 
@@ -1001,7 +1069,7 @@ export function createToolSession(options: {
 		};
 	}
 
-	/** `hand_over`: the page moves into the visible browser and the designer gets a turn. */
+	/** `hand_over`: the designer gets a turn in the visible browser; the call waits for it until its deadline. */
 	async function handOver(args: Record<string, unknown>, deadline: number): Promise<Outcome> {
 		const reason = typeof args['reason'] === 'string' ? args['reason'].trim() : '';
 
@@ -1009,18 +1077,11 @@ export function createToolSession(options: {
 
 		if (handOvers >= maxHandOvers) return refused(sentences.handLimit, short(reason));
 
-		await makeVisible();
-
 		if (closing) return refused(sentences.closedTools, '');
-
-		const flow = await open();
-
-		// An address the page was on before the step by hand has nothing secret in it.
-		if (isHttp(flow.page.url())) covered.see(flow.page.url());
 
 		handOvers++;
 
-		const asked = startTurn(flow, 'asked', reason);
+		const asked = startTurn('asked', reason);
 		const end = await endOf(asked, deadline - Date.now());
 
 		return end === null ? stillWaiting() : answerEnd(asked, end);
@@ -1044,15 +1105,7 @@ export function createToolSession(options: {
 			let met: Turn | null = null;
 
 			// A pause takes hold here, at the next call. One asked while the designer has the page is dropped.
-			if ((await takePause(runDir)) && !turn && !closing) {
-				await makeVisible();
-
-				const flow = await open();
-
-				if (isHttp(flow.page.url())) covered.see(flow.page.url());
-
-				met = startTurn(flow, 'paused', handSentences.pausedByYou);
-			}
+			if ((await takePause(runDir)) && !turn && !closing) met = startTurn('paused', handSentences.pausedByYou);
 
 			if (turn) {
 				const waited = turn;
@@ -1065,10 +1118,15 @@ export function createToolSession(options: {
 
 				if (end === null) return stillWaiting();
 
-				// A pause that ended with Continue while the call that met it was waiting: the call runs as if nothing happened.
 				if (!(waited === met && end.how === 'continue')) return await answerEnd(waited, end);
 
-				if (!(await takeBack(end))) return closedAnswer();
+				// The pause ended while the call that met it was waiting: it runs as if nothing happened, if there is
+				// time for it. If not, the turn is left as it is, for the next call to answer.
+				if (deadline - Date.now() < reserveMs) return stillWaiting();
+
+				if (!(await takeBack(waited, end))) return closedAnswer();
+
+				letGo();
 			}
 
 			if (name === 'hand_over') return await handOver(args, deadline);
@@ -1081,9 +1139,9 @@ export function createToolSession(options: {
 		}
 	}
 
-	async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+	async function call(name: string, args: Record<string, unknown>, deadline: number): Promise<ToolResult> {
 		const afterCapture = lastCapture;
-		const outcome = await handle(name, args ?? {}, Date.now() + chunkMs);
+		const outcome = await handle(name, args ?? {}, deadline);
 		// What Claude reads goes through the same detectors as look(): names, dialogs, quoted text. Then the parts
 		// a step by hand brought into an address are covered; a path was covered where it was made.
 		const shown = (text: string) => covered.coverText(maskString(text, enabled).text);
@@ -1105,10 +1163,15 @@ export function createToolSession(options: {
 
 	return {
 		call(name, args) {
+			// A call stays open this long from the moment it comes in, whatever it waits behind.
+			const deadline = Date.now() + chunkMs;
+
 			if (closing) return Promise.resolve({ text: sentences.closedTools, isError: true });
 
 			// One at a time: the tools share one page.
-			const result = queue.then(() => (closing ? { text: sentences.closedTools, isError: true } : call(name, args)));
+			const result = queue.then(() =>
+				closing ? { text: sentences.closedTools, isError: true } : call(name, args, deadline)
+			);
 
 			queue = result.catch(() => undefined);
 
@@ -1119,7 +1182,9 @@ export function createToolSession(options: {
 			closing ??= (async () => {
 				const waiting = turn;
 
-				// A call waiting for the designer ends with the window; the others finish first.
+				// Every wait of a call ends; a turn in progress ends with its window.
+				closeStarted();
+
 				if (waiting && waiting.end === null) await closeFlow();
 
 				await queue;
@@ -1130,6 +1195,8 @@ export function createToolSession(options: {
 				await closeFlow();
 				await waiting?.over;
 				await turn?.over;
+				// A turn that was still starting its browser has closed it by now.
+				await closeFlow();
 			})();
 
 			return closing;

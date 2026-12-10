@@ -27,6 +27,8 @@ import { createServer } from 'node:http';
  * which then shows `Your documents` with a link to `/entry/<token>/sign`. `/wizard` keeps its three
  * steps in a script variable, so only a page that went through them shows `Step 3`. `/once` shows its
  * button the first time each address is asked for, so a recipe with a click on it can't be played again.
+ * `/hop/<from>/<to>` goes on to `/entry/<to>` by itself half a second after it loaded, like a link that
+ * redirects once its script has run.
  */
 
 const page = (title: string, body: string) =>
@@ -215,6 +217,13 @@ const wizardPage = page(
 	</script>`
 );
 
+const hopPage = (to: string) =>
+	page(
+		'Hop',
+		`<h1>Hop</h1>
+		<script>setTimeout(() => location.replace('/entry/${escapeHtml(to)}'), 500);</script>`
+	);
+
 const oncePage = (first: boolean) =>
 	page('Once', `<h1>Once</h1>${first ? '<button type="button">Go once</button>' : '<p>Gone.</p>'}`);
 
@@ -277,6 +286,7 @@ export function startLoginSite(): Promise<LoginSite> {
 			response.end(body);
 		};
 		const method = request.method ?? 'GET';
+		const hop = /^\/hop\/([^/]+)\/([^/]+)$/.exec(pathname);
 		const entry = /^\/entry\/([^/]+)(\/verify|\/sign)?$/.exec(pathname);
 
 		if (pathname === '/login' && method === 'POST') {
@@ -330,7 +340,8 @@ export function startLoginSite(): Promise<LoginSite> {
 		} else if (entry && entry[1] === 'example') {
 			response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
 			response.end(page('Not found', '<h1>Not found</h1>'));
-		} else if (pathname === '/wizard') html(wizardPage);
+		} else if (hop) html(hopPage(hop[2] ?? ''));
+		else if (pathname === '/wizard') html(wizardPage);
 		else if (pathname === '/once') {
 			const first = !askedOnce.has(request.url ?? '');
 
