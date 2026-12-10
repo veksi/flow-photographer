@@ -21,6 +21,7 @@ import type {
 	Masking,
 	ModelChoice,
 	ProjectInput,
+	RunAnswer,
 	ScreenRef,
 	ShareChoice,
 	Variants,
@@ -223,6 +224,20 @@ export function captureScope(value: unknown): CaptureScope {
 	}
 
 	throw new Error('Not a scope.');
+}
+
+const maxRunNote = 2000;
+const runAnswerHows: readonly RunAnswer['how'][] = ['done', 'skip', 'continue'];
+
+/** The designer's answer to a wait: its two keys only. The desk checks what the note says. */
+export function runAnswer(value: unknown): RunAnswer {
+	if (isRecord(value) && hasOnlyKeys(value, ['how', 'note']) && typeof value.note === 'string') {
+		const how = runAnswerHows.find((known) => known === value.how);
+
+		if (how && value.note.length <= maxRunNote) return { how, note: value.note };
+	}
+
+	throw new Error('Not an answer.');
 }
 
 /**

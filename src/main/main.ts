@@ -31,6 +31,7 @@ import {
 	linkText,
 	projectId,
 	projectInput,
+	runAnswer,
 	screenRefs,
 	shareChoiceMap,
 	shareText,
@@ -169,18 +170,19 @@ function registerProjectHandlers() {
 	const figma = createFigmaTools({ dataDir });
 	const design = createDesignStore({ dataDir });
 	const settings = createSettingsStore({ dataDir });
+	// The window shows what a notification says itself; a notification is for when it is not in front.
+	const notifyUnfocused = (text: string) => {
+		if (!BrowserWindow.getFocusedWindow() && Notification.isSupported()) {
+			new Notification({ title: appName, body: text }).show();
+		}
+	};
 	const usageStore = createUsageStore({ dataDir, now: () => new Date().toISOString() });
 	const usage = createUsageHub({
 		settings: () => settings.get(),
 		store: usageStore,
 		emitLive: (event) => sendToWindows(channels.onUsageState, event),
 		emitWarning: (warning) => sendToWindows(channels.onUsageWarning, warning),
-		// The window shows every warning itself; a notification is for when it is not in front.
-		notify: (text) => {
-			if (!BrowserWindow.getFocusedWindow() && Notification.isSupported()) {
-				new Notification({ title: appName, body: text }).show();
-			}
-		},
+		notify: notifyUnfocused,
 		now: () => new Date().toISOString(),
 	});
 	const reviews = createDesignReviewManager({
@@ -231,6 +233,7 @@ function registerProjectHandlers() {
 		settings: () => settings.get(),
 		usage,
 		place: (input) => placer.place(input),
+		notify: notifyUnfocused,
 	});
 
 	const share = createShareManager({
@@ -299,6 +302,8 @@ function registerProjectHandlers() {
 			void capture.start(projectId(id), captureScope(scope), variantsChoice(variants), flag(explain))
 	);
 	ipcMain.handle(channels.cancelCapture, () => capture.cancel());
+	ipcMain.handle(channels.pauseCapture, () => capture.pause());
+	ipcMain.handle(channels.answerCapture, (_event, answer) => capture.answer(runAnswer(answer)));
 	ipcMain.handle(channels.getCaptures, (_event, id) => captures.get(projectId(id)));
 	ipcMain.handle(channels.getCaptureImage, async (_event, id, flowId, screenId, variant, which) => {
 		const project = await store.get(projectId(id));

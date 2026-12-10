@@ -146,6 +146,8 @@ export function fakeBridge(overrides: Partial<FlowBridge> = {}): FakeBridge {
 		}),
 		startCapture: vi.fn(async () => {}),
 		cancelCapture: vi.fn(async () => {}),
+		pauseCapture: vi.fn(async () => {}),
+		answerCapture: vi.fn(async (): Promise<string | null> => null),
 		onCaptureState: vi.fn((callback: (event: CaptureEvent) => void) => {
 			captureListeners.add(callback);
 

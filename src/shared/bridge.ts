@@ -27,6 +27,7 @@ import type {
 	ProjectInput,
 	ProjectList,
 	RecipeBook,
+	RunAnswer,
 	SaveFlowsResult,
 	SaveResult,
 	SaveSettingsResult,
@@ -69,6 +70,8 @@ export const channels = {
 	onLoginState: 'login:state',
 	startCapture: 'capture:start',
 	cancelCapture: 'capture:cancel',
+	pauseCapture: 'capture:pause',
+	answerCapture: 'capture:answer',
 	onCaptureState: 'capture:state',
 	getCaptures: 'captures:get',
 	getCaptureImage: 'captures:image',
@@ -132,6 +135,9 @@ export interface FlowBridge {
 	/** `explain`: whether Claude explains the changes afterwards. */
 	startCapture: (projectId: string, scope: CaptureScope, variants: Variants, explain: boolean) => Promise<void>;
 	cancelCapture: () => Promise<void>;
+	pauseCapture: () => Promise<void>;
+	/** Null when taken; else the sentence to show. */
+	answerCapture: (answer: RunAnswer) => Promise<string | null>;
 	onCaptureState: (callback: (event: CaptureEvent) => void) => () => void;
 	getCaptures: (projectId: string) => Promise<CaptureRecord>;
 	/** The screenshot's PNG bytes, or null when there is none. */

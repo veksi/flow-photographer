@@ -12,6 +12,7 @@ import {
 	itemId,
 	linkText,
 	projectId,
+	runAnswer,
 	screenRefs,
 	importMode,
 	projectInput,
@@ -470,4 +471,24 @@ test('ipc input: screen refs are at most the screen count', () => {
 	assert.throws(() => screenRefs([ref, ref, ref], 2), /Not screens/);
 	assert.throws(() => screenRefs([ref], 0), /Not screens/);
 	assert.doesNotThrow(() => screenRefs([], 0));
+});
+
+test('runAnswer passes the three answers and refuses what is not one', () => {
+	assert.deepEqual(runAnswer({ how: 'done', note: '' }), { how: 'done', note: '' });
+	assert.deepEqual(runAnswer({ how: 'skip', note: 'x' }), { how: 'skip', note: 'x' });
+	assert.deepEqual(runAnswer({ how: 'continue', note: 'a'.repeat(2000) }), { how: 'continue', note: 'a'.repeat(2000) });
+
+	const bad = [
+		null,
+		'done',
+		[],
+		{},
+		{ how: 'done' },
+		{ how: 'done', note: '', extra: 1 },
+		{ how: 'stop', note: '' },
+		{ how: 'done', note: 1 },
+		{ how: 'done', note: 'a'.repeat(2001) },
+	];
+
+	for (const value of bad) assert.throws(() => runAnswer(value), /Not an answer/, JSON.stringify(value));
 });

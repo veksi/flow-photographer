@@ -28,6 +28,8 @@ import type { FlowJob, FlowOutcome } from './capture-flow.ts';
 import { captureFile, createCaptureStore } from './captures.ts';
 import type { RunClaude } from './claude.ts';
 import type { FigmaPlacer } from './figma-place.ts';
+import type { FlowDesk } from './hand-desk.ts';
+import { clearWait, takePause, writeWait } from './capture-tools/wait-files.ts';
 import { createFlowStore } from './flows.ts';
 import { createProjectStore } from './projects.ts';
 import { createRecipeStore } from './recipes.ts';
@@ -98,15 +100,14 @@ const zero = (): FlowOutcome => ({
 	expired: false,
 });
 
-type Handler = (
-	job: FlowJob,
-	deps: Parameters<typeof takeFlow>[1]
-) => Promise<Partial<FlowOutcome>> | Partial<FlowOutcome>;
+type Deps = Parameters<typeof takeFlow>[1] & { desk: FlowDesk };
+
+type Handler = (job: FlowJob, deps: Deps) => Promise<Partial<FlowOutcome>> | Partial<FlowOutcome>;
 
 interface Setup {
 	events: CaptureEvent[];
 	jobs: FlowJob[];
-	deps: Parameters<typeof takeFlow>[1][];
+	deps: Deps[];
 	stats: { launched: number; serverClosed: number; connected: number; browserClosed: number; sessionChecks: number };
 	/** What each `claude` run was given. */
 	claude: Parameters<RunClaude>[];
@@ -139,6 +140,8 @@ async function setup(
 		usage?: UsageHub;
 		/** What the Figma placer does; by default no placer is given. */
 		place?: FigmaPlacer['place'];
+		/** What the manager tells the designer; by default nothing is kept. */
+		notify?: (text: string) => void;
 	} = {}
 ): Promise<Setup> {
 	const root = await mkdtemp(path.join(tmpdir(), 'capture-test-'));
@@ -225,6 +228,8 @@ async function setup(
 		settings: options.settings ?? (async () => defaultSettings),
 		usage: options.usage ?? noUsage,
 		...(options.place ? { place: options.place } : {}),
+		notify: options.notify ?? (() => {}),
+		deskPollMs: 5,
 	});
 
 	return { events, jobs, deps, stats, claude, projectId: saved.project.id, root, captures, manager };
@@ -1094,6 +1099,7 @@ test('a run end to end: two flows, then recipes replay without Claude', { skip }
 		runClaude: fake,
 		settings: async () => defaultSettings,
 		usage: noUsage,
+		notify: () => {},
 	});
 
 	await manager.start(projectId, project, oneVariant);
@@ -1565,5 +1571,179 @@ test('capture: runningProjectId stays set while placing, so a delete waits for i
 	assert.equal(s.manager.runningProjectId(), s.projectId);
 	placing.finish();
 	await run;
+	assert.equal(s.manager.runningProjectId(), null);
+});
+
+const thing = { id: 'a', name: 'Flow a', screens: [{ id: 'x', name: 'X' }] };
+const askedWait = {
+	id: 'w1',
+	kind: 'asked' as const,
+	reason: 'Enter the code',
+	screenId: 'x',
+	lastNote: null,
+	inexact: false,
+	deadline: '2026-12-10T12:10:00.000Z',
+	error: null,
+};
+
+async function eventually(check: () => boolean) {
+	for (let tries = 0; !check(); tries += 1) {
+		assert.ok(tries < 600, 'timed out');
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}
+
+const leaveAlone = ' · Leave the browser window alone: it closes by itself.';
+
+test('capture: a wait is emitted as waiting with its details, and running again when it ends', async (t) => {
+	const two = [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')])];
+	let s: Setup;
+	let seen: string[] = [];
+
+	s = await setup(t, two, {
+		handlers: {
+			a: async (_job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await writeWait(runDir, askedWait);
+				await eventually(() => s.events.some((event) => event.state === 'waiting'));
+				await clearWait(runDir);
+				await eventually(() => s.events.at(-1)?.state === 'running');
+				stop();
+				seen = s.events.map((event) => event.message ?? '');
+
+				return { taken: 1 };
+			},
+		},
+	});
+	await s.manager.start(s.projectId, project, oneVariant);
+
+	const waiting = s.events.find((event) => event.state === 'waiting');
+	const taking = "Flow 1 of 2 · Taking 'Flow a'…";
+
+	assert.deepEqual(waiting, {
+		projectId: s.projectId,
+		state: 'waiting',
+		message: taking,
+		wait: {
+			kind: 'asked',
+			flowId: 'a',
+			flowName: 'Flow a',
+			screenName: 'X',
+			reason: 'Enter the code',
+			lastNote: null,
+			deadline: '2026-12-10T12:10:00.000Z',
+			inexact: false,
+			error: null,
+		},
+	});
+	assert.equal(s.events[s.events.indexOf(waiting!) - 1]?.message, taking, 'no note before the wait');
+	assert.equal(seen.at(-1), taking + leaveAlone, 'running again, told to leave the window alone');
+	assert.equal(
+		s.events.find((event) => event.message?.startsWith('Flow 2 of 2'))?.message,
+		"Flow 2 of 2 · Taking 'Flow b'…",
+		"the next flow's line has no note"
+	);
+});
+
+test("capture: an asked wait notifies with the project's name and Claude's line", async (t) => {
+	const told: string[] = [];
+	let s: Setup;
+
+	s = await setup(t, some, {
+		notify: (text) => told.push(text),
+		handlers: {
+			a: async (_job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await writeWait(runDir, askedWait);
+				await eventually(() => told.length > 0);
+				stop();
+
+				return {};
+			},
+		},
+	});
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.deepEqual(told, ['Test is waiting for you: Enter the code']);
+});
+
+test('capture: pause while Claude runs asks the tool and says so; a pause wait is paused, not waiting', async (t) => {
+	let s: Setup;
+
+	s = await setup(t, some, {
+		handlers: {
+			a: async (_job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await s.manager.pause();
+				assert.equal(await takePause(runDir), true);
+				await writeWait(runDir, { ...askedWait, kind: 'paused', reason: '', deadline: null });
+				await eventually(() => s.events.some((event) => event.state === 'paused'));
+				stop();
+
+				return {};
+			},
+		},
+	});
+	await s.manager.start(s.projectId, project, oneVariant);
+	assert.ok(s.events.some((event) => event.state === 'running' && event.message === "Pausing at Claude's next step…"));
+	assert.equal(s.events.filter((event) => event.state === 'waiting').length, 0);
+});
+
+test('capture: pause between flows holds the run before the next flow and Continue lets it go', async (t) => {
+	const two = [flowOf('a', [screenOf('x')]), flowOf('b', [screenOf('y')])];
+	let s: Setup;
+
+	s = await setup(t, two, { handlers: { a: async () => (await s.manager.pause(), { taken: 1 }) } });
+
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await eventually(() => s.events.some((event) => event.state === 'paused'));
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	assert.equal(s.jobs.length, 1, 'the second flow has not started');
+	assert.equal(s.events.at(-1)?.wait?.kind, 'between');
+	assert.equal(s.events.at(-1)?.wait?.reason, 'Paused between screens.');
+	assert.equal(await s.manager.answer({ how: 'continue', note: '' }), null);
+	await run;
+	assert.equal(s.jobs.length, 2);
+	assert.equal(last(s)?.state, 'done');
+});
+
+test('capture: pause and answer do nothing when no run goes', async (t) => {
+	const s = await setup(t, some);
+
+	await s.manager.pause();
+	assert.equal(await s.manager.answer({ how: 'done', note: '' }), 'Nothing is waiting.');
+	assert.deepEqual(s.events, []);
+});
+
+test('capture: cancel during a wait ends the run as cancelled', async (t) => {
+	let s: Setup;
+
+	s = await setup(t, some, {
+		handlers: {
+			a: async (job, deps) => {
+				const runDir = await mkdtemp(path.join(s.root, 'run-'));
+				const stop = deps.desk.watch(runDir, thing);
+
+				await writeWait(runDir, askedWait);
+				await eventually(() => job.signal.aborted);
+				stop();
+
+				return {};
+			},
+		},
+	});
+
+	const run = s.manager.start(s.projectId, project, oneVariant);
+
+	await eventually(() => s.events.some((event) => event.state === 'waiting'));
+	s.manager.cancel();
+	await run;
+	assert.equal(last(s)?.state, 'cancelled');
 	assert.equal(s.manager.runningProjectId(), null);
 });

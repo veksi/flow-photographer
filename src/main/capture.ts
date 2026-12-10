@@ -1,4 +1,5 @@
 import type { Browser, BrowserServer } from 'playwright-core';
+import { handSentences } from '../shared/by-hand.ts';
 import { countChanges } from '../shared/changes.ts';
 import { doneMessage } from '../shared/run-summary.ts';
 import { screenStoreKey } from '../shared/screen-key.ts';
@@ -10,7 +11,9 @@ import type {
 	ExplainState,
 	Flow,
 	Project,
+	RunAnswer,
 	RunSummary,
+	RunWait,
 	ScreenOutcome,
 	SessionStatus,
 	Variant,
@@ -29,6 +32,8 @@ import type { ExplainItem } from './explain.ts';
 import type { FigmaPlacer } from './figma-place.ts';
 import type { FlowStore } from './flows.ts';
 import { comparedCommit } from './git.ts';
+import { createHandDesk } from './hand-desk.ts';
+import type { FlowDesk, HandDesk } from './hand-desk.ts';
 import { firstLine } from './probe.ts';
 import type { ProjectStore } from './projects.ts';
 import type { RecipeStore } from './recipes.ts';
@@ -48,7 +53,15 @@ const flowTimeoutMs = 10 * 60_000;
 const placingMessage = 'Placing in Figma…';
 const unreachable = "The test address can't be reached. Check the address, and whether it needs VPN.";
 
+/** What the progress line ends with once a wait is over and the browser window is still open. */
+const leaveAloneSuffix = ' · Leave the browser window alone: it closes by itself.';
+
 type Job = Omit<FlowJob, 'variants' | 'signal' | 'usesSession'>;
+/** What `takeFlow` is given; the desk joins `FlowDeps` itself in a later step. */
+type TakeFlow = (
+	job: FlowJob,
+	deps: Parameters<typeof takeFlow>[1] & { desk: FlowDesk }
+) => ReturnType<typeof takeFlow>;
 
 /** The flows and live screens a scope names, in list order, each screen once. `place` counts a flow's live screens. */
 function jobsOf(project: Project, flows: Flow[], scope: CaptureScope): Job[] {
@@ -70,6 +83,10 @@ interface RunContext {
 	/** What the run uses of the designer's Claude plan: every `claude` of the run feeds it. */
 	usage: HubRun;
 	signal: AbortSignal;
+	/** What the run's flows reach the designer through. */
+	desk: FlowDesk;
+	/** A line of progress, with the note to leave the browser window alone once that is true. */
+	say: (message: string) => void;
 	/** An error's message without the way into the browser. */
 	plain: (error: unknown) => string;
 }
@@ -87,13 +104,15 @@ export function createCaptureManager({
 	launchServer = launchBrowserServer,
 	connect = connectBrowser,
 	browserInstalled = isBrowserInstalled,
-	take = takeFlow,
+	take = takeFlow as TakeFlow,
 	commitOf = async (appRepo) => (await comparedCommit(appRepo)).commit,
 	flowTimeoutMs: flowLimitMs = flowTimeoutMs,
 	now = () => new Date().toISOString(),
 	settings: readSettings,
 	usage: usageHub,
 	place,
+	notify,
+	deskPollMs,
 }: {
 	projects: ProjectStore;
 	flows: FlowStore;
@@ -109,7 +128,7 @@ export function createCaptureManager({
 	/** How main connects to the server's browser; tests have no real one to connect to. */
 	connect?: (endpoint: string) => Promise<Browser>;
 	browserInstalled?: () => Promise<boolean>;
-	take?: typeof takeFlow;
+	take?: TakeFlow;
 	/** The commit the captures are filed under: the one outdated checks compare against. */
 	commitOf?: (appRepo: string) => Promise<string | null>;
 	flowTimeoutMs?: number;
@@ -120,9 +139,15 @@ export function createCaptureManager({
 	usage: UsageHub;
 	/** Places the finished run's screenshots in Figma; without it nothing is placed. */
 	place?: FigmaPlacer['place'];
+	/** Tells the designer a run is waiting for them, when the window is not in front. */
+	notify: (text: string) => void;
+	/** How often the folder of a Claude run is looked at for a wait. */
+	deskPollMs?: number;
 }) {
 	/** `placing` is the placement's own controller while the run places: a cancel then stops only that. */
 	let running: { projectId: string; controller: AbortController; placing: AbortController | null } | null = null;
+	/** The desk of the run that goes, and what it needs to say about the run. */
+	let hand: { desk: HandDesk; watching: () => boolean; waiting: () => boolean; emitPausing: () => void } | null = null;
 
 	/**
 	 * The default variant of each screen the run took at or after `startedAt` that changed. Its images are read only
@@ -217,6 +242,8 @@ export function createCaptureManager({
 		settings,
 		usage,
 		signal,
+		desk,
+		say,
 		plain,
 	}: RunContext): Promise<RunSummary> {
 		const projectId = project.id;
@@ -282,14 +309,17 @@ export function createCaptureManager({
 			if (signal.aborted) break;
 
 			const usesSession = job.flow.access !== 'logged-out' && loggedIn;
-			const progress = (what: string) =>
-				emit({ projectId, state: 'running', message: `Flow ${index + 1} of ${jobs.length} · ${what}` });
+			const progress = (what: string) => say(`Flow ${index + 1} of ${jobs.length} · ${what}`);
 
 			// The login is gone for good: the flows that need it can't be taken, the others can.
 			if (usesSession && total.loginExpired) {
 				await skip(job, expiredReason);
 				continue;
 			}
+
+			// A pause asked between flows holds the run here.
+			await desk.gate(signal);
+			if (signal.aborted) break;
 
 			progress(`Taking '${job.flow.name}'…`);
 
@@ -335,6 +365,7 @@ export function createCaptureManager({
 						onScreen: (name) => progress(`Reaching '${name}'…`),
 						flowTimeoutMs: flowLimitMs,
 						now,
+						desk,
 					}
 				);
 
@@ -437,10 +468,66 @@ export function createCaptureManager({
 
 		running = { projectId, controller, placing: null };
 
+		let projectName = '';
+		/** The last line of progress, without the note to leave the browser window alone. */
+		let lastLine: string | null = null;
+		let leaveAlone = false;
+		let watching = false;
+		let current: RunWait | null = null;
+		let stopWatch = (): void => {};
+		const say = (message: string) => {
+			lastLine = message;
+			emit({ projectId, state: 'running', message: leaveAlone ? message + leaveAloneSuffix : message });
+		};
+		const desk = createHandDesk({
+			pollMs: deskPollMs,
+			onWait: (wait) => {
+				current = wait;
+
+				if (wait) {
+					if (wait.kind !== 'between') leaveAlone = true;
+					emit({
+						projectId,
+						state: wait.kind === 'asked' ? 'waiting' : 'paused',
+						...(lastLine === null ? {} : { message: lastLine }),
+						wait,
+					});
+				} else if (lastLine !== null) {
+					say(lastLine);
+				}
+			},
+			onAsked: (wait) => notify(`${projectName} is waiting for you: ${wait.reason}`),
+		});
+		const flowDesk: FlowDesk = {
+			gate: (gateSignal) => desk.gate(gateSignal),
+			waitedMs: () => desk.waitedMs(),
+			watch: (runDir, flow) => {
+				const stop = desk.watch(runDir, flow);
+
+				watching = true;
+				stopWatch = stop;
+
+				return () => {
+					stop();
+					watching = false;
+					leaveAlone = false;
+				};
+			},
+		};
+
+		hand = {
+			desk,
+			watching: () => watching,
+			waiting: () => current !== null,
+			emitPausing: () => emit({ projectId, state: 'running', message: handSentences.pausing }),
+		};
+
 		try {
 			const project = await projects.get(projectId);
 
 			if (!project) return emit({ projectId, state: 'failed', message: 'This project no longer exists.' });
+
+			projectName = project.name;
 			if (!project.appRepo) {
 				return emit({ projectId, state: 'failed', message: 'Add the app repo to the project first (Edit).' });
 			}
@@ -521,6 +608,8 @@ export function createCaptureManager({
 						settings,
 						usage,
 						signal,
+						desk: flowDesk,
+						say,
 						plain,
 					});
 				} finally {
@@ -550,6 +639,8 @@ export function createCaptureManager({
 			// A browser launch error carries its whole call log; the first line says what happened.
 			emit({ projectId, state: 'failed', message: firstLine(plain(error)) });
 		} finally {
+			stopWatch();
+			hand = null;
 			running = null;
 			// A run that ended before its summary: `finish` does nothing when the summary already ended it.
 			await usage?.finish(signal.aborted ? 'cancelled' : 'failed');
@@ -568,6 +659,21 @@ export function createCaptureManager({
 		/** Stops the placement and nothing else. */
 		cancelPlacement() {
 			running?.placing?.abort();
+		},
+
+		/** Asks the run to stop at Claude's next step, or before the next flow when no Claude run goes. */
+		async pause() {
+			if (!hand) return;
+
+			const { desk, watching, waiting, emitPausing } = hand;
+
+			await desk.pause();
+			if (watching() && !waiting()) emitPausing();
+		},
+
+		/** Null when taken; else the sentence to show. */
+		async answer(answer: RunAnswer): Promise<string | null> {
+			return hand ? hand.desk.answer(answer) : 'Nothing is waiting.';
 		},
 
 		runningProjectId() {

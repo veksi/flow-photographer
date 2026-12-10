@@ -483,10 +483,34 @@ export type CaptureScope =
 	| { kind: 'flows'; flowIds: string[] }
 	| { kind: 'screens'; screens: ScreenRef[] };
 
+/** What a run is waiting for. `between`: a pause while no page is open. */
+export interface RunWait {
+	kind: 'asked' | 'paused' | 'between';
+	flowId: string | null;
+	flowName: string | null;
+	/** The screen being reached, when known. */
+	screenName: string | null;
+	reason: string;
+	lastNote: string | null;
+	/** ISO; null when there is no limit. */
+	deadline: string | null;
+	inexact: boolean;
+	/** Why the last Done was refused. */
+	error: string | null;
+}
+
+export interface RunAnswer {
+	how: 'done' | 'skip' | 'continue';
+	note: string;
+}
+
 export interface CaptureEvent {
 	projectId: string;
-	state: 'starting' | 'running' | 'placing' | 'done' | 'failed' | 'cancelled';
+	/** `waiting`: Claude asked for the designer. `paused`: the designer paused the run. */
+	state: 'starting' | 'running' | 'waiting' | 'paused' | 'placing' | 'done' | 'failed' | 'cancelled';
 	message?: string;
+	/** With `waiting` and `paused`. */
+	wait?: RunWait;
 	/** With `placing`: the screenshots put in Figma so far, once the count is known. */
 	placing?: { placed: number; total: number };
 	/** With `done`, and with `cancelled` or `failed` (a reached plan limit) once the browser started; a run ended before that has none. */
