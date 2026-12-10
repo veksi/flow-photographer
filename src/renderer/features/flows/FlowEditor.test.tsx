@@ -328,67 +328,6 @@ describe('FlowEditor', () => {
 		expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
 	});
 
-	test("the editor shows a flow's notes and saves a change to them", async () => {
-		const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Old' });
-		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
-
-		const notes = screen.getByRole('textbox', { name: 'Notes for Claude' });
-
-		expect(notes).toHaveValue('Old');
-		expect(notes).toHaveAttribute('rows', '3');
-		expect(notes).toHaveAttribute('maxlength', '2000');
-		expect(
-			screen.getByText('Sent to Claude with this flow. Never write a password, a code or a link here.')
-		).toBeInTheDocument();
-
-		await user.type(notes, ' new');
-		await user.click(screen.getByRole('button', { name: 'Save flow' }));
-
-		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ id: 'a', notes: 'Old new' })]);
-	});
-
-	test('a save that changes nothing else sends the notes it opened with', async () => {
-		const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Keep me' });
-		const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
-
-		await user.type(screen.getByLabelText('Name'), ' 2');
-		await user.click(screen.getByRole('button', { name: 'Save flow' }));
-
-		expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
-			expect.objectContaining({ name: 'Flow a 2', notes: 'Keep me' }),
-		]);
-	});
-
-	test('a notes error from the store shows under the field', async () => {
-		const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
-		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
-			bridge: fakeBridge({
-				saveFlows: vi.fn(async () => ({ ok: false as const, errors: { '0.notes': 'Use at most 2000 characters.' } })),
-			}),
-		});
-
-		await user.click(screen.getByRole('button', { name: 'Save flow' }));
-
-		expect(await screen.findByText('Use at most 2000 characters.')).toBeInTheDocument();
-		expect(screen.getByRole('textbox', { name: 'Notes for Claude' })).toHaveAccessibleDescription(
-			/Use at most 2000 characters\./
-		);
-		expect(screen.queryByText("The flows couldn't be saved.")).not.toBeInTheDocument();
-	});
-
-	test('changed notes count as unsaved changes', async () => {
-		const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Old' });
-		const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
-
-		expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
-
-		await user.type(screen.getByRole('textbox', { name: 'Notes for Claude' }), '!');
-		expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
-
-		await user.type(screen.getByRole('textbox', { name: 'Notes for Claude' }), '{Backspace}');
-		expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
-	});
-
 	test('a new flow is called "New flow" in the breadcrumb and has no Delete flow button', () => {
 		renderWithApp(<FlowEditor project={project} list={listOf()} flowId={null} {...handlers()} />);
 
@@ -1287,4 +1226,65 @@ describe('FlowEditor design actions', () => {
 
 		expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
 	});
+});
+
+test("the editor shows a flow's notes and saves a change to them", async () => {
+	const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Old' });
+	const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+	const notes = screen.getByRole('textbox', { name: 'Notes for Claude' });
+
+	expect(notes).toHaveValue('Old');
+	expect(notes).toHaveAttribute('rows', '3');
+	expect(notes).toHaveAttribute('maxlength', '2000');
+	expect(
+		screen.getByText('Sent to Claude with this flow. Never write a password, a code or a link here.')
+	).toBeInTheDocument();
+
+	await user.type(notes, ' new');
+	await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+	expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [expect.objectContaining({ id: 'a', notes: 'Old new' })]);
+});
+
+test('a save that changes nothing else sends the notes it opened with', async () => {
+	const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Keep me' });
+	const { bridge, user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+	await user.type(screen.getByLabelText('Name'), ' 2');
+	await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+	expect(bridge.saveFlows).toHaveBeenCalledWith('alpha', [
+		expect.objectContaining({ name: 'Flow a 2', notes: 'Keep me' }),
+	]);
+});
+
+test('a notes error from the store shows under the field', async () => {
+	const list = listOf(flowFixture('a', [screenFixture('s1', 'A')]));
+	const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />, {
+		bridge: fakeBridge({
+			saveFlows: vi.fn(async () => ({ ok: false as const, errors: { '0.notes': 'Use at most 2000 characters.' } })),
+		}),
+	});
+
+	await user.click(screen.getByRole('button', { name: 'Save flow' }));
+
+	expect(await screen.findByText('Use at most 2000 characters.')).toBeInTheDocument();
+	expect(screen.getByRole('textbox', { name: 'Notes for Claude' })).toHaveAccessibleDescription(
+		/Use at most 2000 characters\./
+	);
+	expect(screen.queryByText("The flows couldn't be saved.")).not.toBeInTheDocument();
+});
+
+test('changed notes count as unsaved changes', async () => {
+	const list = listOf({ ...flowFixture('a', [screenFixture('s1', 'A')]), notes: 'Old' });
+	const { user } = renderWithApp(<FlowEditor project={project} list={list} flowId="a" {...handlers()} />);
+
+	expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+
+	await user.type(screen.getByRole('textbox', { name: 'Notes for Claude' }), '!');
+	expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+
+	await user.type(screen.getByRole('textbox', { name: 'Notes for Claude' }), '{Backspace}');
+	expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
 });
